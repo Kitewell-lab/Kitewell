@@ -1,5 +1,8 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import * as StellarSdk from "@stellar/stellar-sdk";
+import { describeFriendbotResult } from "./friendbotResult";
+import { parseHexDataValue } from "./dataHex";
+import { checkPathPaymentDestination, validateStrictReceiveCap } from "./pathPaymentGuards";
 import {
   checkFreighterInstalled,
   connectFreighterWallet,
@@ -9,6 +12,7 @@ import {
   pathPaymentWithFreighter,
   changeOfferPriceWithFreighter,
   changeTrustWithFreighter,
+  revokeTrustlineSponsorshipWithFreighter,
   createClaimableBalanceWithFreighter,
   claimClaimableBalanceWithFreighter,
   clawbackClaimableBalanceWithFreighter,
@@ -32,12 +36,11 @@ import {
   readKitewellBuilder,
   createSponsoredAccountDraft,
   sponsorAccountCreationWithFreighter,
+  deployKitewellContract,
   computeWasmHash,
   compareWasmHashes,
   readPausedState,
   filterEventsByBuilder,
-  confirmPaymentWithFreighter,
-  preparePaymentWithFreighter,
 } from "./freighter";
 import {
   appendBuilderPage,
@@ -57,7 +60,11 @@ import {
   getAccountDetails,
   getOpenOffers,
   getPendingTransactions,
+  getClaimableBalances,
+  getSponsoredTrustlines,
+  getOutgoingSponsorships,
   getSponsoredClaimableBalances,
+  getOrderBook,
   getAccountTrades,
   isHorizonSlowdownError,
   HORIZON_SLOWDOWN_MESSAGE,
@@ -66,6 +73,7 @@ import {
   liquidityPoolWithdraw,
   getTransactions,
   groupPaymentsByDay,
+  resolveFederationAddress,
   explorerAccountUrl,
   explorerTxUrl,
   downloadAccountSnapshot,
@@ -85,7 +93,17 @@ import {
   readStoredOrderBookPair,
   saveOrderBookPair,
 } from "./orderBookPair";
+import {
+  assertTradablePair,
+  offerPriceFractionFromRow,
+  orderBookFailureMessage,
+} from "./orderBook";
 import { poolShareRows } from "./poolShare";
+import {
+  clearSendFormMemory,
+  readStoredSendForm,
+  saveSendFormMemory,
+} from "./sendFormMemory";
 import {
   calculateMinimumBalance,
   formatStroops,
@@ -124,6 +142,7 @@ import LabAdminPanel from "./LabAdminPanel";
 import { completeWebAuthChallenge } from "./sep10WebAuth";
 import { loadIssuerCurrencyList } from "./issuerToml";
 import { createPaymentStreamController } from "./paymentStream";
+import LabContractState from "./LabContractState";
 import {
   normaliseTxHash,
   txStatusPresentation,
@@ -221,6 +240,10 @@ export default function App() {
   });
   const [freighterInstalled, setFreighterInstalled] = useState(null);
   const [balances, setBalances] = useState([]);
+  const [sponsoredTrustlines, setSponsoredTrustlines] = useState([]);
+  const [sponsoredTrustlinesLoading, setSponsoredTrustlinesLoading] = useState(false);
+  const [sponsoredTrustlinesError, setSponsoredTrustlinesError] = useState(null);
+  const [sponsoredTrustlineRefresh, setSponsoredTrustlineRefresh] = useState(0);
   const [hideZeroCreditAssets, setHideZeroCreditAssets] = useState(
     readHideZeroAssetsPreference
   );
@@ -252,18 +275,31 @@ export default function App() {
   const [loading, setLoading] = useState("");
   const [toast, setToast] = useState(null);
   const [transactionFailure, setTransactionFailure] = useState(null);
-  const [sendForm, setSendForm] = useState({
-    destination: "",
-    amount: "",
-    assetKey: "native",
-    memoType: "text",
-    memo: "",
-    minTime: "",
-    maxTime: "",
+  const [sendForm, setSendForm] = useState(() => {
+    const remembered = readStoredSendForm();
+    return {
+      destination: remembered.destination,
+      amount: "",
+      assetKey: remembered.assetKey,
+      memoType: "text",
+      memo: "",
+      minTime: "",
+      maxTime: "",
+    };
   });
   const [sendPrepared, setSendPrepared] = useState(null);
+  const restoredAssetCheckedRef = useRef(false);
 
-
+  const updateSendForm = (changes) => {
+    setSendForm((previous) => ({
+      ...previous,
+      ...changes,
+    }));
+    setSendPrepared(null);
+    // Any edit changes the operation list, so the previewed envelope is stale.
+    setUnsignedEnvelope(null);
+    setSigningConfirmationOpen(false);
+  };
   const [trustForm, setTrustForm] = useState({ code: "", issuer: "", limit: "1000000" });
   const [createAccountForm, setCreateAccountForm] = useState({
     destination: "",
@@ -293,9 +329,12 @@ export default function App() {
     amount: "",
   });
   const [offerList, setOfferList] = useState([]);
+  const [orderBook, setOrderBook] = useState(null);
+  const [orderBookError, setOrderBookError] = useState(null);
   const [loadingOffers, setLoadingOffers] = useState(false);
   const [pathResult, setPathResult] = useState(null);
   const [pathQuote, setPathQuote] = useState(null);
+  const [friendbotResult, setFriendbotResult] = useState(null);
   const [unsignedEnvelope, setUnsignedEnvelope] = useState(null);
   const [signingConfirmationOpen, setSigningConfirmationOpen] = useState(false);
   const [labInfo, setLabInfo] = useState(null);
@@ -304,6 +343,8 @@ export default function App() {
   const [simulatedRegisterKey, setSimulatedRegisterKey] = useState(null);
   const [labState, setLabState] = useState(null);
   const [labStateError, setLabStateError] = useState(null);
+  const [outgoingSponsorships, setOutgoingSponsorships] = useState(null);
+  const [sponsorshipsError, setSponsorshipsError] = useState(null);
   const [builderAddress, setBuilderAddress] = useState("");
   const [builderLookupResult, setBuilderLookupResult] = useState(null);
   const [builderLookupError, setBuilderLookupError] = useState(null);
@@ -328,6 +369,7 @@ export default function App() {
   const [builderFilterError, setBuilderFilterError] = useState(null);
   const [accountFiguresTimestamp, setAccountFiguresTimestamp] = useState(null);
   const [accountFiguresStale, setAccountFiguresStale] = useState(false);
+
   const [confirmRedeploy, setConfirmRedeploy] = useState(false);
   const [deployError, setDeployError] = useState(null);
   const tabRefs = useRef([]);
@@ -506,12 +548,6 @@ export default function App() {
     setPathQuote(null);
   };
   const updateOfferForm = (changes) => setOfferForm((prev) => ({ ...prev, ...changes }));
-  const updateSendForm = (changes) => {
-    setSendForm((prev) => ({ ...prev, ...changes }));
-    setSendPrepared(null);
-    setUnsignedEnvelope(null);
-    setSigningConfirmationOpen(false);
-  };
   const selectedSendAsset = balances.find((b) => b.key === sendForm.assetKey);
   const selectedComposeAsset = balances.find((b) => b.key === composeForm.assetKey);
   const configuredContractId = labInfo?.network?.contract?.kitewell;
@@ -547,20 +583,83 @@ export default function App() {
     return () => { cancelled = true; };
   }, [activeTab, bookPair, bookKey]);
 
-  const getOfferAsset = (side) => {
-    const type = offerForm[`${side}Type`];
-    return buildAsset({
-      isNative: type === "native",
-      code: offerForm[`${side}Code`],
-      issuer: offerForm[`${side}Issuer`],
-    });
+  /** The offer form's selected balance descriptor, or null when unset. */
+  const offerAsset = (side) =>
+    balances.find((b) => b.key === offerForm[`${side}AssetKey`]) ?? null;
+
+  const fillOfferPrice = (row) => {
+    const { numerator, denominator } = offerPriceFractionFromRow(row);
+    updateOfferForm({ priceNumerator: numerator, priceDenominator: denominator });
   };
 
   useEffect(() => {
     checkFreighterInstalled().then(setFreighterInstalled);
   }, []);
 
+  useEffect(() => {
+    if (!publicKey) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    Promise.resolve()
+      .then(() => {
+        if (cancelled) return null;
+        setSponsoredTrustlines([]);
+        setSponsoredTrustlinesError(null);
+        setSponsoredTrustlinesLoading(true);
+        return getSponsoredTrustlines(publicKey, { signal: controller.signal });
+      })
+      .then((trustlines) => {
+        if (!cancelled && trustlines) setSponsoredTrustlines(trustlines);
+      })
+      .catch((error) => {
+        if (cancelled || error?.name === "AbortError") return;
+        setSponsoredTrustlines([]);
+        setSponsoredTrustlinesError(
+          error.message || "Could not load sponsored trustlines."
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setSponsoredTrustlinesLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [publicKey, networkId, sponsoredTrustlineRefresh]);
+
   useEffect(() => () => cancelHorizonReads(), []);
+
+  // Outgoing sponsorships are a read-only Horizon view. Reload them when the
+  // connected account or the selected network changes.
+  useEffect(() => {
+    if (!publicKey) {
+      setOutgoingSponsorships([]);
+      setSponsorshipsError(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setOutgoingSponsorships(null);
+    setSponsorshipsError(null);
+    getOutgoingSponsorships(publicKey)
+      .then((rows) => {
+        if (!cancelled) setOutgoingSponsorships(rows);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setOutgoingSponsorships([]);
+        setSponsorshipsError(
+          err.message || "Could not read sponsorships from Horizon."
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [publicKey, networkId]);
 
   useEffect(() => {
     if (activeTab !== "Offers" || !publicKey) return;
@@ -627,6 +726,20 @@ export default function App() {
     }
   }, [signers.length, signerWeights.length]);
 
+  // Balances arrive after the restored form is rendered. Reconcile the
+  // remembered asset once they do: an asset no longer held is left blank and
+  // dropped from storage, while the remembered destination stays.
+  useEffect(() => {
+    if (restoredAssetCheckedRef.current || balances.length === 0) return;
+    restoredAssetCheckedRef.current = true;
+    const stored = readStoredSendForm(balances);
+    setSendForm((previous) =>
+      previous.assetKey === stored.assetKey
+        ? previous
+        : { ...previous, assetKey: stored.assetKey }
+    );
+  }, [balances]);
+
   const refreshBalances = useCallback(async () => {
     if (!publicKey) return;
     setLoading("balance");
@@ -637,8 +750,6 @@ export default function App() {
       setHorizonNotice(null);
       const claimables = await getSponsoredClaimableBalances(publicKey).catch(() => []);
       setClaimableBalances(claimables);
-      setAccountFiguresTimestamp(Date.now());
-      setAccountFiguresStale(false);
       try {
         const details = await getAccountDetails(publicKey, { signal });
         const latestLedger = await fetchLatestHorizonLedger(
@@ -659,18 +770,10 @@ export default function App() {
         } else {
           setAccountDetails(null);
         }
-        setAccountDetails(null);
       }
       await refreshReserve();
     } catch (error) {
-      setAccountFiguresStale(true);
-      setBalances((prev) => {
-        if (!prev || prev.length === 0) {
-          setAccountFiguresTimestamp(null);
-          return [];
-        }
-        return prev;
-      });
+      setBalances([]);
       setClaimableBalances([]);
       if (isHorizonSlowdownError(error)) {
         setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
@@ -716,7 +819,11 @@ export default function App() {
 
     setLoading("data-set");
     try {
-      await manageDataWithFreighter(publicKey, dataForm.name, dataForm.value);
+      await manageDataWithFreighter(
+        publicKey,
+        dataForm.name,
+        dataForm.hex ? parseHexDataValue(dataForm.value) : dataForm.value
+      );
       setDataForm({ name: "", value: "" });
       await refreshAccountDetails();
       showToast("Account data submitted.");
@@ -871,6 +978,9 @@ export default function App() {
       // Generate a scannable QR code for the connected public address.
       setQrCodeDataUrl(await generateAddressQrCode(address));
       setBalances([]);
+      setSponsoredTrustlines([]);
+      setSponsoredTrustlinesError(null);
+      setSponsoredTrustlinesLoading(false);
       setOpenOffers([]);
       setOfferPrices({});
       setOfferResult(null);
@@ -909,6 +1019,9 @@ export default function App() {
     setQrCodeDataUrl(null);
     setQrCodeDataUrl(null);
     setBalances([]);
+    setSponsoredTrustlines([]);
+    setSponsoredTrustlinesError(null);
+    setSponsoredTrustlinesLoading(false);
     setOpenOffers([]);
     setOfferPrices({});
     setOfferResult(null);
@@ -940,6 +1053,9 @@ export default function App() {
       submitGuardRef.current.reset();
       setNetworkId(id);
       setBalances([]);
+      setSponsoredTrustlines([]);
+      setSponsoredTrustlinesError(null);
+      setSponsoredTrustlinesLoading(false);
       setOpenOffers([]);
       setOfferPrices({});
       setOfferResult(null);
@@ -962,6 +1078,7 @@ export default function App() {
       showToast(`Switched to ${next.label}. Refresh to load balances.`, "info");
       if (publicKey) refreshBalances();
       else if (activeTab === "Assets") refreshReserve();
+      if (activeTab === "Lab") loadLabInfo();
     } catch (e) {
       showToast(e.message || "Could not switch network.", "error");
     }
@@ -983,6 +1100,7 @@ export default function App() {
     setNetworkId(network.id);
     setCustomNetworkForm({ name: "", horizonUrl: "", rpcUrl: "", passphrase: "" });
     showToast("Custom network removed. Switched to Testnet.", "info");
+    if (activeTab === "Lab") loadLabInfo();
   };
 
   const loadTrades = async (cursor) => {
@@ -1061,10 +1179,12 @@ export default function App() {
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading("fund");
     try {
-      await fundWithFriendbot(publicKey);
+      setFriendbotResult(null);
+      const funded = describeFriendbotResult(await fundWithFriendbot(publicKey));
+      setFriendbotResult(funded);
       const next = await getAccountBalances(publicKey);
       setBalances(next);
-      showToast("Funded with Testnet XLM via Friendbot.");
+      showToast(funded.message);
     } catch (e) {
       showToast(e.message || "Funding failed.", "error");
     } finally {
@@ -1247,6 +1367,37 @@ export default function App() {
     }
   };
 
+  const handleRevokeSponsorship = async (asset) => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    setLoading(`revoke-${asset.key}`);
+    try {
+      await revokeTrustlineSponsorshipWithFreighter(
+        publicKey,
+        asset.code,
+        asset.issuer,
+        asset.holder
+      );
+      setSponsoredTrustlineRefresh((refresh) => refresh + 1);
+      showToast(`${asset.code} sponsorship revoked.`);
+      try {
+        const next = await getAccountBalances(publicKey);
+        setBalances(next);
+      } catch (refreshError) {
+        showToast(
+          `Sponsorship was revoked, but balances could not be refreshed: ${
+            refreshError.message || "unknown error"
+          }`,
+          "error"
+        );
+      }
+    } catch (err) {
+      trackFailedSubmit("revokeSponsorship", err);
+      showToast(err.message || `Could not revoke the ${asset.code} sponsorship.`, "error");
+    } finally {
+      setLoading("");
+    }
+  };
+
   /** Validate the send form and return the args shared by preview and send. */
   const sendFormArgs = () => {
     if (!publicKey) {
@@ -1412,6 +1563,10 @@ export default function App() {
 
       const next = await getAccountBalances(publicKey);
       setBalances(next);
+      saveSendFormMemory(
+        { destination: sendForm.destination, assetKey: sendForm.assetKey },
+        next
+      );
       setSendPrepared(null);
 
       setSendForm({
@@ -1482,6 +1637,12 @@ export default function App() {
     );
   };
 
+  const handleClearSendFormMemory = () => {
+    clearSendFormMemory();
+    updateSendForm({ destination: "", assetKey: "native" });
+    showToast("Cleared the remembered destination and asset.", "info");
+  };
+
   const handlePathPayment = async (e) => {
     e.preventDefault();
     if (!publicKey) return showToast("Connect Freighter first.", "error");
@@ -1520,10 +1681,29 @@ export default function App() {
       return;
     }
 
+    const capCheck = validateStrictReceiveCap({
+      mode: pathForm.mode,
+      sendMax: pathForm.bound,
+      quotes: pathQuote?.paths,
+    });
+    if (!capCheck.ok) {
+      submitGuardRef.current.end("path");
+      return showToast(capCheck.message, "error");
+    }
+
     setLoading("path");
     setTransactionFailure(null);
     setPathResult(null);
     try {
+      const destinationCheck = await checkPathPaymentDestination(
+        pathForm.destination,
+        pathDestAsset
+      );
+      if (!destinationCheck.ok) {
+        const blocked = new Error(destinationCheck.message);
+        blocked.preSign = true;
+        throw blocked;
+      }
       const result = await pathPaymentWithFreighter({
         publicKey,
         destination: pathForm.destination,
@@ -1550,7 +1730,7 @@ export default function App() {
       showToast(`Path payment submitted · ${result.hash.slice(0, 12)}…`);
       startTxWatch(result.hash);
     } catch (err) {
-      trackFailedSubmit("pathPayment", err);
+      if (!err.preSign) trackFailedSubmit("pathPayment", err);
       setTransactionFailure(err.transactionFailure ?? null);
       showToast(err.message || "Path payment failed.", "error");
     } finally {
@@ -1649,20 +1829,31 @@ export default function App() {
     }
   };
 
-  const handleOrderBook = async (e) => {
-    e.preventDefault();
-    setLoading("order-book");
+  const handleOrderBook = async () => {
     setOrderBookError(null);
     setOrderBook(null);
+
+    const selling = offerAsset("selling");
+    const buying = offerAsset("buying");
+    if (!selling || !buying) {
+      setOrderBookError("Choose both selling and buying assets first.");
+      return;
+    }
+
     try {
-      const book = await getOrderBook(getOfferAsset("selling"), getOfferAsset("buying"));
-      setOrderBook(book);
+      // A pair of the same asset has no book to read.
+      assertTradablePair(selling, buying);
     } catch (error) {
-      setOrderBookError(
-        error.message === "Selling and buying assets must be different."
-          ? error.message
-          : "The order book could not be read. Try again in a moment."
-      );
+      setOrderBookError(error.message);
+      return;
+    }
+
+    setLoading("order-book");
+    try {
+      setOrderBook(await getOrderBook(buildAsset(selling), buildAsset(buying)));
+    } catch (error) {
+      // Keep the offer form and say the book could not be read.
+      setOrderBookError(orderBookFailureMessage(error));
     } finally {
       setLoading("");
     }
@@ -2053,11 +2244,14 @@ export default function App() {
   const loadLabInfo = async () => {
     setLoading("lab");
     setLabError(null);
+    setLabState(null);
+    setLabStateError(null);
+    setAdminState(null);
     try {
       const [health, network] = await Promise.all([fetchHealth(), fetchNetworkInfo()]);
       setLabInfo({ health, network });
-      // Use the freshly fetched id rather than stale state from this render.
-      await readLabState(sessionContractId || network.contract?.kitewell);
+      await refreshLabState(sessionContractId || network.contract?.kitewell || null);
+      return { health, network };
     } catch (e) {
       setLabInfo(null);
       setLabError(
@@ -2092,26 +2286,15 @@ export default function App() {
     checkRpc();
   }, [checkRpc, networkId]);
 
-  const refreshLabState = useCallback(async () => {
-    const contractId = labInfo?.network?.contract?.kitewell;
+  const refreshLabState = useCallback(async (explicitContractId) => {
+    const contractId =
+      explicitContractId !== undefined
+        ? explicitContractId
+        : sessionContractId || labInfo?.network?.contract?.kitewell;
     if (!contractId) {
       setLabState(null);
       setLabStateError(null);
       setAdminState(null);
-      return;
-    }
-
-    // The Soroban RPC must be reachable before the Lab tab simulates or
-    // deploys anything. The backend's Horizon requests are intentionally
-    // unaffected: classic payments only need the Horizon server, not the RPC.
-    if (!rpcHealth.ok) {
-      setLabState(null);
-      setAdminState(null);
-      setLabStateError(
-        rpcHealth.error ||
-          `Soroban RPC unreachable (${rpcHealth.description}). ` +
-          "Switch networks and refresh to recheck."
-      );
       return;
     }
 
@@ -2122,14 +2305,6 @@ export default function App() {
       // Always read builder state
       const state = await readKitewellState(contractId, publicKey);
       setLabState(state);
-      try {
-        const isPaused = await readPausedState(contractId);
-        setRegistrationPaused(isPaused);
-        setPausedReadError(null);
-      } catch {
-        setRegistrationPaused(null);
-        setPausedReadError("The paused flag could not be read.");
-      }
       
       // Try to read admin state, but don't fail if the contract doesn't have
       // get_pending_admin yet (it's new in this PR and may not be deployed)
@@ -2144,12 +2319,12 @@ export default function App() {
     } catch (e) {
       setLabState(null);
       setLabStateError(
-        e.message || "Could not read the kitewell contract via Soroban RPC."
+        e.message || "Could not load the lab name from the contract."
       );
     } finally {
       setLoading("");
     }
-  }, [labInfo, publicKey, rpcHealth]);
+  }, [labInfo, publicKey, sessionContractId]);
 
   const handleBuilderLookup = async (e) => {
     e.preventDefault();
@@ -2193,19 +2368,6 @@ export default function App() {
     if (!registerForm.name.trim()) {
       return showToast("Enter a builder name to register.", "error");
     }
-    // Issue #648: Check paused flag first before opening Freighter
-    try {
-      const isPaused = await readPausedState(contractId);
-      setRegistrationPaused(isPaused);
-      setPausedReadError(null);
-      if (isPaused) {
-        return showToast("Registration is paused by the lab admin.", "error");
-      }
-    } catch {
-      setRegistrationPaused(null);
-      setPausedReadError("The paused flag could not be read.");
-      return showToast("The paused flag could not be read.", "error");
-    }
     const expectedSimulationKey = JSON.stringify([
       publicKey,
       networkId,
@@ -2241,14 +2403,6 @@ export default function App() {
       startTxWatch(result.hash);
       const state = await readKitewellState(contractId, publicKey);
       setLabState(state);
-      try {
-        const isPaused = await readPausedState(contractId);
-        setRegistrationPaused(isPaused);
-        setPausedReadError(null);
-      } catch {
-        setRegistrationPaused(null);
-        setPausedReadError("The paused flag could not be read.");
-      }
     } catch (err) {
       trackFailedSubmit("register", err);
       showToast(err.message || "Contract invoke failed.", "error");
@@ -2743,7 +2897,7 @@ export default function App() {
       setSessionContractId(result.contractId);
       setDeployedContracts((previous) => [...previous, result]);
       setConfirmRedeploy(false);
-      await readLabState(result.contractId);
+      await refreshLabState(result.contractId);
       const copied = await copyToClipboardResult(result.contractId);
       showToast(
         copied.ok
@@ -2925,7 +3079,6 @@ export default function App() {
     if (tab === "Lab") {
       loadLabInfo().then((info) => {
         const contractId = info?.network?.contract?.kitewell;
-        refreshLabState(contractId);
         refreshTtlInfo(contractId);
         loadBuilderPage(0, contractId);
       });
@@ -3193,16 +3346,6 @@ export default function App() {
                     {loading === "balance" ? <Spinner size={14} /> : "↻"}
                   </button>
                 </span>
-                {accountFiguresTimestamp && (
-                  <p className="muted" style={{ fontSize: "0.8rem", marginTop: 4 }}>
-                    {accountFiguresStale ? (
-                      <span className="badge badge--warning" style={{ marginRight: 6 }}>
-                        Figures not updated
-                      </span>
-                    ) : null}
-                    Loaded at {new Date(accountFiguresTimestamp).toLocaleTimeString()} (machine clock)
-                  </p>
-                )}
               </div>
               <div className="hero-card__key">
                 <span className="eyebrow">Public key</span>
@@ -3392,6 +3535,34 @@ export default function App() {
                       </a>
                     </div>
                   )}
+                  <div className="info-box">
+                    <span className="eyebrow">Sponsorships given</span>
+                    {sponsorshipsError ? (
+                      <p className="muted">{sponsorshipsError}</p>
+                    ) : outgoingSponsorships === null ? (
+                      <p className="muted">Reading sponsorships…</p>
+                    ) : outgoingSponsorships.length === 0 ? (
+                      <p className="muted">No outgoing sponsorships.</p>
+                    ) : (
+                      <ul className="balance-list">
+                        {outgoingSponsorships.map((sponsorship) => (
+                          <li
+                            key={`${sponsorship.sponsoredAccount}-${sponsorship.entryType}`}
+                            className="balance-row"
+                          >
+                            <div>
+                              <strong>
+                                {shortenAddress(sponsorship.sponsoredAccount)}
+                              </strong>
+                              <span className="muted balance-row__issuer">
+                                {sponsorship.entryType}
+                              </span>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                   <div className="section__row">
                     <button className="btn btn--secondary" type="button" onClick={handleDisconnect}>
                       Disconnect
@@ -3436,6 +3607,17 @@ export default function App() {
                 <div className="info-box">
                   <span className="eyebrow">Funding address</span>
                   <code>{publicKey}</code>
+                </div>
+              )}
+              {friendbotResult && (
+                <div className="info-box" role="status">
+                  <span className="eyebrow">Friendbot funding</span>
+                  <p className="muted">{friendbotResult.message}</p>
+                  {friendbotResult.hash && (
+                    <a href={friendbotResult.explorerUrl} target="_blank" rel="noreferrer">
+                      <code>{friendbotResult.hash}</code>
+                    </a>
+                  )}
                 </div>
               )}
               <button
@@ -3526,19 +3708,9 @@ export default function App() {
             <div className="section">
               <h2>Balances & trustlines</h2>
               <p className="muted">
-                View holdings, open a trustline, or remove an empty one with Freighter{" "}
-                <code>signTransaction</code>. Removing sets the limit to 0.
+                View holdings, open a trustline, remove an empty one, or revoke a sponsored
+                trustline with Freighter <code>signTransaction</code>.
               </p>
-              {accountFiguresTimestamp && (
-                <p className="muted" style={{ fontSize: "0.85rem", marginTop: 4 }}>
-                  {accountFiguresStale ? (
-                    <strong style={{ color: "var(--warning, #d97706)" }}>
-                      Figures not updated ·{" "}
-                    </strong>
-                  ) : null}
-                  Loaded at {new Date(accountFiguresTimestamp).toLocaleTimeString()} (machine clock)
-                </p>
-              )}
               <div className="info-box">
                 <span className="eyebrow">Minimum XLM calculator</span>
                 <label className="label" htmlFor="reserve-subentries">
@@ -3622,21 +3794,21 @@ export default function App() {
                           })}
                         </span>
                         {!b.isNative && (
-                          <button
-                            className="btn btn--secondary btn--sm"
-                            type="button"
-                            onClick={() => handleRemoveTrust(b)}
-                            disabled={loading === `remove-${b.key}`}
-                            title={
-                              parseFloat(b.balance) > 0
-                                ? "Balance must be 0 before removing this trustline"
-                                : `Remove the ${b.code} trustline`
-                            }
-                          >
-                            {loading === `remove-${b.key}`
-                              ? "Removing…"
-                              : "Remove"}
-                          </button>
+                          <>
+                            <button
+                              className="btn btn--secondary btn--sm"
+                              type="button"
+                              onClick={() => handleRemoveTrust(b)}
+                              disabled={loading === `remove-${b.key}`}
+                              title={
+                                parseFloat(b.balance) > 0
+                                  ? "Balance must be 0 before removing this trustline"
+                                  : `Remove the ${b.code} trustline`
+                              }
+                            >
+                              {loading === `remove-${b.key}` ? "Removing…" : "Remove"}
+                            </button>
+                          </>
                         )}
                       </div>
                       {!b.isNative && (
@@ -3684,6 +3856,45 @@ export default function App() {
                     : "No balances yet — fund the account first."}
                 </p>
               )}
+
+              <div className="section">
+                <h3 className="subhead">Trustlines you sponsor</h3>
+                {sponsoredTrustlinesLoading ? (
+                  <p className="muted">Loading sponsored trustlines…</p>
+                ) : sponsoredTrustlinesError ? (
+                  <p className="muted">{sponsoredTrustlinesError}</p>
+                ) : sponsoredTrustlines.length === 0 ? (
+                  <p className="muted">You are not sponsoring any trustlines.</p>
+                ) : (
+                  <ul className="balance-list">
+                    {sponsoredTrustlines.map((asset) => (
+                      <li key={asset.key} className="balance-row">
+                        <div>
+                          <strong>{asset.code}</strong>
+                          <span className="muted balance-row__issuer">
+                            {shortenAddress(asset.issuer)}
+                          </span>
+                          <span className="muted balance-row__issuer">
+                            {asset.holder === publicKey
+                              ? "Held by connected account"
+                              : `Held by ${shortenAddress(asset.holder)}`}
+                          </span>
+                        </div>
+                        <button
+                          className="btn btn--secondary btn--sm"
+                          type="button"
+                          onClick={() => handleRevokeSponsorship(asset)}
+                          disabled={loading === `revoke-${asset.key}`}
+                        >
+                          {loading === `revoke-${asset.key}`
+                            ? "Revoking…"
+                            : "Revoke sponsorship"}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
 
               {poolShares.length > 0 && (
                 <div className="section">
@@ -4111,6 +4322,18 @@ export default function App() {
                 Builds a payment op for XLM or a credit asset you hold. Review the unsigned
                 envelope XDR, then sign in Freighter to submit it to Horizon Testnet.
               </p>
+              <div className="section__row">
+                <p className="muted">
+                  The last destination and asset are remembered in this browser.
+                </p>
+                <button
+                  className="btn btn--secondary btn--sm"
+                  type="button"
+                  onClick={handleClearSendFormMemory}
+                >
+                  Clear remembered details
+                </button>
+              </div>
               <form onSubmit={handleSend} className="form">
                 <label className="label" htmlFor="sep7-uri">
                   SEP-7 payment URI
@@ -4161,6 +4384,7 @@ export default function App() {
                   value={sendForm.assetKey}
                   onChange={(e) => updateSendForm({ assetKey: e.target.value })}
                 >
+                  <option value="">Choose an asset</option>
                   <option value="native">XLM (native)</option>
                   {sep7Request?.assetKey && sep7Request.assetKey !== "native" &&
                     !balances.some((b) => b.key === sep7Request.assetKey) && (
@@ -4742,6 +4966,61 @@ export default function App() {
                   </form>
 
                   <div className="section__row">
+                    <h3 className="subhead">Order book</h3>
+                    <button
+                      className="btn btn--secondary"
+                      type="button"
+                      onClick={handleOrderBook}
+                      disabled={loading === "order-book"}
+                    >
+                      {loading === "order-book" ? "Loading…" : "Load order book"}
+                    </button>
+                  </div>
+                  <p className="muted">
+                    Best bids and asks for the offer pair, up to ten each. Choosing a row fills
+                    the offer price; it does not place an offer.
+                  </p>
+                  {orderBookError && (
+                    <p className="muted" role="alert">
+                      {orderBookError}
+                    </p>
+                  )}
+                  {orderBook && orderBook.isEmpty && (
+                    <p className="muted">No resting offers for this pair yet.</p>
+                  )}
+                  {orderBook && !orderBook.isEmpty && (
+                    <div className="order-book">
+                      {[
+                        { label: "Bids", rows: orderBook.bids },
+                        { label: "Asks", rows: orderBook.asks },
+                      ].map((side) => (
+                        <div key={side.label} className="order-book__side">
+                          <span className="eyebrow">{side.label}</span>
+                          {side.rows.length === 0 ? (
+                            <p className="muted">No {side.label.toLowerCase()}.</p>
+                          ) : (
+                            <ul className="order-book__rows">
+                              {side.rows.map((row, index) => (
+                                <li key={`${side.label}-${index}`}>
+                                  <button
+                                    className="order-book__row"
+                                    type="button"
+                                    onClick={() => fillOfferPrice(row)}
+                                    title="Fill the offer price from this row"
+                                  >
+                                    <span>{row.amount}</span>
+                                    <span>{row.price}</span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="section__row">
                     <h3 className="subhead">Active offers</h3>
                     <button
                       className="btn btn--secondary"
@@ -5225,62 +5504,12 @@ export default function App() {
                         className="input"
                         type="file"
                         accept=".wasm,application/wasm"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0] ?? null;
-                          setWasmFile(file);
+                        onChange={(e) => {
+                          setWasmFile(e.target.files?.[0] ?? null);
                           setConfirmRedeploy(false);
                           setDeployError(null);
-                          if (!file) {
-                            setLocalWasmHash(null);
-                            setOnChainWasmHash(null);
-                            setWasmCompareResult(null);
-                            return;
-                          }
-                          try {
-                            const bytes = await file.arrayBuffer();
-                            const hash = computeWasmHash(bytes);
-                            setLocalWasmHash(hash);
-                            const targetContractId = sessionContractId || configuredContractId;
-                            if (targetContractId) {
-                              const ttl = await readContractTTL(targetContractId).catch(() => null);
-                              const onChain = ttl?.wasmHash ?? null;
-                              setOnChainWasmHash(onChain);
-                              setWasmCompareResult(compareWasmHashes(hash, onChain));
-                            } else {
-                              setOnChainWasmHash(null);
-                              setWasmCompareResult(compareWasmHashes(hash, null));
-                            }
-                          } catch (err) {
-                            setDeployError({ message: err.message });
-                          }
                         }}
                       />
-                      {wasmFile && (
-                        <div className="info-box" style={{ marginTop: 8 }}>
-                          <span className="eyebrow">Wasm verification</span>
-                          <div className="metadata-grid">
-                            <div>
-                              <span className="metadata-label">Local wasm hash</span>
-                              <span className="metadata-value">
-                                <code>{localWasmHash || "Calculating…"}</code>
-                              </span>
-                            </div>
-                            <div>
-                              <span className="metadata-label">On-chain wasm hash</span>
-                              <span className="metadata-value">
-                                <code>
-                                  {onChainWasmHash || "No on-chain hash (contract is not deployed)."}
-                                </code>
-                              </span>
-                            </div>
-                          </div>
-                          {wasmCompareResult?.message && (
-                            <p className="muted" style={{ marginTop: 6 }}>
-                              {wasmCompareResult.message}
-                            </p>
-                          )}
-                        </div>
-                      )}
                       <p className="muted">
                         Build with <code>npm run build:contracts</code> (output:{" "}
                         <code>contracts/target/wasm32v1-none/release/kitewell.wasm</code>).
@@ -5404,8 +5633,8 @@ export default function App() {
                     <button
                       className="btn btn--secondary"
                       type="button"
-                      onClick={refreshLabState}
-                      disabled={loading === "labstate" || !rpcHealth.ok}
+                      onClick={() => refreshLabState()}
+                      disabled={loading === "labstate"}
                     >
                       {loading === "labstate" ? (
                         <>
@@ -5425,40 +5654,12 @@ export default function App() {
                     </div>
                   )}
                   {labState ? (
-                    <div className="info-box">
-                      <span className="eyebrow">Contract state</span>
-                      <div className="metadata-grid">
-                        <div>
-                          <span className="metadata-label">lab_name</span>
-                          <span className="metadata-value">{labState.labName ?? "—"}</span>
-                        </div>
-                        <div>
-                          <span className="metadata-label">builder_count</span>
-                          <span className="metadata-value">{labState.builderCount ?? 0}</span>
-                        </div>
-                        <div>
-                          <span className="metadata-label">get_builder (you)</span>
-                          <span className="metadata-value">
-                            {publicKey ? labState.builder ?? "Not registered" : "Connect to check"}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="metadata-label">paused</span>
-                          <span className="metadata-value">
-                            {labState.paused ? "Yes — registration paused" : "No"}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="metadata-label">get_admin</span>
-                          <span className="metadata-value">
-                            {labState.admin ? shortenAddress(labState.admin) : "Not set"}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
+                    <LabContractState labState={labState} publicKey={publicKey} />
                   ) : (
                     <p className="muted">
-                      Reads lab_name, builder_count, and get_builder via Soroban RPC.
+                      {activeContractId
+                        ? "Reads lab_name, builder_count, and get_builder via Soroban RPC."
+                        : "No contract is configured; there is no lab state to read."}
                     </p>
                   )}
                   <LabAdminPanel
@@ -5474,7 +5675,9 @@ export default function App() {
                   {labStateError && (
                     <div className="info-box info-box--warning">
                       <span className="eyebrow">Contract state</span>
-                      <p className="muted">{labStateError}</p>
+                      <p className="muted">
+                        Could not load the lab name: {labStateError}
+                      </p>
                     </div>
                   )}
 
@@ -5583,17 +5786,6 @@ export default function App() {
                     </>
                   )}
 
-                  {registrationPaused && (
-                    <div className="info-box info-box--warning" style={{ marginBottom: 12 }}>
-                      <p className="muted">Registration is paused by the lab admin.</p>
-                    </div>
-                  )}
-                  {pausedReadError && (
-                    <div className="info-box info-box--warning" style={{ marginBottom: 12 }}>
-                      <p className="muted">{pausedReadError}</p>
-                    </div>
-                  )}
-
                   <form className="form" onSubmit={handleBuilderLookup}>
                     <div className="subhead">Builder lookup</div>
                     <label className="label" htmlFor="builder-lookup-address">
@@ -5637,8 +5829,6 @@ export default function App() {
                       )}
                     </div>
                   )}
-                    </div>
-                  )}
 
                   <form className="form" onSubmit={handleRegister}>
                     <label className="label" htmlFor="builder-name">
@@ -5664,9 +5854,7 @@ export default function App() {
                         loading === "simulate" ||
                         requireWallet ||
                         !registerSimulationReady ||
-                        !canCallContract(contractStatus) ||
-                        registrationPaused === true ||
-                        Boolean(pausedReadError)
+                        !canCallContract(contractStatus)
                       }
                     >
                       {loading === "register" ? (
@@ -6184,61 +6372,6 @@ export default function App() {
                       Refresh
                     </button>
                   </div>
-                  <div className="section__row" style={{ marginTop: 8, marginBottom: 8, gap: 8 }}>
-                    <input
-                      className="input"
-                      style={{ maxWidth: 380 }}
-                      placeholder="Filter by builder address (G…)"
-                      value={builderFilterInput}
-                      onChange={(e) => {
-                        setBuilderFilterInput(e.target.value);
-                        setBuilderFilterError(null);
-                      }}
-                    />
-                    <button
-                      className="btn btn--secondary"
-                      type="button"
-                      onClick={() => {
-                        const trimmed = builderFilterInput.trim();
-                        if (!trimmed) {
-                          setActiveBuilderFilter("");
-                          setBuilderFilterError(null);
-                          return;
-                        }
-                        if (!StellarSdk.StrKey.isValidEd25519PublicKey(trimmed)) {
-                          setBuilderFilterError("Invalid builder address.");
-                          return;
-                        }
-                        setActiveBuilderFilter(trimmed);
-                        setBuilderFilterError(null);
-                      }}
-                    >
-                      Filter builder
-                    </button>
-                    {activeBuilderFilter && (
-                      <button
-                        className="btn btn--secondary"
-                        type="button"
-                        onClick={() => {
-                          setBuilderFilterInput("");
-                          setActiveBuilderFilter("");
-                          setBuilderFilterError(null);
-                        }}
-                      >
-                        Clear filter
-                      </button>
-                    )}
-                  </div>
-                  {builderFilterError && (
-                    <div className="info-box info-box--warning" style={{ marginBottom: 8 }}>
-                      <p className="muted">{builderFilterError}</p>
-                    </div>
-                  )}
-                  {activeBuilderFilter && (
-                    <p className="muted" style={{ marginBottom: 8 }}>
-                      Events not about this builder are hidden while the filter is on.
-                    </p>
-                  )}
                   {!configuredContractId && (
                     <p className="muted">
                       No contract id configured — no events to show.
@@ -6249,15 +6382,9 @@ export default function App() {
                       <p className="muted">{labEventsError}</p>
                     </div>
                   )}
-                  {(activeBuilderFilter
-                    ? filterEventsByBuilder(labEvents, activeBuilderFilter).events
-                    : labEvents
-                  ).length > 0 ? (
+                  {labEvents.length > 0 ? (
                     <ul className="balance-list">
-                      {(activeBuilderFilter
-                        ? filterEventsByBuilder(labEvents, activeBuilderFilter).events
-                        : labEvents
-                      ).map((event) => (
+                      {labEvents.map((event) => (
                         <li key={event.id} className="balance-row">
                           <div>
                             <strong>{event.functionName ?? "unknown"}</strong>
@@ -6528,10 +6655,9 @@ export default function App() {
                   {loading === "history" ? "Loading…" : "Refresh"}
                 </button>
               </div>
-
-              {txWatchPanel}
             </div>
           )}
+
           {activeTab === "Liquidity" && (
             <div className="section">
               <div className="section__row">

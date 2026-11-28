@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * CI-friendly tests for the Soroban helpers in ./freighter.
@@ -9,13 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * - The real SDK is used for tx building, XDR round-trips, and scVal decoding.
  */
 
-const {
-  sorobanServerMock,
-  signTransactionMock,
-  horizonLoadAccountMock,
-  horizonSubmitMock,
-  getNetworkDetailsMock,
-} = vi.hoisted(() => ({
+const { sorobanServerMock, signTransactionMock, horizonLoadAccountMock, horizonSubmitMock, getNetworkDetailsMock } = vi.hoisted(() => ({
   sorobanServerMock: {
     simulateTransaction: vi.fn(),
     prepareTransaction: vi.fn(),
@@ -26,11 +20,10 @@ const {
   signTransactionMock: vi.fn(),
   horizonLoadAccountMock: vi.fn(),
   horizonSubmitMock: vi.fn(),
-  getNetworkDetailsMock: vi.fn(),
-  horizonServerMock: {
-    loadAccount: vi.fn(),
-    submitTransaction: vi.fn(),
-  },
+  getNetworkDetailsMock: vi.fn().mockResolvedValue({
+    network: "TESTNET",
+    networkPassphrase: "Test SDF Network ; September 2015",
+  }),
 }));
 
 vi.mock("@stellar/freighter-api", () => ({
@@ -56,11 +49,6 @@ vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
         return {
           loadAccount: horizonLoadAccountMock,
           submitTransaction: horizonSubmitMock,
-          offers: () => ({
-            forAccount: () => ({
-              call: vi.fn().mockResolvedValue({ records: [] }),
-            }),
-          }),
         };
       }),
     },
@@ -68,6 +56,15 @@ vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
       ...actual.rpc,
       Server: vi.fn(function () {
         return sorobanServerMock;
+      }),
+    },
+    Horizon: {
+      ...actual.Horizon,
+      Server: vi.fn(function () {
+        return {
+          loadAccount: horizonLoadAccountMock,
+          submitTransaction: horizonSubmitMock,
+        };
       }),
     },
   };
@@ -78,15 +75,44 @@ const {
   SOROBAN_RPC_URL,
   readKitewellState,
   registerBuilderWithFreighter,
-  setPausedWithFreighter,
-  unregisterBuilderWithFreighter,
   manageDataWithFreighter,
   mergeAccountWithFreighter,
+  setPausedWithFreighter,
+  unregisterBuilderWithFreighter,
 } = await import("./freighter");
 
 const CONTRACT_ID =
   "CCWLNS5HECRJ2GM3Q6JZZDV334ZXYO6EKZLFPLQRXO6SUDAKMS4U3E3X";
+const CONTRACT_HASH =
+  "CST5BHQPSIWSFMYZUE5RZ7AXZBKTUY76HNISQ7GZYD7U7JKGJBMRQR52";
 const USER = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+const DEST = StellarSdk.Keypair.random().publicKey();
+const AMOUNT = "10.0000000";
+
+// Build a valid signed transaction XDR for mocking
+let signedTxXdr;
+beforeAll(() => {
+  const account = new StellarSdk.Account(USER, "123456");
+  const tx = new StellarSdk.TransactionBuilder(account, {
+    fee: StellarSdk.BASE_FEE,
+    networkPassphrase: StellarSdk.Networks.TESTNET,
+  })
+    .addOperation(
+      StellarSdk.Operation.payment({
+        destination: DEST,
+        asset: StellarSdk.Asset.native(),
+        amount: AMOUNT,
+      })
+    )
+    .setTimeout(180)
+    .build();
+  // Sign with a dummy keypair to get valid XDR
+  const keypair = StellarSdk.Keypair.fromSecret(
+    "SBP4BHQPSIWSFMYZUE5RZ7AXZBKTUY76HNISQ7GZYD7U7JKGJBMRQR52"
+  );
+  tx.sign(keypair);
+  signedTxXdr = tx.toXDR();
+});
 
 /** Build the same tx shape the helpers build, for XDR round-trip asserts. */
 function buildRegisterTx(caller, name, sequence = "7") {
@@ -119,7 +145,47 @@ function simOk(retval) {
   return { error: null, result: { retval } };
 }
 
+/** prepareTransaction's assemble step, with a fixed resource fee. */
+function assemblePrepared(tx) {
+  return StellarSdk.rpc
+    .assembleTransaction(tx, {
+      _parsed: true,
+      transactionData: new StellarSdk.SorobanDataBuilder().setResourceFee("4321"),
+      minResourceFee: "123",
+      result: {
+        auth: [],
+        retval: StellarSdk.nativeToScVal(undefined, { type: "void" }),
+      },
+    })
+    .build();
+}
 
+/** Successful create-contract result: the new contract hash in the first op. */
+function installResultXdr(contractHash = CONTRACT_HASH) {
+  const ok = StellarSdk.xdr.OperationResult.opInner(
+    StellarSdk.xdr.OperationResultTr.invokeHostFunction(
+      StellarSdk.xdr.InvokeHostFunctionResult.invokeHostFunctionSuccess(contractHash)
+    )
+  );
+  return new StellarSdk.xdr.TransactionResult({
+    feeCharged: StellarSdk.xdr.Int64.fromString("100"),
+    result: StellarSdk.xdr.TransactionResultResult.txSuccess([ok]),
+    ext: new StellarSdk.xdr.TransactionResultExt(0),
+  });
+}
+
+/** Stub the common prepare → sign → submit → poll pipeline for one invoke. */
+function stubSorobanSubmit(sendResult, successStatus = { status: "SUCCESS" }) {
+  sorobanServerMock.prepareTransaction.mockImplementation(async (tx) =>
+    assemblePrepared(tx)
+  );
+  signTransactionMock.mockImplementation(async (xdr) => ({
+    error: null,
+    signedTxXdr: xdr,
+  }));
+  sorobanServerMock.sendTransaction.mockResolvedValue(sendResult);
+  sorobanServerMock.getTransaction.mockResolvedValue(successStatus);
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -167,11 +233,13 @@ describe("readKitewellState", () => {
       labName: "Kitewell",
       builderCount: 2,
       builder: "alice",
+      paused: false,
+      admin: USER,
       archived: false,
     });
 
-    // Five parallel reads, each a single invokeHostFunction op.
-    expect(sorobanServerMock.simulateTransaction).toHaveBeenCalledTimes(5);
+    // Four parallel reads, each a single invokeHostFunction op.
+    expect(sorobanServerMock.simulateTransaction).toHaveBeenCalledTimes(4);
     const ops = sorobanServerMock.simulateTransaction.mock.calls.map(
       ([tx]) => tx.operations[0]
     );
@@ -179,7 +247,6 @@ describe("readKitewellState", () => {
       "lab_name",
       "builder_count",
       "get_builder",
-      "paused",
       "get_admin",
     ]);
   });
@@ -195,7 +262,7 @@ describe("readKitewellState", () => {
 
     const state = await readKitewellState(CONTRACT_ID, null);
 
-    expect(state).toEqual({ labName: "Kitewell", builderCount: 0, builder: null, archived: false });
+    expect(state).toEqual({ labName: "Kitewell", builderCount: 0, builder: null, paused: false, admin: null, archived: false });
   });
 
   it("falls back to the zero address when no viewer is passed", async () => {
