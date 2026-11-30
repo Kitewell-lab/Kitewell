@@ -165,7 +165,10 @@ impl Kitewell {
         Ok(())
     }
 
-    /// Whether registration is currently paused.
+    /// Whether registration is currently paused. Defaults to `false`.
+    ///
+    /// Read-only, so the Lab tab can disable the check-in action and show the
+    /// paused state without guessing at a transaction error.
     pub fn paused(env: Env) -> bool {
         env.storage().instance().get(&PAUSED).unwrap_or(false)
     }
