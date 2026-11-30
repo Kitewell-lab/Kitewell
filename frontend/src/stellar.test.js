@@ -18,10 +18,10 @@ const {
   loadAccountMock,
   paymentsCallMock,
   offersCallMock,
-  ledgerCallMock,
   orderBookCallMock,
   claimableCallMock,
   assetCallMock,
+  ledgerCallMock,
   accountSponsorMock,
   accountsCallMock,
 } = vi.hoisted(() => ({
