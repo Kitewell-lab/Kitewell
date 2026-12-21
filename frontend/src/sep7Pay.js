@@ -1,3 +1,4 @@
+import { Buffer } from "buffer";
 import { StrKey } from "@stellar/stellar-sdk";
 import { getActiveNetwork } from "./network.js";
 import { validateAssetCode } from "./validateAssetCode.js";
