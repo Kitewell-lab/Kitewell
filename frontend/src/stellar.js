@@ -1238,7 +1238,42 @@ export function liquidityPoolWithdraw(poolId, amount, minAmountA, minAmountB) {
  *   mapped records plus the cursor for the next page (null on the last page).
  */
 /** List an account's trades separately from its payments. */
-export async function getTrades(publicKey, limit = 15, cursor) {
+export function tradeOperationId(trade) {
+  const match = /^(\d+)-\d+$/.exec(String(trade?.id ?? ""));
+  return match ? match[1] : null;
+}
+
+export function tradeLedger(trade) {
+  const id = tradeOperationId(trade);
+  if (!id) return null;
+  const ledger = Number(BigInt(id) >> 32n);
+  return Number.isSafeInteger(ledger) && ledger > 0 ? ledger : null;
+}
+
+export function tradeExplorerLink(trade, network = getActiveNetwork()) {
+  const hash = trade?.transaction_hash;
+  if (typeof hash !== "string" || !/^[a-f0-9]{64}$/i.test(hash)) return null;
+  return network.explorerBase
+    ? `${network.explorerBase}/tx/${hash}`
+    : `${network.horizonUrl}/transactions/${hash}`;
+}
+
+async function readTradeHashes(records, fetchOperation = (id) =>
+  getServer().operations().operation(id).call()) {
+  return Promise.all(records.map(async (trade) => {
+    if (/^[a-f0-9]{64}$/i.test(trade.transaction_hash ?? "")) return trade.transaction_hash;
+    const id = tradeOperationId(trade);
+    if (!id || !tradeLedger(trade)) return null;
+    try {
+      const operation = await fetchOperation(id);
+      return /^[a-f0-9]{64}$/i.test(operation?.transaction_hash ?? "") ? operation.transaction_hash : null;
+    } catch {
+      return null;
+    }
+  }));
+}
+
+export async function getTrades(publicKey, limit = 15, cursor, { fetchOperation } = {}) {
   if (!publicKey || typeof publicKey !== "string") {
     throw new Error("Public key is required.");
   }
@@ -1255,8 +1290,10 @@ export async function getTrades(publicKey, limit = 15, cursor) {
 
   const response = await builder.call();
 
+  const hashes = await readTradeHashes(response.records, fetchOperation);
   return {
-    records: response.records.map((trade) => ({
+    records: response.records.map((trade, index) => ({
+      ledger: tradeLedger(trade), transaction_hash: hashes[index],
       id: trade.id,
       ledger_close_time: trade.ledger_close_time,
       offer_id: trade.offer_id,
@@ -1758,8 +1795,9 @@ export async function getAccountTrades(publicKey, { limit = 10, cursor } = {}) {
   if (cursor) builder = builder.cursor(cursor);
   const response = await builder.call();
   const records = response.records || [];
+  const hashes = await readTradeHashes(records);
   return {
-    records: records.map((trade) => ({
+    records: records.map((trade, index) => ({
       id: trade.id,
       ledger: tradeLedger(trade),
       transaction_hash: hashes[index],
