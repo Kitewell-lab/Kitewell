@@ -5,6 +5,7 @@ import { mapBalances } from "./mapBalances.js";
 import { createRateLimiter } from "./rateLimit.js";
 import { resolveNetwork, resolveRequestNetwork } from "./networkConfig.js";
 import { mapTransactionFee } from "./transactionFee.js";
+import { addRegistryRoutes } from "./registryRoutes.js";
 
 /**
  * Build the Kitewell Express app.
@@ -21,7 +22,7 @@ import { mapTransactionFee } from "./transactionFee.js";
  *   defaults to `process.env`.
  * @returns {import("express").Express} The configured app (not listening).
  */
-export function createApp({ horizon, env = process.env } = {}) {
+export function createApp({ horizon, registryIndexer, env = process.env } = {}) {
   const {
     network: NETWORK,
     passphrase: NETWORK_PASSPHRASE,
@@ -116,6 +117,7 @@ export function createApp({ horizon, env = process.env } = {}) {
   app.use(express.json());
   app.use(requestLogger);
   app.use("/api", rateLimit);
+  addRegistryRoutes(app, { indexer: registryIndexer, network: NETWORK, adminToken: env.REGISTRY_ADMIN_TOKEN });
 
   app.get("/health", (_req, res) => {
     res.json({
