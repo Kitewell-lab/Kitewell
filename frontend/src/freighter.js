@@ -696,40 +696,8 @@ export async function simulateRegisterBuilder(publicKey, contractId, name) {
  * @returns {Promise<{ hash: string, confirmed: boolean }>}
  */
 export async function acceptAdminWithFreighter(publicKey, contractId) {
-  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
-    throw new Error("Pending admin address is invalid.");
-  }
-
-  await assertFreighterNetwork(expectedPassphrase);
-
-  return kitewellClient(contractId).register(
-    publicKey,
-    trimmed,
-    freighterSigner(publicKey)
-  );
-}
-
-/** Rename the connected builder's own check-in. */
-export async function renameBuilderWithFreighter(
-  publicKey,
-  contractId,
-  newName
-) {
-  const trimmed = (newName || "").trim();
-  if (!trimmed) {
-    throw new Error("Enter a builder name to rename.");
-  }
-  if ([...trimmed].length > 64) {
-    throw new Error("Builder name must be 64 characters or fewer.");
-  }
-  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
-    throw new Error("Connect a valid Freighter address first.");
-  }
-  if (!StellarSdk.StrKey.isValidContract(contractId)) {
-    throw new Error(
-      "Contract ID must be a valid Soroban contract strkey (C…)."
-    );
-  }
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) throw new Error("Pending admin address is invalid.");
+  if (!StellarSdk.StrKey.isValidContract(contractId)) throw new Error("Contract ID must be a valid Soroban contract strkey (C…).");
 
   const contract = new StellarSdk.Contract(contractId);
   const sourceAccount = await sorobanRpc.getAccount(publicKey);
@@ -759,6 +727,64 @@ export async function renameBuilderWithFreighter(
     if (status.status === "FAILED") {
       throw new Error(
         `Accept admin failed on-chain. Tx hash: ${sendResult.hash}`
+      );
+    }
+    await sleep(POLL_INTERVAL_MS);
+  }
+
+  return { hash: sendResult.hash, confirmed: false };
+}
+
+/** Rename the connected builder's own check-in. */
+export async function renameBuilderWithFreighter(
+  publicKey,
+  contractId,
+  newName
+) {
+  const trimmed = (newName || "").trim();
+  if (!trimmed) {
+    throw new Error("Enter a builder name to rename.");
+  }
+  if ([...trimmed].length > 64) {
+    throw new Error("Builder name must be 64 characters or fewer.");
+  }
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+  if (!StellarSdk.StrKey.isValidContract(contractId)) {
+    throw new Error(
+      "Contract ID must be a valid Soroban contract strkey (C…)."
+    );
+  }
+
+  const contract = new StellarSdk.Contract(contractId);
+  const sourceAccount = await sorobanRpc.getAccount(publicKey);
+  const transaction = buildContractTx(
+    contract,
+    "rename",
+    [StellarSdk.nativeToScVal(publicKey, { type: "address" }), StellarSdk.nativeToScVal(trimmed, { type: "string" })],
+    sourceAccount
+  );
+
+  const prepared = await sorobanRpc.prepareTransaction(transaction);
+  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
+  const sendResult = await sorobanRpc.sendTransaction(signedTx);
+
+  if (sendResult.status === "ERROR") {
+    throw new Error(
+      `Rename builder rejected by the network. Tx hash: ${sendResult.hash}`
+    );
+  }
+
+  // Poll for confirmation
+  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
+    const status = await sorobanRpc.getTransaction(sendResult.hash);
+    if (status.status === "SUCCESS") {
+      return { hash: sendResult.hash, confirmed: true };
+    }
+    if (status.status === "FAILED") {
+      throw new Error(
+        `Contract invoke failed on-chain. Tx hash: ${sendResult.hash}`
       );
     }
     await sleep(POLL_INTERVAL_MS);
