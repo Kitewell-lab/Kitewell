@@ -221,3 +221,31 @@ GET /api/payments/GABC…?limit=15&cursor=9876543210-0
 | 400 | `{ "error": "Unsupported network \"…\". Supported networks: TESTNET, FUTURENET." }` | Unknown `network` |
 | 400 | `{ "error": "Invalid cursor" }` | Horizon rejected the `cursor` (HTTP 400) |
 | 502 | `{ "error": "Could not load payments", "detail": "…" }` | Horizon unreachable |
+
+## Registry event history and recovery
+
+Set `REGISTRY_INDEX_DIR` to a writable, private persistent directory and
+`KITEWELL_CONTRACT_ID` to the deployed registry. Run one backend indexer per
+directory/network/contract. Set `REGISTRY_START_LEDGER` to the deployment ledger
+when known. The default starts at ledger 1. The worker polls RPC every ten
+seconds. Event rows, the cursor, gap ranges, and the builder projection are
+committed together via atomic file replacement. The disk store is intended for
+a single indexer and a bounded registry workload.
+
+- `GET /api/registry/events` returns event pages. Optional filters are
+  `address`, `kind`, `cursor`, and `limit` (1–200). Use the returned
+  `cursor` for the next page.
+- `GET /api/registry/builders` and `/api/registry/builders/:address` return
+  the projection. Each row includes a ledger, a source (`event` or
+  `snapshot`), and a `removed` flag.
+- `POST /api/registry/snapshot` runs a refresh if `REGISTRY_ADMIN_TOKEN`
+  is configured and the request supplies it as an Authorization bearer token.
+
+Both reads include the latest `snapshotLedger`, the next ledger to ingest
+(`nextLedger`), and inclusive `gaps`. A gap extends from the first incomplete
+ledger through the ledger before the snapshot, when ingestion resumes.
+`rpcOldestLedger` records where the RPC retention window started at recovery.
+Snapshots recover the then-current registry including removals of previously
+indexed builders. A builder who registered and unregistered entirely within
+a gap leaves no recoverable trace. The deployed contract emits register and
+pause events, so run a snapshot to reconcile rename and unregister calls.
