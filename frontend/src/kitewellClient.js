@@ -38,9 +38,12 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
     builder_count: { args: [], result: "u32", read: true },
     get_builder: { args: ["address"], result: "Option<string>", read: true },
     get_admin: { args: [], result: "Option<address>", read: true },
+    pause_state: { args: [], result: "PauseState", read: true },
     register: { args: ["address", "string"], result: "Result<(), Error>", read: false },
     unregister: { args: ["address"], result: "Result<(), Error>", read: false },
     set_paused: { args: ["address", "bool"], result: "Result<(), Error>", read: false },
+    set_pause: { args: ["address", "u32", "u32"], result: "Result<(), Error>", read: false },
+    clear_pause: { args: ["address", "u32"], result: "Result<(), Error>", read: false },
   }),
 });
 
@@ -265,5 +268,9 @@ export function createKitewellClient({
       invoke(publicKey, "unregister", [publicKey], signer),
     setPaused: (admin, paused, signer) =>
       invoke(admin, "set_paused", [admin, paused], signer),
+    setPause: (caller, scopes, untilLedger, signer) =>
+      invoke(caller, "set_pause", [caller, scopes, untilLedger], signer),
+    clearPause: (caller, scopes, signer) =>
+      invoke(caller, "clear_pause", [caller, scopes], signer),
   };
 }

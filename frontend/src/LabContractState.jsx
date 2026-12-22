@@ -25,6 +25,14 @@ export default function LabContractState({ labState, publicKey }) {
             {labState.paused ? "Yes — registration paused" : "No"}
           </span>
         </div>
+        {Array.isArray(labState.pausedActions) && labState.pausedActions.length > 0 && (
+          <div>
+            <span className="metadata-label">pause scopes</span>
+            <span className="metadata-value">
+              {labState.pausedActions.join(" ")}
+            </span>
+          </div>
+        )}
         <div>
           <span className="metadata-label">get_admin</span>
           <span className="metadata-value">

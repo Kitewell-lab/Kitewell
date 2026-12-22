@@ -43,9 +43,19 @@ import {
   deployKitewellContract,
   computeWasmHash,
   compareWasmHashes,
-  readPausedState,
+  readPauseState,
+  setPauseWithFreighter,
+  clearPauseWithFreighter,
   filterEventsByBuilder,
 } from "./freighter";
+import {
+  SCOPE_ALL,
+  SCOPE_REGISTER,
+  SCOPE_RENAME,
+  SCOPE_UNREGISTER,
+  describePausedActions,
+  pauseButtonState,
+} from "./pauseScopes";
 import {
   appendBuilderPage,
   isBuilderCountMismatch,
@@ -406,6 +416,13 @@ export default function App() {
   const [wasmCompareResult, setWasmCompareResult] = useState(null);
   const [registrationPaused, setRegistrationPaused] = useState(null);
   const [pausedReadError, setPausedReadError] = useState(null);
+  const [pauseForm, setPauseForm] = useState({
+    register: false,
+    rename: false,
+    unregister: false,
+    all: false,
+    untilLedger: "",
+  });
   const [builderFilterInput, setBuilderFilterInput] = useState("");
   const [activeBuilderFilter, setActiveBuilderFilter] = useState("");
   const [builderFilterError, setBuilderFilterError] = useState(null);
@@ -2434,7 +2451,21 @@ export default function App() {
     try {
       // Always read builder state
       const state = await readKitewellState(contractId, publicKey);
-      setLabState(state);
+      let pauseState = null;
+      try {
+        pauseState = await readPauseState(contractId);
+      } catch {
+        pauseState = null;
+      }
+      const pausedActions = pauseState ? describePausedActions(pauseState) : [];
+      const buttons = pauseState ? pauseButtonState(pauseState) : null;
+      setLabState({
+        ...state,
+        paused: buttons ? buttons.register : state.paused,
+        pauseState,
+        pausedActions,
+      });
+      setRegistrationPaused(buttons ? buttons.register : null);
       
       // Try to read admin state, but don't fail if the contract doesn't have
       // get_pending_admin yet (it's new in this PR and may not be deployed)
@@ -2455,6 +2486,64 @@ export default function App() {
       setLoading("");
     }
   }, [labInfo, publicKey, sessionContractId]);
+
+  const selectedPauseScopes = () => {
+    let scopes = 0;
+    if (pauseForm.register) scopes |= SCOPE_REGISTER;
+    if (pauseForm.rename) scopes |= SCOPE_RENAME;
+    if (pauseForm.unregister) scopes |= SCOPE_UNREGISTER;
+    if (pauseForm.all) scopes |= SCOPE_ALL;
+    return scopes;
+  };
+
+  const handleSetPause = async (e) => {
+    e.preventDefault();
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = labInfo?.network?.contract?.kitewell;
+    if (!contractId) {
+      return showToast("No contract id configured — deploy first.", "error");
+    }
+    const scopes = selectedPauseScopes();
+    if (!scopes) {
+      return showToast("Select at least one pause scope.", "error");
+    }
+    const until = pauseForm.untilLedger.trim() === "" ? 0 : Number(pauseForm.untilLedger);
+    if (!Number.isInteger(until) || until < 0) {
+      return showToast("Expiry ledger must be a whole number.", "error");
+    }
+    setLoading("set-pause");
+    try {
+      await setPauseWithFreighter(publicKey, contractId, scopes, until);
+      showToast("Pause scopes updated.");
+      await refreshLabState(contractId);
+    } catch (err) {
+      showToast(err.message || "Could not set pause scopes.", "error");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const handleClearPause = async () => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = labInfo?.network?.contract?.kitewell;
+    if (!contractId) {
+      return showToast("No contract id configured — deploy first.", "error");
+    }
+    const scopes = selectedPauseScopes();
+    if (!scopes) {
+      return showToast("Select at least one pause scope.", "error");
+    }
+    setLoading("clear-pause");
+    try {
+      await clearPauseWithFreighter(publicKey, contractId, scopes);
+      showToast("Selected pause scopes cleared.");
+      await refreshLabState(contractId);
+    } catch (err) {
+      showToast(err.message || "Could not clear pause scopes.", "error");
+    } finally {
+      setLoading("");
+    }
+  };
 
   const handleBuilderLookup = async (e) => {
     e.preventDefault();
@@ -5957,6 +6046,10 @@ export default function App() {
                     onAcceptAdmin={handleAcceptAdmin}
                     loading={loading}
                     Spinner={Spinner}
+                    pauseForm={pauseForm}
+                    setPauseForm={setPauseForm}
+                    onSetPause={handleSetPause}
+                    onClearPause={handleClearPause}
                   />
                   {labStateError && (
                     <div className="info-box info-box--warning">
@@ -6140,7 +6233,8 @@ export default function App() {
                         loading === "simulate" ||
                         requireWallet ||
                         !registerSimulationReady ||
-                        !canCallContract(contractStatus)
+                        !canCallContract(contractStatus) ||
+                        registrationPaused === true
                       }
                     >
                       {loading === "register" ? (
