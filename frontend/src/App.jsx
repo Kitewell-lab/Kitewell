@@ -171,6 +171,7 @@ import { decodeTransactionEnvelope } from "./txInspector";
 import TransactionHashLookup from "./TransactionHashLookup";
 import SigningPassphraseConfirmation from "./SigningPassphraseConfirmation";
 import MultisigCosignPanel from "./MultisigCosignPanel";
+import SignerPlanPanel from "./SignerPlanPanel";
 import LabAdminPanel from "./LabAdminPanel";
 import { completeWebAuthChallenge } from "./sep10WebAuth";
 import { loadIssuerCurrencyList } from "./issuerToml";
@@ -263,8 +264,6 @@ export default function App() {
   const [bookResult, setBookResult] = useState(null);
   const bookClearGenerationRef = useRef(0);
   const submitGuardRef = useRef(createSubmitGuard());
-  const [signers, setSigners] = useState([]);
-  const [signerWeights, setSignerWeights] = useState([]);
   const [, setResolvedFederation] = useState(null);
   const [rpcHealth, setRpcHealth] = useState({ ok: false, description: "Checking" });
   const [feeSetting, setFeeSetting] = useState(loadFeeSetting);
@@ -842,15 +841,6 @@ export default function App() {
       cancelled = true;
     };
   }, [balances]);
-
-  // Keep signerWeights in sync with signers
-  useEffect(() => {
-    if (signers.length !== signerWeights.length) {
-      // Initialize or trim weights to match signers count
-      const newWeights = signers.map(() => 0);
-      setSignerWeights(newWeights);
-    }
-  }, [signers.length, signerWeights.length]);
 
   // Balances arrive after the restored form is rendered. Reconcile the
   // remembered asset once they do: an asset no longer held is left blank and
@@ -2662,90 +2652,6 @@ export default function App() {
       showToast(err.message || "Contract invoke failed.", "error");
     } finally {
       submitGuardRef.current.end("register");
-      setLoading("");
-    }
-  };
-
-  // Handle signer weight change
-  const handleSignerWeightChange = (index, weight) => {
-    const newWeights = [...signerWeights];
-    newWeights[index] = weight;
-    setSignerWeights(newWeights);
-  };
-
-  // Handle remove signer
-  const handleRemoveSigner = (index) => {
-    // Check if removing this signer would lock out the high threshold
-    const currentSignerWeight = signerWeights[index] ?? 0;
-    const remainingWeight = signerWeights.filter((_, i) => i !== index).reduce((sum, w) => sum + (w ?? 0), 0);
-    if (remainingWeight < highThreshold && signers.length > 1) {
-      if (!window.confirm(
-        `Removing this signer would leave ${remainingWeight} total weight, which is below the high threshold of ${highThreshold}.\n\nAre you sure you want to remove this signer? This may lock you out of high-threshold operations.`
-      )) {
-        return;
-      }
-    }
-    setSigners(signers.filter((_, i) => i !== index));
-    setSignerWeights(signerWeights.filter((_, i) => i !== index));
-  };
-
-  // Handle add signer
-  const handleAddSigner = (newSignerKey) => {
-    if (!newSignerKey) return;
-    const trimmed = newSignerKey.trim();
-    if (!trimmed) return;
-    if (!StellarSdk.StrKey.isValidEd25519PublicKey(trimmed)) {
-      return showToast("Invalid signer public key format.", "error");
-    }
-    // Check if signer already exists
-    if (signers.includes(trimmed)) {
-      return showToast("This signer is already added.", "error");
-    }
-    setSigners([...signers, trimmed]);
-    setSignerWeights([...signerWeights, 0]);
-    showToast("Signer added with weight 0.");
-  };
-
-  // Handle setOptions transaction for signer weights and thresholds
-  const handleSetOptions = async (e) => {
-    e.preventDefault();
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
-
-    // Build the setOptions operation with the edited values
-    const operations = [];
-
-    // Build the setOptions params
-    const setOptionsParams = {
-      lowThreshold: lowThreshold,
-      medThreshold: medThreshold,
-      highThreshold: highThreshold,
-      signer: signers.map((signer, index) => ({
-        address: signer,
-        weight: signerWeights[index] ?? 0,
-      })),
-    };
-
-    // Build the setOptions transaction
-    try {
-      setLoading("setoptions");
-      const sourceAccount = await getServer().loadAccount(publicKey);
-      const txBuilder = new StellarSdk.TransactionBuilder(sourceAccount, {
-        fee: StellarSdk.BASE_FEE,
-        networkPassphrase: currentPassphrase(),
-      });
-      txBuilder.setOptions(setOptionsParams);
-      const txXDR = txBuilder.setTimeout(180).build().toXDR();
-
-      // Show the envelope before Freighter opens
-      setUnsignedEnvelope(txXDR);
-      showToast(
-        "Review the unsigned setOptions envelope, then sign in Freighter.",
-        "info"
-      );
-    } catch (err) {
-      trackFailedSubmit("setoptions", err);
-      showToast(err.message || "Failed to build setOptions transaction.", "error");
-    } finally {
       setLoading("");
     }
   };
@@ -7039,143 +6945,19 @@ export default function App() {
                 <div className="section__row">
                   <h2>Signer weights & thresholds</h2>
                   <p className="muted">
-                    Manage account thresholds and signer weights. Weights are 0–255.
-                    A weight of 0 removes a signer.
+                    Plan signer, master-weight and threshold changes as one change. It is
+                    checked before signing, ordered safely, and can pre-authorise a recovery.
+                    Weights are 0–255; a weight of 0 removes a signer.
                   </p>
                 </div>
-                {accountDetails ? (
-                  <div className="metadata-grid">
-                    <div>
-                      <span className="metadata-label">Current low threshold</span>
-                      <span className="metadata-value">{accountDetails.thresholds?.low ?? 0}</span>
-                    </div>
-                    <div>
-                      <span className="metadata-label">Current medium threshold</span>
-                      <span className="metadata-value">{accountDetails.thresholds?.medium ?? 0}</span>
-                    </div>
-                    <div>
-                      <span className="metadata-label">Current high threshold</span>
-                      <span className="metadata-value">{accountDetails.thresholds?.high ?? 0}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="muted">Connect Freighter to view current thresholds.</p>
-                )}
-                {!accountDetails && !publicKey && (
-                  <p className="muted">Connect Freighter to manage signers and thresholds.</p>
-                )}
-                {accountDetails && (
-                  <form className="form" onSubmit={handleSetOptions}>
-                    <div className="metadata-grid">
-                      <div>
-                        <span className="metadata-label">Low threshold</span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="255"
-                          step="1"
-                          value={lowThreshold}
-                          onChange={(e) => setLowThreshold(Number(e.target.value))}
-                        />
-                      </div>
-                      <div>
-                        <span className="metadata-label">Medium threshold</span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="255"
-                          step="1"
-                          value={medThreshold}
-                          onChange={(e) => setMedThreshold(Number(e.target.value))}
-                        />
-                      </div>
-                      <div>
-                        <span className="metadata-label">High threshold</span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="255"
-                          step="1"
-                          value={highThreshold}
-                          onChange={(e) => setHighThreshold(Number(e.target.value))}
-                        />
-                      </div>
-                    </div>
-                    <div className="section__row">
-                      <span className="metadata-label">Signers</span>
-                      <span className="metadata-value">{signers.length}</span>
-                    </div>
-                    {signers.length > 0 && (
-                      <ul className="signer-list">
-                        {signers.map((signer, index) => (
-                          <li key={signer} className="signer-row">
-                            <span className="signer-address">{signer}</span>
-                            <span className="signer-weight">
-                              <input
-                                type="number"
-                                min="0"
-                                max="255"
-                                step="1"
-                                value={signerWeights[index] ?? 0}
-                                onChange={(e) => handleSignerWeightChange(index, Number(e.target.value))}
-                              />
-                            </span>
-                            <button
-                              className="btn btn--secondary btn--sm"
-                              type="button"
-                              onClick={() => handleRemoveSigner(index)}
-                            >
-                              Remove
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {signers.length < 4 && (
-                      <div className="section__row">
-                        <span className="metadata-label">Add signer</span>
-                        <input
-                          type="text"
-                          placeholder="Signer public key (G...)"
-                          onChange={(e) => handleAddSigner(e.target.value)}
-                        />
-                        <button
-                          className="btn btn--primary"
-                          type="button"
-                          onClick={() => handleAddSigner(signerInput)}
-                          disabled={!signerInput}
-                        >
-                          Add
-                        </button>
-                      </div>
-                    )}
-                    <div className="section__row">
-                      <button
-                        className="btn btn--primary"
-                        type="submit"
-                        disabled={loading === "setoptions" || requireWallet}
-                      >
-                        {loading === "setoptions" ? (
-                          <>
-                            <Spinner /> Signing in Freighter…
-                          </>
-                        ) : (
-                          "Submit setOptions"
-                        )}
-                      </button>
-                    </div>
-                  </form>
-                )}
-                {accountDetails && (
-                  <div className="warning-box">
-                    <span className="eyebrow">Warning</span>
-                    <p className="muted">
-                      {medThreshold > (signers.reduce((sum, signer) => sum + (signerWeights[signers.indexOf(signer)] ?? 0), 0) || 0)
-                        ? "Medium threshold exceeds total signer weights."
-                        : "Thresholds are covered by the current signer weights."}
-                    </p>
-                  </div>
-                )}
+                <SignerPlanPanel
+                  publicKey={publicKey}
+                  accountDetails={accountDetails}
+                  baseReserveInStroops={baseReserveInStroops}
+                  networkPassphrase={activeNetwork.passphrase}
+                  onToast={showToast}
+                  onApplied={refreshAccountDetails}
+                />
               </div>
               <MultisigCosignPanel publicKey={publicKey} onToast={showToast} />
               {!labInfo && !labError && (

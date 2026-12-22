@@ -2095,6 +2095,72 @@ export async function setAccountOptionsWithFreighter(publicKey, options = {}) {
   return signAndSubmit(transaction, publicKey);
 }
 
+/**
+ * Submit a signer plan from `planSignerOperations` (signerPlan.js): one
+ * transaction per chunk, in order, each built on the account's fresh
+ * sequence and signed by the connected account. Stops at the first failure
+ * and reports how many transactions already landed.
+ *
+ * @param {string} publicKey Account being changed (also the signer).
+ * @param {object[][]} transactions Set-options bodies per transaction.
+ * @returns {Promise<object[]>} Horizon results, one per transaction.
+ */
+export async function applySignerPlanWithFreighter(publicKey, transactions) {
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+  if (!Array.isArray(transactions) || transactions.length === 0) {
+    throw new Error("The signer plan has no changes to submit.");
+  }
+
+  const results = [];
+  for (const [index, operations] of transactions.entries()) {
+    const sourceAccount = await getServer().loadAccount(publicKey);
+    const builder = new StellarSdk.TransactionBuilder(sourceAccount, {
+      fee: selectedFeePerOperation(),
+      networkPassphrase: currentPassphrase(),
+    });
+    operations.forEach((body) => builder.addOperation(StellarSdk.Operation.setOptions(body)));
+    try {
+      results.push(await signAndSubmit(builder.setTimeout(180).build(), publicKey));
+    } catch (error) {
+      if (transactions.length > 1) {
+        error.message = `Transaction ${index + 1} of ${transactions.length} failed (${index} already applied): ${error.message}`;
+      }
+      throw error;
+    }
+  }
+  return results;
+}
+
+/**
+ * Submit a recovery set-up from `buildRecoveryPlan` (signerPlan.js). The
+ * recovery envelope pre-authorised by the set-up is only valid at the
+ * sequence right after it, so the set-up is refused when the account's
+ * sequence has moved since the plan was built.
+ *
+ * @param {string} publicKey
+ * @param {{ setupOperations: object[], recoverySequence: string }} plan
+ */
+export async function setUpRecoveryWithFreighter(publicKey, plan) {
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+  const sourceAccount = await getServer().loadAccount(publicKey);
+  const expected = BigInt(sourceAccount.sequenceNumber()) + 2n;
+  if (BigInt(plan.recoverySequence) !== expected) {
+    throw new Error(
+      "The account's sequence changed since the recovery was built. Build it again so the recovery envelope matches."
+    );
+  }
+  const builder = new StellarSdk.TransactionBuilder(sourceAccount, {
+    fee: selectedFeePerOperation(),
+    networkPassphrase: currentPassphrase(),
+  });
+  plan.setupOperations.forEach((body) => builder.addOperation(StellarSdk.Operation.setOptions(body)));
+  return signAndSubmit(builder.setTimeout(180).build(), publicKey);
+}
+
 /** Claw back part of a holder's balance for an asset the issuer controls. */
 export async function clawbackWithFreighter(
   issuer,
