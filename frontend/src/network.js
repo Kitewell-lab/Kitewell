@@ -1,3 +1,5 @@
+import { AppError } from "./i18n/core.js";
+import { persistentStore } from "./persistentStore.js";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { fetchHorizonRoot } from "./api";
 
@@ -118,19 +120,18 @@ function normalizeHttpsUrl(value, field) {
   try {
     url = new URL(String(value || "").trim());
   } catch {
-    throw new Error(`${field} must be a valid HTTPS URL.`);
+    throw new AppError("FIELD_MUST_BE_A_VALID_HTTPS_URL", { field: String(field) });
   }
   if (url.protocol !== "https:") {
-    throw new Error(`${field} must use HTTPS.`);
+    throw new AppError("FIELD_MUST_USE_HTTPS", { field: String(field) });
   }
   return url.toString().replace(/\/$/, "");
 }
 
 function readCustomNetwork() {
   try {
-    const stored = globalThis.localStorage?.getItem(CUSTOM_NETWORK_STORAGE_KEY);
-    if (!stored) return null;
-    const parsed = JSON.parse(stored);
+    const parsed = persistentStore.snapshot("customNetwork");
+    if (!parsed) return null;
     return {
       id: "CUSTOM",
       label: String(parsed.label || "").trim(),
@@ -152,12 +153,12 @@ export function getAvailableNetworks() {
 }
 
 export function getNetworkById(id) {
-  return NETWORKS[id] || (id === "CUSTOM" ? customNetwork : null);
+  return Object.hasOwn(NETWORKS, id) ? NETWORKS[id] : id === "CUSTOM" ? customNetwork : null;
 }
 
 function readStoredNetworkId() {
   try {
-    const stored = globalThis.localStorage?.getItem(NETWORK_STORAGE_KEY);
+    const stored = persistentStore.snapshot("network");
     return stored && getNetworkById(stored) ? stored : DEFAULT_NETWORK_ID;
   } catch {
     return DEFAULT_NETWORK_ID;
@@ -165,6 +166,12 @@ function readStoredNetworkId() {
 }
 
 let activeNetworkId = readStoredNetworkId();
+
+export function reloadNetworkPreferences() {
+  customNetwork = readCustomNetwork();
+  activeNetworkId = readStoredNetworkId();
+  return activeNetworkId;
+}
 
 export function getActiveNetworkId() {
   return activeNetworkId;
@@ -181,15 +188,11 @@ export function isSupportedNetwork(id) {
 /** Switch the active network and persist the preference (best-effort). */
 export function setActiveNetwork(id) {
   if (!isSupportedNetwork(id)) {
-    throw new Error(`Unsupported network: ${id}`);
+    throw new AppError("UNSUPPORTED_NETWORK_ID", { id: String(id) });
   }
 
   activeNetworkId = id;
-  try {
-    globalThis.localStorage?.setItem(NETWORK_STORAGE_KEY, id);
-  } catch {
-    /* persistence is optional; the in-memory switch still applies */
-  }
+  persistentStore.writeSetting("network", id);
 
   return getNetworkById(id);
 }
@@ -198,8 +201,8 @@ export function setActiveNetwork(id) {
 function buildCustomNetwork({ name, horizonUrl, rpcUrl, passphrase }) {
   const label = String(name || "").trim();
   const normalizedPassphrase = String(passphrase || "").trim();
-  if (!label) throw new Error("Custom network name is required.");
-  if (!normalizedPassphrase) throw new Error("Network passphrase is required.");
+  if (!label) throw new AppError("CUSTOM_NETWORK_NAME_IS_REQUIRED");
+  if (!normalizedPassphrase) throw new AppError("NETWORK_PASSPHRASE_IS_REQUIRED");
 
   return {
     id: "CUSTOM",
@@ -214,14 +217,7 @@ function buildCustomNetwork({ name, horizonUrl, rpcUrl, passphrase }) {
 
 export function saveCustomNetwork(form) {
   customNetwork = buildCustomNetwork(form);
-  try {
-    globalThis.localStorage?.setItem(
-      CUSTOM_NETWORK_STORAGE_KEY,
-      JSON.stringify(customNetwork)
-    );
-  } catch {
-    /* The in-memory custom network remains usable for this session. */
-  }
+  persistentStore.writeSetting("customNetwork", customNetwork);
   return customNetwork;
 }
 
@@ -245,11 +241,7 @@ export async function saveVerifiedCustomNetwork(form, options = {}) {
 
 export function removeCustomNetwork() {
   customNetwork = null;
-  try {
-    globalThis.localStorage?.removeItem(CUSTOM_NETWORK_STORAGE_KEY);
-  } catch {
-    /* Storage cleanup is best-effort. */
-  }
+  persistentStore.writeSetting("customNetwork", undefined);
   if (activeNetworkId === "CUSTOM") return setActiveNetwork(DEFAULT_NETWORK_ID);
   return getActiveNetwork();
 }

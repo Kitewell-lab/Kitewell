@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { signTransaction } from "@stellar/freighter-api";
 import { getActiveNetwork } from "./network";
@@ -90,7 +91,7 @@ export function buildRevokeSponsorshipTransaction({
   timeout = 180,
 } = {}) {
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(sponsor)) {
-    throw new Error("Connect a valid Freighter address first.");
+    throw new AppError("WALLET_ADDRESS");
   }
 
   return new StellarSdk.TransactionBuilder(
@@ -116,7 +117,7 @@ export async function endSponsorshipWithFreighter(
   { server, sign = signTransaction, passphrase = getActiveNetwork().passphrase } = {}
 ) {
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(sponsor)) {
-    throw new Error("Connect a valid Freighter address first.");
+    throw new AppError("WALLET_ADDRESS");
   }
 
   const entry = identifySponsorshipEntry(row);
@@ -137,9 +138,7 @@ export async function endSponsorshipWithFreighter(
   });
 
   if (signResult?.error || !signResult?.signedTxXdr) {
-    throw new Error(
-      signResult?.error?.message || "Signing was rejected in Freighter."
-    );
+    throw (signResult?.error?.message ? new Error(signResult?.error?.message) : new AppError("SIGNING_WAS_REJECTED_IN_FREIGHTER"));
   }
 
   const signed = StellarSdk.TransactionBuilder.fromXDR(

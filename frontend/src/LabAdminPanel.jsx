@@ -1,3 +1,5 @@
+import { useLocale } from "./i18n/localeContext.js";
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 export default function LabAdminPanel({
   adminState,
   publicKey,
@@ -8,22 +10,23 @@ export default function LabAdminPanel({
   loading,
   Spinner,
 }) {
+  const { t: localizedText } = useLocale();
   if (!adminState) return null;
 
   const isAdmin = Boolean(publicKey && adminState.admin && publicKey === adminState.admin);
 
   return (
     <div className="info-box">
-      <span className="eyebrow">Admin</span>
+      <span className="eyebrow"><LocalizedMessage id="ui.admin" /></span>
       <div style={{ marginBottom: 12 }}>
-        <span className="metadata-label">Current admin</span>
+        <span className="metadata-label"><LocalizedMessage id="ui.currentAdmin" /></span>
         <code style={{ display: "block", marginTop: 4, overflowWrap: "anywhere" }}>
           {adminState.admin || "Unset"}
         </code>
       </div>
       <p className="muted">
         {!adminState.admin
-          ? "The contract admin is unset."
+          ? <LocalizedMessage id="ui.theContractAdminIsUnset" />
           : !publicKey
             ? "Connect a wallet to check whether it is the admin."
             : isAdmin
@@ -32,7 +35,7 @@ export default function LabAdminPanel({
       </p>
       {adminState.pendingAdmin && (
         <div style={{ marginBottom: 12 }}>
-          <span className="metadata-label">Pending admin</span>
+          <span className="metadata-label"><LocalizedMessage id="ui.pendingAdmin" /></span>
           <code style={{ display: "block", marginTop: 4, overflowWrap: "anywhere" }}>
             {adminState.pendingAdmin}
           </code>
@@ -40,13 +43,11 @@ export default function LabAdminPanel({
       )}
       {isAdmin && (
         <form onSubmit={onProposeAdmin} style={{ marginTop: 12 }}>
-          <label className="label" htmlFor="propose-admin-address">
-            Propose successor admin
-          </label>
+          <label className="label" htmlFor="propose-admin-address"><LocalizedMessage id="ui.proposeSuccessorAdmin" /></label>
           <input
             id="propose-admin-address"
             className="input"
-            placeholder="G… address"
+            placeholder={localizedText("ui.gAddress")}
             value={proposeAdminForm.address}
             onChange={(event) =>
               setProposeAdminForm({ address: event.target.value })
@@ -59,19 +60,16 @@ export default function LabAdminPanel({
           >
             {loading === "propose-admin" ? (
               <>
-                <Spinner /> Proposing…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="ui.proposing" /></>
             ) : (
-              "Propose admin"
+              <LocalizedMessage id="ui.proposeAdmin" />
             )}
           </button>
         </form>
       )}
       {publicKey && publicKey === adminState.pendingAdmin && (
         <div style={{ marginTop: 12 }}>
-          <p className="muted" style={{ marginBottom: 8 }}>
-            You are the pending admin. Accept to become the live admin.
-          </p>
+          <p className="muted" style={{ marginBottom: 8 }}><LocalizedMessage id="ui.youAreThePendingAdminAcceptToBecomeTheLiveAdmin" /></p>
           <button
             className="btn btn--primary"
             type="button"
@@ -80,10 +78,9 @@ export default function LabAdminPanel({
           >
             {loading === "accept-admin" ? (
               <>
-                <Spinner /> Accepting…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="ui.accepting" /></>
             ) : (
-              "Accept admin"
+              <LocalizedMessage id="ui.acceptAdmin" />
             )}
           </button>
         </div>

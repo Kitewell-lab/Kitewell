@@ -66,3 +66,16 @@ Full maintainer guide: https://docs.drips.network/wave/maintainers/participating
 ## Code of conduct
 
 See [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
+
+## Frontend messages
+
+Add English and Arabic entries together in `frontend/src/i18n/messages.js`.
+Use stable identifiers and named placeholders such as `{network}`. Resolve
+messages at presentation time with `useLocale().t` or attach a code and
+parameters to an `AppError`. A toast can carry `messageRef(key, params)`,
+so changing the selected language also updates an active toast.
+
+Use the locale formatter for dates, amounts and relative time. Keep wallet
+addresses, hashes and decimal amounts in left-to-right isolated elements
+and use CSS logical properties for layout. Keep serialized CSV amounts
+and ledger inputs in their original machine-readable form.

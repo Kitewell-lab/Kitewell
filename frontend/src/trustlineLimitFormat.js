@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 /**
  * Trustline limit formatter/validator.
  *
@@ -120,18 +121,18 @@ export function formatTrustlineLimit(limit) {
 
   // Check for negative sign before regex validation
   if (text.startsWith("-")) {
-    throw new Error("Trustline limit cannot be negative.");
+    throw new AppError("TRUSTLINE_LIMIT_CANNOT_BE_NEGATIVE");
   }
 
   // Validate numeric format
   if (!/^\d+(\.\d+)?$/.test(text)) {
-    throw new Error("Trustline limit must be a non-negative number, 'max', or 'zero'.");
+    throw new AppError("TRUSTLINE_LIMIT_MUST_BE_A_NON_NEGATIVE_NUMBER_MAX_OR_ZERO");
   }
 
   // Check decimal places
   const [, fraction = ""] = text.split(".");
   if (fraction.length > 7) {
-    throw new Error("Trustline limit supports at most 7 decimal places.");
+    throw new AppError("TRUSTLINE_LIMIT_SUPPORTS_AT_MOST_7_DECIMAL_PLACES");
   }
 
   // Normalize the numeric string (remove leading zeros)
@@ -149,7 +150,7 @@ export function formatTrustlineLimit(limit) {
 
   // Check range using string comparison to avoid floating point precision issues
   if (compareDecimalStrings(normalizedText, MAX_TRUSTLINE_LIMIT) > 0) {
-    throw new Error(`Trustline limit cannot exceed ${MAX_TRUSTLINE_LIMIT}.`);
+    throw new AppError("TRUSTLINE_LIMIT_CANNOT_EXCEED_MAX_TRUSTLINE_LIMIT", { MAX_TRUSTLINE_LIMIT: String(MAX_TRUSTLINE_LIMIT) });
   }
 
   // Normalize to 7 decimal places

@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { getActiveNetworkId, getNetworkById } from "./network";
 import { mapTransactionFee } from "./historyFee";
@@ -36,10 +37,10 @@ export const PAYMENT_STREAM_REASONS = Object.freeze([
  */
 export function paymentsStreamUrl(horizonUrl, publicKey, { cursor, limit = STREAM_LIMIT } = {}) {
   if (typeof horizonUrl !== "string" || !horizonUrl.trim()) {
-    throw new Error("There is no Horizon URL to stream payments from.");
+    throw new AppError("THERE_IS_NO_HORIZON_URL_TO_STREAM_PAYMENTS_FROM");
   }
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
-    throw new Error("Connect a valid Stellar account (G…) first.");
+    throw new AppError("CONNECT_A_VALID_STELLAR_ACCOUNT_G_FIRST");
   }
 
   const url = new URL(
@@ -109,20 +110,20 @@ export function openPaymentsStream({
   onClose,
 } = {}) {
   if (typeof url !== "string" || !url) {
-    throw new Error("There is no payments stream URL to open.");
+    throw new AppError("THERE_IS_NO_PAYMENTS_STREAM_URL_TO_OPEN");
   }
   const factory =
     createEventSource ??
     ((target) => {
       if (typeof globalThis.EventSource !== "function") {
-        throw new Error("This session cannot open an event stream.");
+        throw new AppError("THIS_SESSION_CANNOT_OPEN_AN_EVENT_STREAM");
       }
       return new globalThis.EventSource(target);
     });
 
   const source = factory(url);
   if (!source || typeof source.addEventListener !== "function") {
-    throw new Error("The payments stream transport is not usable.");
+    throw new AppError("THE_PAYMENTS_STREAM_TRANSPORT_IS_NOT_USABLE");
   }
 
   let open = true;
@@ -155,7 +156,7 @@ export function openPaymentsStream({
 
 function defaultHorizonUrlFor(networkId) {
   const network = getNetworkById(networkId);
-  if (!network) throw new Error(`Unsupported network: ${networkId}`);
+  if (!network) throw new AppError("UNSUPPORTED_NETWORK_NETWORKID", { networkId: String(networkId) });
   return network.horizonUrl;
 }
 
@@ -250,7 +251,7 @@ export function createPaymentStreamController({
   /** Close the stream for one of {@link PAYMENT_STREAM_REASONS}. */
   function stop(reason = "disconnect") {
     if (!PAYMENT_STREAM_REASONS.includes(reason)) {
-      throw new Error(`Unknown payments stream reason: ${reason}`);
+      throw new AppError("UNKNOWN_PAYMENTS_STREAM_REASON_REASON", { reason: String(reason) });
     }
     const current = handle;
     handle = null;

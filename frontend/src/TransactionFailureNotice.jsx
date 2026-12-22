@@ -1,28 +1,29 @@
+import { useLocale } from "./i18n/localeContext.js";
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 export default function TransactionFailureNotice({ failure }) {
+  const { display } = useLocale();
   if (!failure) return null;
 
   const operations = failure.operations ?? [];
 
   return (
     <section className="info-box info-box--warning" role="alert">
-      <span className="eyebrow">Transaction failed</span>
+      <span className="eyebrow"><LocalizedMessage id="ui.transactionFailed" /></span>
       {operations.length > 0 ? (
         <ul className="transaction-failure__operations">
           {operations.map(({ index, code, explanation }) => (
-            <li key={`${index}-${code}`}>
-              Operation index {index} · <code>{code}</code>
-              {explanation ? ` — ${explanation}` : ""}
+            <li key={`${index}-${code}`}><LocalizedMessage id="ui.operationIndex" />{" "}{index} · <code>{code}</code>
+              {explanation ? <LocalizedMessage id="ui.explanation" params={{ explanation: display(explanation) }} /> : ""}
             </li>
           ))}
         </ul>
       ) : (
-        <p>Transaction-level failure; no operation index was returned.</p>
+        <p><LocalizedMessage id="ui.transactionLevelFailureNoOperationIndexWasReturned" /></p>
       )}
       {failure.transactionCode && (
-        <p>
-          Transaction result code: <code>{failure.transactionCode}</code>
+        <p><LocalizedMessage id="ui.transactionResultCode" />{" "}<code>{failure.transactionCode}</code>
           {failure.transactionExplanation
-            ? ` — ${failure.transactionExplanation}`
+            ? <LocalizedMessage id="ui.transactionexplanation" params={{ transactionExplanation: display(failure.transactionExplanation) }} />
             : ""}
         </p>
       )}

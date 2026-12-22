@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { getActiveNetwork } from "./network";
 
@@ -95,29 +96,27 @@ function signatureMatches(envelope, hash, account) {
  */
 export function normaliseAuthEndpoint(endpoint) {
   if (typeof endpoint !== "string" || !endpoint.trim()) {
-    throw new Error("Enter the anchor's web-auth endpoint.");
+    throw new AppError("ENTER_THE_ANCHOR_S_WEB_AUTH_ENDPOINT");
   }
   const trimmed = endpoint.trim();
   if (/\s/.test(trimmed)) {
-    throw new Error("The web-auth endpoint cannot contain spaces.");
+    throw new AppError("THE_WEB_AUTH_ENDPOINT_CANNOT_CONTAIN_SPACES");
   }
   if (!trimmed.toLowerCase().startsWith(HTTPS_PREFIX)) {
-    throw new Error("The web-auth endpoint must use https://.");
+    throw new AppError("THE_WEB_AUTH_ENDPOINT_MUST_USE_HTTPS");
   }
 
   let url;
   try {
     url = new URL(trimmed);
   } catch {
-    throw new Error("The web-auth endpoint is not a readable URL.");
+    throw new AppError("THE_WEB_AUTH_ENDPOINT_IS_NOT_A_READABLE_URL");
   }
   if (url.username || url.password) {
-    throw new Error("The web-auth endpoint cannot embed credentials.");
+    throw new AppError("THE_WEB_AUTH_ENDPOINT_CANNOT_EMBED_CREDENTIALS");
   }
   if (url.search) {
-    throw new Error(
-      "Enter the endpoint without query parameters; the account is appended for you."
-    );
+    throw new AppError("ENTER_THE_ENDPOINT_WITHOUT_QUERY_PARAMETERS_THE_ACCOUNT_IS_APPENDED_FOR");
   }
   return url.toString().replace(/\/$/, "");
 }
@@ -135,7 +134,7 @@ export function normaliseAuthEndpoint(endpoint) {
 export function challengeRequestUrl(endpoint, { account, homeDomains } = {}) {
   const base = normaliseAuthEndpoint(endpoint);
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(account)) {
-    throw new Error("Connect a valid Stellar account (G…) first.");
+    throw new AppError("CONNECT_A_VALID_STELLAR_ACCOUNT_G_FIRST");
   }
 
   const url = new URL(base);
@@ -166,7 +165,7 @@ export async function fetchUnsignedChallenge({
   fetchFn = globalThis.fetch,
 } = {}) {
   if (typeof fetchFn !== "function") {
-    throw new Error("This session cannot make requests, so no challenge can be fetched.");
+    throw new AppError("THIS_SESSION_CANNOT_MAKE_REQUESTS_SO_NO_CHALLENGE_CAN_BE_FETCHED");
   }
   const requestUrl = challengeRequestUrl(endpoint, { account, homeDomains });
   const response = await fetchFn(requestUrl, {
@@ -174,9 +173,7 @@ export async function fetchUnsignedChallenge({
     headers: { Accept: "application/json" },
   });
   if (!response.ok) {
-    throw new Error(
-      `The web-auth endpoint replied ${response.status}; no challenge was returned.`
-    );
+    throw new AppError("THE_WEB_AUTH_ENDPOINT_REPLIED_STATUS_NO_CHALLENGE_WAS_RETURNED", { status: String(response.status) });
   }
 
   const payload = await readJsonBody(
@@ -184,7 +181,7 @@ export async function fetchUnsignedChallenge({
     "The web-auth endpoint did not return a JSON challenge."
   );
   if (typeof payload.challenge !== "string" || !payload.challenge) {
-    throw new Error("The web-auth endpoint returned no challenge transaction.");
+    throw new AppError("THE_WEB_AUTH_ENDPOINT_RETURNED_NO_CHALLENGE_TRANSACTION");
   }
   return { challengeXdr: payload.challenge, requestUrl };
 }
@@ -214,60 +211,52 @@ export function inspectChallenge({
   nowMs = Date.now(),
 } = {}) {
   if (typeof challengeXdr !== "string" || !challengeXdr) {
-    throw new Error("There is no challenge transaction to read.");
+    throw new AppError("THERE_IS_NO_CHALLENGE_TRANSACTION_TO_READ");
   }
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(clientAccount)) {
-    throw new Error("The client account must be a valid Stellar public key (G…).");
+    throw new AppError("THE_CLIENT_ACCOUNT_MUST_BE_A_VALID_STELLAR_PUBLIC_KEY_G");
   }
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(expectedServerAccount)) {
-    throw new Error("The endpoint's server account must be a valid Stellar public key (G…).");
+    throw new AppError("THE_ENDPOINT_S_SERVER_ACCOUNT_MUST_BE_A_VALID_STELLAR_PUBLIC");
   }
 
   let transaction;
   try {
     transaction = StellarSdk.TransactionBuilder.fromXDR(challengeXdr, networkPassphrase);
   } catch {
-    throw new Error("The challenge is not a transaction for this network.");
+    throw new AppError("THE_CHALLENGE_IS_NOT_A_TRANSACTION_FOR_THIS_NETWORK");
   }
   if (transaction instanceof StellarSdk.FeeBumpTransaction) {
-    throw new Error("The challenge must be a base transaction, not a fee bump.");
+    throw new AppError("THE_CHALLENGE_MUST_BE_A_BASE_TRANSACTION_NOT_A_FEE_BUMP");
   }
 
   if (transaction.source !== expectedServerAccount) {
-    throw new Error(
-      `Refused: the challenge's source account is ${transaction.source}, not the endpoint's server ${expectedServerAccount}.`
-    );
+    throw new AppError("REFUSED_THE_CHALLENGE_S_SOURCE_ACCOUNT_IS_SOURCE_NOT_THE_ENDPOINT", { source: String(transaction.source), expectedServerAccount: String(expectedServerAccount) });
   }
 
   const [firstOperation] = transaction.operations;
   if (!firstOperation) {
-    throw new Error("Refused: the challenge holds no operations.");
+    throw new AppError("REFUSED_THE_CHALLENGE_HOLDS_NO_OPERATIONS");
   }
   if (firstOperation.type !== MANAGE_DATA_TYPE) {
-    throw new Error(
-      `Refused: the first challenge operation must be manageData, not ${firstOperation.type}.`
-    );
+    throw new AppError("REFUSED_THE_FIRST_CHALLENGE_OPERATION_MUST_BE_MANAGEDATA_NOT_TYPE", { type: String(firstOperation.type) });
   }
   if (firstOperation.source !== clientAccount) {
-    throw new Error("Refused: the challenge's first operation is not addressed to this account.");
+    throw new AppError("REFUSED_THE_CHALLENGE_S_FIRST_OPERATION_IS_NOT_ADDRESSED_TO_THIS");
   }
 
   const { minTime, maxTime } = transaction.timeBounds || {};
   const expiresAt = timestampOrZero(maxTime);
   if (expiresAt === null) {
-    throw new Error("Refused: the challenge sets no expiry.");
+    throw new AppError("REFUSED_THE_CHALLENGE_SETS_NO_EXPIRY");
   }
   const expiresAtMs = expiresAt * 1000;
   const validFrom = timestampOrZero(minTime);
   if (expiresAtMs <= nowMs) {
-    throw new Error(
-      `Refused: the challenge expired at ${new Date(expiresAtMs).toISOString()}.`
-    );
+    throw new AppError("REFUSED_THE_CHALLENGE_EXPIRED_AT_VALUE1", { value1: String(new Date(expiresAtMs).toISOString()) });
   }
   if (validFrom !== null && validFrom * 1000 > nowMs) {
-    throw new Error(
-      `Refused: the challenge is not valid until ${new Date(validFrom * 1000).toISOString()}.`
-    );
+    throw new AppError("REFUSED_THE_CHALLENGE_IS_NOT_VALID_UNTIL_VALUE1", { value1: String(new Date(validFrom * 1000).toISOString()) });
   }
 
   const webAuthDomainOp = transaction.operations.find(
@@ -298,11 +287,11 @@ export function inspectChallenge({
  */
 export async function signChallengeEnvelope({ challengeXdr, sign } = {}) {
   if (typeof sign !== "function") {
-    throw new Error("Freighter is not available to sign the challenge.");
+    throw new AppError("FREIGHTER_IS_NOT_AVAILABLE_TO_SIGN_THE_CHALLENGE");
   }
   const signedXdr = await sign(challengeXdr);
   if (typeof signedXdr !== "string" || !signedXdr) {
-    throw new Error("Freighter returned no signed challenge.");
+    throw new AppError("FREIGHTER_RETURNED_NO_SIGNED_CHALLENGE");
   }
   return signedXdr;
 }
@@ -327,10 +316,10 @@ export function verifyChallengeSignatures({
   try {
     envelope = StellarSdk.TransactionBuilder.fromXDR(envelopeXdr, networkPassphrase);
   } catch {
-    throw new Error("The signed challenge is not a transaction for this network.");
+    throw new AppError("THE_SIGNED_CHALLENGE_IS_NOT_A_TRANSACTION_FOR_THIS_NETWORK");
   }
   if (envelope instanceof StellarSdk.FeeBumpTransaction) {
-    throw new Error("The signed challenge must be a base transaction.");
+    throw new AppError("THE_SIGNED_CHALLENGE_MUST_BE_A_BASE_TRANSACTION");
   }
 
   const hash = envelope.hash();
@@ -364,13 +353,13 @@ export function assertEnvelopeUnchanged({
     unsigned = new StellarSdk.Transaction(unsignedXdr, networkPassphrase);
     signed = new StellarSdk.Transaction(signedXdr, networkPassphrase);
   } catch {
-    throw new Error("The signed challenge does not match the challenge that was shown.");
+    throw new AppError("THE_SIGNED_CHALLENGE_DOES_NOT_MATCH_THE_CHALLENGE_THAT_WAS_SHOWN");
   }
   if (
     unsigned.signatures.length >= signed.signatures.length ||
     !sameHash(unsigned.hash(), signed.hash())
   ) {
-    throw new Error("Refused: signing altered the challenge envelope.");
+    throw new AppError("REFUSED_SIGNING_ALTERED_THE_CHALLENGE_ENVELOPE");
   }
 }
 
@@ -393,10 +382,10 @@ export async function postSignedChallenge({
 } = {}) {
   const base = normaliseAuthEndpoint(endpoint);
   if (typeof signedXdr !== "string" || !signedXdr) {
-    throw new Error("There is no signed challenge to post.");
+    throw new AppError("THERE_IS_NO_SIGNED_CHALLENGE_TO_POST");
   }
   if (typeof fetchFn !== "function") {
-    throw new Error("This session cannot make requests, so the challenge cannot be posted.");
+    throw new AppError("THIS_SESSION_CANNOT_MAKE_REQUESTS_SO_THE_CHALLENGE_CANNOT_BE_POSTED");
   }
 
   const response = await fetchFn(base, {
@@ -405,9 +394,7 @@ export async function postSignedChallenge({
     body: JSON.stringify({ transaction: signedXdr }),
   });
   if (!response.ok) {
-    throw new Error(
-      `The web-auth endpoint rejected the signed challenge (${response.status}).`
-    );
+    throw new AppError("THE_WEB_AUTH_ENDPOINT_REJECTED_THE_SIGNED_CHALLENGE_STATUS", { status: String(response.status) });
   }
 
   const payload = await readJsonBody(
@@ -415,7 +402,7 @@ export async function postSignedChallenge({
     "The web-auth endpoint did not return an access token."
   );
   if (typeof payload.token !== "string" || !payload.token) {
-    throw new Error("The web-auth endpoint returned no access token.");
+    throw new AppError("THE_WEB_AUTH_ENDPOINT_RETURNED_NO_ACCESS_TOKEN");
   }
   return payload.token;
 }
@@ -434,11 +421,11 @@ export async function postSignedChallenge({
  */
 export function readJwtClaims(token, { expectedSubject, nowMs = Date.now() } = {}) {
   if (typeof token !== "string" || !token) {
-    throw new Error("There is no access token to read.");
+    throw new AppError("THERE_IS_NO_ACCESS_TOKEN_TO_READ");
   }
   const segments = token.split(".");
   if (segments.length !== 3) {
-    throw new Error("The access token is not a JSON web token.");
+    throw new AppError("THE_ACCESS_TOKEN_IS_NOT_A_JSON_WEB_TOKEN");
   }
 
   const payload = decodeJsonSegment(
@@ -446,15 +433,15 @@ export function readJwtClaims(token, { expectedSubject, nowMs = Date.now() } = {
     "The access token's payload could not be read."
   );
   if (typeof payload.sub !== "string" || !payload.sub) {
-    throw new Error("The access token names no subject.");
+    throw new AppError("THE_ACCESS_TOKEN_NAMES_NO_SUBJECT");
   }
   if (expectedSubject && payload.sub !== expectedSubject) {
-    throw new Error("The access token was issued for a different account.");
+    throw new AppError("THE_ACCESS_TOKEN_WAS_ISSUED_FOR_A_DIFFERENT_ACCOUNT");
   }
 
   const expiresAt = timestampOrZero(payload.exp);
   if (expiresAt === null) {
-    throw new Error("The access token carries no expiry.");
+    throw new AppError("THE_ACCESS_TOKEN_CARRIES_NO_EXPIRY");
   }
   const issuedAt = timestampOrZero(payload.iat);
   const expiresAtMs = expiresAt * 1000;
@@ -531,9 +518,7 @@ export async function completeWebAuthChallenge({
     networkPassphrase,
   });
   if (!signatures.serverSigned || !signatures.clientSigned) {
-    throw new Error(
-      "Refused: the signed challenge is not backed by both the server's and this account's signature."
-    );
+    throw new AppError("REFUSED_THE_SIGNED_CHALLENGE_IS_NOT_BACKED_BY_BOTH_THE_SERVER");
   }
 
   const token = await postSignedChallenge({ endpoint, signedXdr, fetchFn });

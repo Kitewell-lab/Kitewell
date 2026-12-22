@@ -1,3 +1,5 @@
+import { useLocale } from "./i18n/localeContext.js";
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { useState } from "react";
 import {
   inspectMultisigEnvelope,
@@ -7,6 +9,7 @@ import {
 
 /** Paste a multi-sig envelope, co-sign it with Freighter, submit at medium threshold. */
 export default function MultisigCosignPanel({ publicKey, onToast }) {
+  const { t: localizedText } = useLocale();
   const [xdr, setXdr] = useState("");
   const [summary, setSummary] = useState(null);
   const [busy, setBusy] = useState("");
@@ -38,15 +41,13 @@ export default function MultisigCosignPanel({ publicKey, onToast }) {
   return (
     <div className="section" id="multisig-cosign-section">
       <div className="section__row">
-        <h2>Co-sign a multi-sig envelope</h2>
-        <p className="muted">
-          Paste an envelope to see who has signed. Existing signatures are kept.
-        </p>
+        <h2><LocalizedMessage id="ui.coSignAMultiSigEnvelope" /></h2>
+        <p className="muted"><LocalizedMessage id="ui.pasteAnEnvelopeToSeeWhoHasSignedExistingSignaturesAre" /></p>
       </div>
       <textarea
         rows={4}
         value={xdr}
-        placeholder="Transaction envelope XDR (base64)"
+        placeholder={localizedText("ui.transactionEnvelopeXDRBase64")}
         onChange={(e) => {
           setXdr(e.target.value);
           setSummary(null);
@@ -61,18 +62,18 @@ export default function MultisigCosignPanel({ publicKey, onToast }) {
       />
       <div className="section__row">
         <button type="button" disabled={!xdr.trim() || busy} onClick={() => inspect()}>
-          {busy === "inspect" ? "Checking…" : "Check signatures"}
+          {busy === "inspect" ? <LocalizedMessage id="ui.checking" /> : <LocalizedMessage id="ui.checkSignatures" />}
         </button>
       </div>
       {error && <p className="error">{error}</p>}
       {summary && (
         <>
-          <h3 className="subhead">Signatures on this envelope</h3>
+          <h3 className="subhead"><LocalizedMessage id="ui.signaturesOnThisEnvelope" /></h3>
           {summary.signatures.length > 0 ? (
             <ul className="signature-list">
               {summary.signatures.map((signature, index) => (
                 <li key={`${signature.hint}-${index}`}>
-                  <code>hint {signature.hint}</code> ·{" "}
+                  <code><LocalizedMessage id="ui.hint" />{" "}{signature.hint}</code> ·{" "}
                   {signature.matched ? (
                     <>
                       <code>{signature.signer}</code>
@@ -81,40 +82,37 @@ export default function MultisigCosignPanel({ publicKey, onToast }) {
                   ) : (
                     <span>
                       {signature.status === "invalid"
-                        ? "unmatched (does not verify on this network)"
-                        : "unmatched"}
+                        ? <LocalizedMessage id="ui.unmatchedDoesNotVerifyOnThisNetwork" />
+                        : <LocalizedMessage id="ui.unmatched" />}
                     </span>
                   )}
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="muted">This envelope has no signatures yet.</p>
+            <p className="muted"><LocalizedMessage id="ui.thisEnvelopeHasNoSignaturesYet" /></p>
           )}
-          <h3 className="subhead">Signers on the source account</h3>
+          <h3 className="subhead"><LocalizedMessage id="ui.signersOnTheSourceAccount" /></h3>
           <ul className="signature-list">
             {summary.signers.map((s) => (
               <li key={s.key}>
-                <code>{s.key}</code> · weight {s.weight} ·{" "}
-                {s.signed ? "signed" : "not signed"}
-                {s.key === publicKey ? " (you)" : ""}
+                <code>{s.key}</code>{" "}<LocalizedMessage id="ui.weight" />{" "}{s.weight} ·{" "}
+                {s.signed ? <LocalizedMessage id="ui.signed" /> : <LocalizedMessage id="ui.notSigned" />}
+                {s.key === publicKey ? <LocalizedMessage id="ui.you" /> : ""}
               </li>
             ))}
           </ul>
           {summary.unknown > 0 && (
             <p className="muted">
-              {summary.unknown} signature(s) could not be matched to a signer on
-              the source account.
-            </p>
+              {summary.unknown}{" "}<LocalizedMessage id="ui.signatureSCouldNotBeMatchedToASignerOnThe" /></p>
           )}
-          <p>
-            Weight {summary.totalWeight} — low ({summary.thresholds.low}):{" "}
-            {summary.meets.low ? "met" : "not met"}, medium ({summary.thresholds.medium}):{" "}
-            {summary.meets.medium ? "met" : "not met"}, high ({summary.thresholds.high}):{" "}
-            {summary.meets.high ? "met" : "not met"}
+          <p><LocalizedMessage id="ui.weight2" />{" "}{summary.totalWeight}{" "}<LocalizedMessage id="ui.low" />{summary.thresholds.low}):{" "}
+            {summary.meets.low ? <LocalizedMessage id="ui.met" /> : <LocalizedMessage id="ui.notMet" />}<LocalizedMessage id="ui.medium" />{summary.thresholds.medium}):{" "}
+            {summary.meets.medium ? <LocalizedMessage id="ui.met" /> : <LocalizedMessage id="ui.notMet" />}<LocalizedMessage id="ui.high" />{summary.thresholds.high}):{" "}
+            {summary.meets.high ? <LocalizedMessage id="ui.met" /> : <LocalizedMessage id="ui.notMet" />}
           </p>
           {publicKey && !me && (
-            <p className="muted">The connected account is not a signer on this envelope.</p>
+            <p className="muted"><LocalizedMessage id="ui.theConnectedAccountIsNotASignerOnThisEnvelope" /></p>
           )}
           <div className="section__row">
             <button
@@ -129,7 +127,7 @@ export default function MultisigCosignPanel({ publicKey, onToast }) {
                 })
               }
             >
-              {busy === "sign" ? "Signing in Freighter…" : "Add my signature"}
+              {busy === "sign" ? <LocalizedMessage id="ui.signingInFreighter" /> : <LocalizedMessage id="ui.addMySignature" />}
             </button>
             <button
               type="button"
@@ -141,7 +139,7 @@ export default function MultisigCosignPanel({ publicKey, onToast }) {
                 })
               }
             >
-              {busy === "submit" ? "Submitting…" : "Submit"}
+              {busy === "submit" ? <LocalizedMessage id="ui.submitting" /> : <LocalizedMessage id="ui.submit" />}
             </button>
           </div>
         </>

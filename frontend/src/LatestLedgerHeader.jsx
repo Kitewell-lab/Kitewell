@@ -1,3 +1,4 @@
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { useEffect, useState } from "react";
 import { NETWORKS } from "./network";
 import { getLatestLedger } from "./stellar";
@@ -79,27 +80,25 @@ export default function LatestLedgerHeader({ networkId }) {
       aria-label={`Latest ledger on ${network?.label ?? networkId}`}
     >
       <div className="ledger-status__heading">
-        <span className="eyebrow">Latest ledger · {network?.label ?? networkId}</span>
-        <strong>{ledger ? `#${ledger.sequence}` : "—"}</strong>
+        <span className="eyebrow"><LocalizedMessage id="ui.latestLedger" />{" "}{network?.label ?? networkId}</span>
+        <strong>{ledger ? <LocalizedMessage id="ui.sequence" params={{ sequence: String(ledger.sequence) }} /> : "—"}</strong>
       </div>
       <dl className="ledger-status__values">
         <div>
-          <dt>Closed (UTC)</dt>
+          <dt><LocalizedMessage id="ui.closedUTC" /></dt>
           <dd>{ledger ? formatUtc(ledger.closedAt) : "—"}</dd>
         </div>
         <div>
-          <dt>Base fee</dt>
+          <dt><LocalizedMessage id="ui.baseFee" /></dt>
           <dd>{ledger ? formatStroops(ledger.baseFeeInStroops) : "—"}</dd>
         </div>
         <div>
-          <dt>Base reserve</dt>
+          <dt><LocalizedMessage id="ui.baseReserve" /></dt>
           <dd>{ledger ? formatStroops(ledger.baseReserveInStroops) : "—"}</dd>
         </div>
       </dl>
       {failed && (
-        <p className="ledger-status__error" role="status">
-          Could not load the latest ledger.
-          {ledger && " Showing last successfully loaded values."}
+        <p className="ledger-status__error" role="status"><LocalizedMessage id="ui.couldNotLoadTheLatestLedger" />{ledger && " Showing last successfully loaded values."}
         </p>
       )}
     </section>

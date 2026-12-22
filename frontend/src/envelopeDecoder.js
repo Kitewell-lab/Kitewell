@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 /**
  * Transaction-envelope decoder.
  *
@@ -190,14 +191,14 @@ function memoValue(memo) {
  */
 export function decodeEnvelope(envelopeXdr, passphrase = getActiveNetwork().passphrase) {
   if (typeof envelopeXdr !== "string" || !envelopeXdr.trim()) {
-    throw new Error("Paste a transaction envelope XDR to decode.");
+    throw new AppError("PASTE_A_TRANSACTION_ENVELOPE_XDR_TO_DECODE");
   }
 
   let parsed;
   try {
     parsed = StellarSdk.TransactionBuilder.fromXDR(envelopeXdr.trim(), passphrase);
   } catch {
-    throw new Error("Could not decode the envelope XDR.");
+    throw new AppError("COULD_NOT_DECODE_THE_ENVELOPE_XDR");
   }
 
   const isFeeBump = Boolean(parsed.innerTransaction);

@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { getActiveNetwork, getActiveNetworkId } from "./network";
 import { buildTransactionExplorerUrl } from "./explorerLink";
@@ -38,7 +39,7 @@ export const TX_WATCH_WINDOW_MS = 180000;
 export function normaliseTxHash(hash) {
   const trimmed = typeof hash === "string" ? hash.trim() : "";
   if (!TRANSACTION_HASH.test(trimmed)) {
-    throw new Error("Transaction hash must be 64 hexadecimal characters.");
+    throw new AppError("TRANSACTION_HASH_MUST_BE_64_HEXADECIMAL_CHARACTERS");
   }
   return trimmed.toLowerCase();
 }
@@ -62,7 +63,7 @@ export function deadlineFromEnvelope(envelopeXdr, { networkPassphrase = getActiv
   try {
     transaction = StellarSdk.TransactionBuilder.fromXDR(envelopeXdr, networkPassphrase);
   } catch {
-    throw new Error("The transaction envelope could not be read.");
+    throw new AppError("THE_TRANSACTION_ENVELOPE_COULD_NOT_BE_READ");
   }
   // A fee bump carries its timeout on the transaction inside it.
   const timeBounds = transaction.timeBounds ?? transaction.innerTransaction?.timeBounds;
@@ -152,7 +153,7 @@ export async function watchTransactionStatus({
     networkPassphrase,
   });
   if (!Number.isFinite(deadline) || deadline <= 0) {
-    throw new Error("The transaction watch needs a deadline in milliseconds.");
+    throw new AppError("THE_TRANSACTION_WATCH_NEEDS_A_DEADLINE_IN_MILLISECONDS");
   }
   const explorerUrl = explorerUrlFor(txHash);
 
@@ -164,10 +165,7 @@ export async function watchTransactionStatus({
       record = await loadTransaction(txHash);
     } catch (error) {
       if (!isMissing(error)) {
-        throw new Error(
-          `The transaction watch could not read the transaction: ${reason(error)}.`,
-          { cause: error }
-        );
+        throw new AppError("THE_TRANSACTION_WATCH_COULD_NOT_READ_THE_TRANSACTION_VALUE1", { value1: String(reason(error)) }, { cause: error });
       }
     }
 
@@ -210,7 +208,7 @@ export async function watchTransactionStatus({
 export function txStatusPresentation(snapshot) {
   const { status, code, operationCodes, explorerUrl } = snapshot ?? {};
   if (!TX_STATUSES.includes(status)) {
-    throw new Error(`Unknown transaction status: ${status}`);
+    throw new AppError("UNKNOWN_TRANSACTION_STATUS_STATUS", { status: String(status) });
   }
 
   const detail =

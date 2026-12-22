@@ -1,3 +1,4 @@
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { useState } from "react";
 import { shortenAddress } from "./addressShorten";
 import { copyToClipboardResult } from "./copyToClipboardResult";
@@ -21,9 +22,7 @@ function SourceAddress({ label, address }) {
         type="button"
         onClick={handleCopy}
         aria-label={`Copy ${label.toLowerCase()} ${address}`}
-      >
-        Copy
-      </button>
+      ><LocalizedMessage id="ui.copy" /></button>
       {status && <span aria-live="polite"> {status}</span>}
     </span>
   );
@@ -46,12 +45,12 @@ export function TransactionSources({ tx }) {
         {tx.fee_account ? (
           <SourceAddress label="Outer source (paid the fee)" address={tx.fee_account} />
         ) : (
-          <span>Outer source unknown</span>
+          <span><LocalizedMessage id="ui.outerSourceUnknown" /></span>
         )}
         {tx.source_account ? (
           <SourceAddress label="Inner source" address={tx.source_account} />
         ) : (
-          <span>The inner transaction could not be read.</span>
+          <span><LocalizedMessage id="ui.theInnerTransactionCouldNotBeRead" /></span>
         )}
       </div>
     );

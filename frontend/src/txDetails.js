@@ -1,32 +1,33 @@
+import { message } from "./i18n/core.js";
 /** Display helpers for one transaction's operations and effects (read-only). */
 
 const OPERATION_NAMES = Object.freeze({
-  create_account: "Create account",
-  payment: "Payment",
-  path_payment_strict_receive: "Path payment (strict receive)",
-  path_payment_strict_send: "Path payment (strict send)",
-  manage_sell_offer: "Manage sell offer",
-  manage_buy_offer: "Manage buy offer",
-  create_passive_sell_offer: "Create passive sell offer",
-  set_options: "Set options",
-  change_trust: "Change trust",
-  allow_trust: "Allow trust",
-  account_merge: "Account merge",
-  manage_data: "Manage data",
-  bump_sequence: "Bump sequence",
-  create_claimable_balance: "Create claimable balance",
-  claim_claimable_balance: "Claim claimable balance",
-  begin_sponsoring_future_reserves: "Begin sponsoring future reserves",
-  end_sponsoring_future_reserves: "End sponsoring future reserves",
-  revoke_sponsorship: "Revoke sponsorship",
-  clawback: "Clawback",
-  clawback_claimable_balance: "Clawback claimable balance",
-  set_trust_line_flags: "Set trustline flags",
-  liquidity_pool_deposit: "Liquidity pool deposit",
-  liquidity_pool_withdraw: "Liquidity pool withdraw",
-  invoke_host_function: "Invoke contract function",
-  extend_footprint_ttl: "Extend footprint TTL",
-  restore_footprint: "Restore footprint",
+  create_account: "operationName.create_account",
+  payment: "operationName.payment",
+  path_payment_strict_receive: "operationName.path_payment_strict_receive",
+  path_payment_strict_send: "operationName.path_payment_strict_send",
+  manage_sell_offer: "operationName.manage_sell_offer",
+  manage_buy_offer: "operationName.manage_buy_offer",
+  create_passive_sell_offer: "operationName.create_passive_sell_offer",
+  set_options: "operationName.set_options",
+  change_trust: "operationName.change_trust",
+  allow_trust: "operationName.allow_trust",
+  account_merge: "operationName.account_merge",
+  manage_data: "operationName.manage_data",
+  bump_sequence: "operationName.bump_sequence",
+  create_claimable_balance: "operationName.create_claimable_balance",
+  claim_claimable_balance: "operationName.claim_claimable_balance",
+  begin_sponsoring_future_reserves: "operationName.begin_sponsoring_future_reserves",
+  end_sponsoring_future_reserves: "operationName.end_sponsoring_future_reserves",
+  revoke_sponsorship: "operationName.revoke_sponsorship",
+  clawback: "operationName.clawback",
+  clawback_claimable_balance: "operationName.clawback_claimable_balance",
+  set_trust_line_flags: "operationName.set_trust_line_flags",
+  liquidity_pool_deposit: "operationName.liquidity_pool_deposit",
+  liquidity_pool_withdraw: "operationName.liquidity_pool_withdraw",
+  invoke_host_function: "operationName.invoke_host_function",
+  extend_footprint_ttl: "operationName.extend_footprint_ttl",
+  restore_footprint: "operationName.restore_footprint",
 });
 
 function sentenceCase(snakeCase) {
@@ -35,8 +36,8 @@ function sentenceCase(snakeCase) {
 }
 
 /** Human name for a Horizon operation type, e.g. `change_trust` -> `Change trust`. */
-export function operationName(type) {
-  return OPERATION_NAMES[type] || sentenceCase(type);
+export function operationName(type, locale = "en") {
+  return Object.hasOwn(OPERATION_NAMES, type) ? message(locale, OPERATION_NAMES[type]) : sentenceCase(type);
 }
 
 function assetLabel(record, prefix = "") {

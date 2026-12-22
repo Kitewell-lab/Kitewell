@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 /**
@@ -11,7 +12,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 export function normalizeBuilderAddress(address) {
   const text = String(address ?? "").trim();
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(text)) {
-    throw new Error("Address must be a valid Stellar public key (G…).");
+    throw new AppError("ADDRESS_MUST_BE_A_VALID_STELLAR_PUBLIC_KEY_G");
   }
   return text;
 }

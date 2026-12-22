@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import { getActiveNetworkId } from "./network";
 import { API_BASE } from "./config";
 
@@ -23,7 +24,7 @@ export function networkParam(networkOrOptions) {
 
 export async function fetchNetworkInfo() {
   const res = await fetch(`${API_BASE}/api/network`);
-  if (!res.ok) throw new Error("Backend network endpoint failed");
+  if (!res.ok) throw new AppError("BACKEND_NETWORK_ENDPOINT_FAILED");
   const data = await res.json();
   if (data && typeof data === "object") data.arrivedAt = Date.now();
   return data;
@@ -31,7 +32,7 @@ export async function fetchNetworkInfo() {
 
 export async function fetchHealth() {
   const res = await fetch(`${API_BASE}/health`);
-  if (!res.ok) throw new Error("Backend health check failed");
+  if (!res.ok) throw new AppError("BACKEND_HEALTH_CHECK_FAILED");
   return res.json();
 }
 
@@ -40,7 +41,7 @@ export async function fetchLatestHorizonLedger(horizonUrl) {
   const base = String(horizonUrl || "").replace(/\/$/, "");
   const res = await fetch(`${base}/ledgers?order=desc&limit=1`);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error("Latest Horizon ledger fetch failed");
+  if (!res.ok) throw new AppError("LATEST_HORIZON_LEDGER_FETCH_FAILED");
   const sequence = data?._embedded?.records?.[0]?.sequence;
   return sequence == null ? null : Number(sequence);
 }
@@ -55,7 +56,7 @@ export async function fetchAccountViaApi(publicKey, network, options = {}) {
     ? await fetch(url, { signal: options.signal })
     : await fetch(url);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Account fetch failed");
+  if (!res.ok) throw (data.error ? new Error(data.error) : new AppError("ACCOUNT_FETCH_FAILED"));
   if (data && typeof data === "object") data.arrivedAt = Date.now();
   return data;
 }
@@ -72,7 +73,7 @@ export async function fetchPaymentsViaApi(publicKey, limit = 15, cursor, network
     ? await fetch(url, { signal: options.signal })
     : await fetch(url);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Payments fetch failed");
+  if (!res.ok) throw (data.error ? new Error(data.error) : new AppError("PAYMENTS_FETCH_FAILED"));
   return { records: data.records || [], nextCursor: data.nextCursor ?? null };
 }
 
@@ -116,9 +117,9 @@ export async function fetchHorizonRoot(horizonUrl, { timeoutMs = HORIZON_ROOT_TI
   try {
     url = new URL(String(horizonUrl || "").trim());
   } catch {
-    throw new Error("Horizon URL must be a valid HTTPS URL.");
+    throw new AppError("HORIZON_URL_MUST_BE_A_VALID_HTTPS_URL");
   }
-  if (url.protocol !== "https:") throw new Error("Horizon URL must use HTTPS.");
+  if (url.protocol !== "https:") throw new AppError("HORIZON_URL_MUST_USE_HTTPS");
 
   let res;
   try {
@@ -128,27 +129,24 @@ export async function fetchHorizonRoot(horizonUrl, { timeoutMs = HORIZON_ROOT_TI
     });
   } catch (error) {
     if (error?.name === "TimeoutError" || error?.name === "AbortError") {
-      throw new Error(
-        `Horizon did not answer within ${timeoutMs / 1000} seconds. Nothing was saved.`,
-        { cause: error }
-      );
+      throw new AppError("HORIZON_DID_NOT_ANSWER_WITHIN_VALUE1_SECONDS_NOTHING_WAS_SAVED", { value1: String(timeoutMs / 1000) }, { cause: error });
     }
-    throw new Error(`Could not reach Horizon at ${url.origin}. Nothing was saved.`, {
+    throw new AppError("COULD_NOT_REACH_HORIZON_AT_ORIGIN_NOTHING_WAS_SAVED", { origin: String(url.origin) }, {
       cause: error,
     });
   }
 
   // fetch follows redirects; the final URL says where the answer came from.
   if (res.url && new URL(res.url).protocol !== "https:") {
-    throw new Error("Horizon redirected to a non-HTTPS URL. Nothing was saved.");
+    throw new AppError("HORIZON_REDIRECTED_TO_A_NON_HTTPS_URL_NOTHING_WAS_SAVED");
   }
   if (!res.ok) {
-    throw new Error(`Horizon root answered ${res.status}. Nothing was saved.`);
+    throw new AppError("HORIZON_ROOT_ANSWERED_STATUS_NOTHING_WAS_SAVED", { status: String(res.status) });
   }
 
   const body = await res.json().catch(() => null);
   if (!looksLikeHorizonRoot(body)) {
-    throw new Error("That URL did not answer like a Horizon server. Nothing was saved.");
+    throw new AppError("THAT_URL_DID_NOT_ANSWER_LIKE_A_HORIZON_SERVER_NOTHING_WAS");
   }
   return body;
 }

@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 /**
  * Path payment payload shape picker.
  *
@@ -45,7 +46,7 @@ function normalizeStellarAmount(value) {
  */
 function requireField(value, fieldName) {
   if (value === undefined || value === null || String(value).trim() === "") {
-    throw new Error(`${fieldName} is required.`);
+    throw new AppError("FIELDNAME_IS_REQUIRED", { fieldName: String(fieldName) });
   }
 }
 
@@ -130,13 +131,13 @@ function requireField(value, fieldName) {
  */
 export function buildPathPaymentPayload(formState, destination) {
   if (!formState || typeof formState !== "object") {
-    throw new Error("Form state is required and must be an object.");
+    throw new AppError("FORM_STATE_IS_REQUIRED_AND_MUST_BE_AN_OBJECT");
   }
 
   const { mode, sendAsset, destAsset, amount, destMin, sendMax, path = "" } = formState;
 
   if (mode !== "strictSend" && mode !== "strictReceive") {
-    throw new Error(`Unsupported path payment mode: ${mode}`);
+    throw new AppError("UNSUPPORTED_PATH_PAYMENT_MODE_MODE", { mode: String(mode) });
   }
 
   requireField(sendAsset, "Send asset");

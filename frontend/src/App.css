@@ -219,13 +219,13 @@ body {
 .network__custom {
   width: min(360px, 80vw);
   margin-top: 6px;
-  text-align: left;
+  text-align: start;
 }
 .network__custom summary {
   color: var(--muted);
   cursor: pointer;
   font-size: 12px;
-  text-align: right;
+  text-align: end;
 }
 .network__custom .form {
   margin-top: 8px;
@@ -540,7 +540,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-left: 18px;
+  margin-inline-start: 18px;
 }
 .info-box a,
 .text-link,
@@ -754,7 +754,7 @@ body {
 .tx-item__amount {
   font-size: 15px;
   font-weight: 700;
-  text-align: right;
+  text-align: end;
 }
 .tx-item--in .tx-item__amount {
   color: var(--success);
@@ -783,7 +783,7 @@ body {
   font-size: 11px;
   color: var(--info);
   text-decoration: none;
-  text-align: right;
+  text-align: end;
 }
 .tx-item__link:hover {
   text-decoration: underline;
@@ -842,4 +842,15 @@ body {
   .spinner {
     animation: none;
   }
+}
+
+.locale-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.app :is(code, pre, .hero-card__amount bdi, .asset-chips bdi) {
+  direction: ltr;
+  unicode-bidi: isolate;
 }

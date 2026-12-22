@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 /** Largest manage-data value Stellar accepts, in bytes. */
 export const MAX_DATA_VALUE_BYTES = 64;
 
@@ -13,13 +14,13 @@ const HEX_DIGITS = /^[0-9a-fA-F]*$/;
 export function parseHexDataValue(input) {
   const text = String(input ?? "").trim();
   if (!HEX_DIGITS.test(text)) {
-    throw new Error("Hex value may only contain the characters 0-9 and a-f.");
+    throw new AppError("HEX_VALUE_MAY_ONLY_CONTAIN_THE_CHARACTERS_0_9_AND_A");
   }
   if (text.length % 2 !== 0) {
-    throw new Error("Hex value must have an even number of characters.");
+    throw new AppError("HEX_VALUE_MUST_HAVE_AN_EVEN_NUMBER_OF_CHARACTERS");
   }
   if (text.length / 2 > MAX_DATA_VALUE_BYTES) {
-    throw new Error("Data value must be 64 bytes or fewer.");
+    throw new AppError("DATA_VALUE_MUST_BE_64_BYTES_OR_FEWER");
   }
   const bytes = new Uint8Array(text.length / 2);
   for (let index = 0; index < bytes.length; index += 1) {
