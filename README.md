@@ -175,3 +175,8 @@ one place.
 - Latest-ledger values come from the selected network's Horizon endpoint, refresh while the page
   is visible, and retain the last successful values with a warning when a refresh fails.
 - No Mainnet funds are ever used.
+
+The backend serves its [OpenAPI contract](docs/openapi.json) at
+`/openapi.json`. Regenerate the [API reference](docs/api.md) with
+`npm run generate:api` and the frontend Soroban binding with
+`npm run generate:contract`.

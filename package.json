@@ -18,6 +18,8 @@
     "lint": "npm run lint -w frontend",
     "test": "npm run test -w frontend",
     "build:contracts": "stellar contract build --manifest-path contracts/kitewell/Cargo.toml",
+    "generate:contract": "npm run build:contracts && node scripts/generate-contract-client.mjs",
+    "generate:api": "node scripts/generate-api-reference.mjs",
     "test:contracts": "cargo test --manifest-path contracts/kitewell/Cargo.toml"
   },
   "engines": {

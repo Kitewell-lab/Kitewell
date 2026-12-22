@@ -1,3 +1,4 @@
+import { apiPaths } from "./generated/apiPaths";
 import { getActiveNetworkId } from "./network";
 import { API_BASE } from "./config";
 
@@ -21,16 +22,18 @@ export function networkParam(networkOrOptions) {
   return null;
 }
 
+/** @returns {Promise<import("./generated/apiTypes").Network & { arrivedAt: number }>} */
 export async function fetchNetworkInfo() {
-  const res = await fetch(`${API_BASE}/api/network`);
+  const res = await fetch(`${API_BASE}${apiPaths.network}`);
   if (!res.ok) throw new Error("Backend network endpoint failed");
   const data = await res.json();
   if (data && typeof data === "object") data.arrivedAt = Date.now();
   return data;
 }
 
+/** @returns {Promise<import("./generated/apiTypes").Health>} */
 export async function fetchHealth() {
-  const res = await fetch(`${API_BASE}/health`);
+  const res = await fetch(`${API_BASE}${apiPaths.health}`);
   if (!res.ok) throw new Error("Backend health check failed");
   return res.json();
 }
@@ -45,11 +48,12 @@ export async function fetchLatestHorizonLedger(horizonUrl) {
   return sequence == null ? null : Number(sequence);
 }
 
+/** @returns {Promise<import("./generated/apiTypes").Account & { arrivedAt: number }>} */
 export async function fetchAccountViaApi(publicKey, network, options = {}) {
   const params = new URLSearchParams();
   if (network != null) params.set("network", network);
 
-  const url = `${API_BASE}/api/account/${publicKey}` +
+  const url = `${API_BASE}${apiPaths.account.replace("{address}", encodeURIComponent(publicKey))}` +
     (params.toString() ? `?${params.toString()}` : "");
   const res = options.signal
     ? await fetch(url, { signal: options.signal })
@@ -60,6 +64,7 @@ export async function fetchAccountViaApi(publicKey, network, options = {}) {
   return data;
 }
 
+/** @returns {Promise<import("./generated/apiTypes").Payments>} */
 export async function fetchPaymentsViaApi(publicKey, limit = 15, cursor, networkOrOptions = {}, options = {}) {
   const network = networkParam(networkOrOptions);
 
@@ -67,7 +72,7 @@ export async function fetchPaymentsViaApi(publicKey, limit = 15, cursor, network
   if (cursor) params.set("cursor", cursor);
   if (network != null) params.set("network", network);
 
-  const url = `${API_BASE}/api/payments/${publicKey}?${params.toString()}`;
+  const url = `${API_BASE}${apiPaths.payments.replace("{address}", encodeURIComponent(publicKey))}?${params.toString()}`;
   const res = options.signal
     ? await fetch(url, { signal: options.signal })
     : await fetch(url);
