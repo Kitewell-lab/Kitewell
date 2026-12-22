@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   fetchPathQuote,
   formatPathHops,
@@ -25,7 +26,7 @@ export async function handlePathQuote({
 }) {
   if (!pathForm.destination || !pathForm.amount) {
     return showToast(
-      "Destination and amount are required for a quote.",
+      messageRef("activity.destinationAndAmountAreRequiredForAQuote"),
       "error",
     );
   }
@@ -33,14 +34,14 @@ export async function handlePathQuote({
     pathForm.sendAssetType === "credit" &&
     (!pathForm.sendCode || !pathForm.sendIssuer)
   ) {
-    return showToast("Send asset code and issuer are required.", "error");
+    return showToast(messageRef("activity.sendAssetCodeAndIssuerAreRequired"), "error");
   }
   if (
     pathForm.destAssetType === "credit" &&
     (!pathForm.destCode || !pathForm.destIssuer)
   ) {
     return showToast(
-      "Destination asset code and issuer are required.",
+      messageRef("activity.destinationAssetCodeAndIssuerAreRequired"),
       "error",
     );
   }
@@ -75,7 +76,7 @@ export function handleUsePath({ setPathForm, showToast }, path) {
     ...prev,
     path: hops,
   }));
-  showToast(hops ? `Path applied: ${hops}` : "Direct path applied.", "info");
+  showToast((hops ? messageRef("activity.pathAppliedHops", { hops: String(hops) }) : messageRef("activity.directPathApplied")), "info");
 }
 export async function handlePathPayment(
   {
@@ -97,10 +98,10 @@ export async function handlePathPayment(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (!pathForm.destination || !pathForm.amount || !pathForm.bound) {
     return showToast(
-      "Destination, amount, and slippage bound are required.",
+      messageRef("activity.destinationAmountAndSlippageBoundAreRequired"),
       "error",
     );
   }
@@ -108,14 +109,14 @@ export async function handlePathPayment(
     pathForm.sendAssetType === "credit" &&
     (!pathForm.sendCode || !pathForm.sendIssuer)
   ) {
-    return showToast("Send asset code and issuer are required.", "error");
+    return showToast(messageRef("activity.sendAssetCodeAndIssuerAreRequired"), "error");
   }
   if (
     pathForm.destAssetType === "credit" &&
     (!pathForm.destCode || !pathForm.destIssuer)
   ) {
     return showToast(
-      "Destination asset code and issuer are required.",
+      messageRef("activity.destinationAssetCodeAndIssuerAreRequired"),
       "error",
     );
   }
@@ -187,7 +188,7 @@ export async function handlePathPayment(
     } catch {
       /* balance refresh is best-effort */
     }
-    showToast(`Path payment submitted · ${result.hash.slice(0, 12)}…`);
+    showToast(messageRef("activity.pathPaymentSubmittedValue1", { value1: String(result.hash.slice(0, 12)) }));
     startTxWatch(result.hash);
   } catch (err) {
     await handleSubmitFailure(err, err.message || "Path payment failed.");

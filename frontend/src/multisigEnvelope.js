@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 /**
  * Multi-sig envelope co-signing: inspect a pasted envelope, add the connected
  * Freighter account's signature without dropping existing ones, and submit once
@@ -134,7 +135,7 @@ function currentPassphrase() {
 
 function assertPublicKey(publicKey) {
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
-    throw new Error("Connect a valid Freighter address first.");
+    throw new AppError("WALLET_ADDRESS");
   }
 }
 
@@ -142,21 +143,19 @@ async function assertFreighterNetworkMatches() {
   const lab = getActiveNetwork();
   const freighter = await getNetwork();
   if (freighter?.error) {
-    throw new Error(freighter.error.message || "Could not read the network from Freighter.");
+    throw (freighter.error.message ? new Error(freighter.error.message) : new AppError("NETWORK_DETAILS"));
   }
   const passphrase = freighter?.networkPassphrase;
   if (!passphrase || passphrase === lab.passphrase) return;
   const label = findNetworkByPassphrase(passphrase)?.label || freighter.network || "unknown";
-  throw new Error(
-    `Freighter is on ${label} but the lab is on ${lab.label}. Switch either side to match before signing.`
-  );
+  throw new AppError("FREIGHTER_IS_ON_LABEL_BUT_THE_LAB_IS_ON_VALUE2_SWITCH", { label: String(label), value2: String(lab.label) });
 }
 
 async function signWithFreighter(xdr, publicKey) {
   const passphrase = currentPassphrase();
   const result = await signTransaction(xdr, { networkPassphrase: passphrase, address: publicKey });
   if (result.error || !result.signedTxXdr) {
-    throw new Error(result.error?.message || "Transaction signing was rejected in Freighter.");
+    throw (result.error?.message ? new Error(result.error?.message) : new AppError("FREIGHTER_CANCELLED"));
   }
   return StellarSdk.TransactionBuilder.fromXDR(result.signedTxXdr, passphrase);
 }
@@ -164,24 +163,22 @@ async function signWithFreighter(xdr, publicKey) {
 /** Parse a pasted multi-sig envelope on the lab's network. Fee bumps are refused. */
 function parseMultisigEnvelope(envelopeXdr) {
   const xdr = (envelopeXdr || "").trim();
-  if (!xdr) throw new Error("Paste a transaction envelope first.");
+  if (!xdr) throw new AppError("PASTE_A_TRANSACTION_ENVELOPE_FIRST");
   let transaction;
   try {
     transaction = StellarSdk.TransactionBuilder.fromXDR(xdr, currentPassphrase());
   } catch {
-    throw new Error("That is not a valid transaction envelope XDR.");
+    throw new AppError("THAT_IS_NOT_A_VALID_TRANSACTION_ENVELOPE_XDR");
   }
   if (transaction instanceof StellarSdk.FeeBumpTransaction) {
-    throw new Error("Fee-bump envelopes are not supported here.");
+    throw new AppError("FEE_BUMP_ENVELOPES_ARE_NOT_SUPPORTED_HERE");
   }
   return transaction;
 }
 
 function assertSummaryOnLabNetwork(summary) {
   if (summary.invalid > 0) {
-    throw new Error(
-      `This envelope carries signatures that do not verify on ${getActiveNetwork().label}. It was likely signed for a different network.`
-    );
+    throw new AppError("THIS_ENVELOPE_CARRIES_SIGNATURES_THAT_DO_NOT_VERIFY_ON_LABEL_IT", { label: String(getActiveNetwork().label) });
   }
 }
 
@@ -231,16 +228,16 @@ export async function addSignatureToEnvelopeWithFreighter(envelopeXdr, publicKey
   const before = await inspectMultisigEnvelope(envelopeXdr, publicKey);
   const row = before.signers.find((signer) => signer.key === publicKey);
   if (!row) {
-    throw new Error("The connected account is not a signer on this envelope's source account.");
+    throw new AppError("THE_CONNECTED_ACCOUNT_IS_NOT_A_SIGNER_ON_THIS_ENVELOPE_S");
   }
   if (row.signed) {
-    throw new Error("The connected account has already signed this envelope.");
+    throw new AppError("THE_CONNECTED_ACCOUNT_HAS_ALREADY_SIGNED_THIS_ENVELOPE");
   }
 
   const original = parseMultisigEnvelope(before.xdr);
   const signed = await signWithFreighter(before.xdr, publicKey);
   if (signed.hash().toString("hex") !== before.hash) {
-    throw new Error("Freighter returned a different transaction. Nothing was added.");
+    throw new AppError("FREIGHTER_RETURNED_A_DIFFERENT_TRANSACTION_NOTHING_WAS_ADDED");
   }
   const merged = mergeEnvelopeSignatures(original, signed);
 
@@ -259,9 +256,7 @@ export async function addSignatureToEnvelopeWithFreighter(envelopeXdr, publicKey
 export async function submitMultisigEnvelope(envelopeXdr) {
   const summary = await inspectMultisigEnvelope(envelopeXdr);
   if (!summary.meets.medium) {
-    throw new Error(
-      `Signature weight ${summary.totalWeight} is below the medium threshold (${summary.thresholds.medium}).`
-    );
+    throw new AppError("SIGNATURE_WEIGHT_TOTALWEIGHT_IS_BELOW_THE_MEDIUM_THRESHOLD_MEDIUM", { totalWeight: String(summary.totalWeight), medium: String(summary.thresholds.medium) });
   }
   return getServer().submitTransaction(parseMultisigEnvelope(summary.xdr));
 }

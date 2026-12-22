@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   completeWebAuthChallenge,
   signChallengeWithFreighter,
@@ -14,7 +15,7 @@ export async function handleWebAuth(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading("webauth");
   setWebAuthError(null);
   setWebAuthResult(null);
@@ -30,7 +31,7 @@ export async function handleWebAuth(
       ...result.challenge,
       session: result.session,
     });
-    showToast("Web authentication complete.");
+    showToast(messageRef("activity.webAuthenticationComplete"));
   } catch (err) {
     setWebAuthError(err.message || "Web authentication failed.");
   } finally {

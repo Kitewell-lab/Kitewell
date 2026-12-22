@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   assertTradablePair,
   getOrderBook,
@@ -49,13 +50,13 @@ export async function handleListOffers({
   setOfferList,
   showToast,
 }) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoadingOffers(true);
   try {
     const offers = await getAccountOffers(publicKey);
     setOfferList(await withOfferOriginalAmounts(offers));
   } catch (err) {
-    showToast(err.message || "Could not load active offers.", "error");
+    showToast((err.message ? err : messageRef("activity.couldNotLoadActiveOffers")), "error");
   } finally {
     setLoadingOffers(false);
   }
@@ -76,7 +77,7 @@ export async function handlePlaceOffer(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   const sellingAsset = assetBalances.find(
     (asset) => asset.key === offerForm.sellingAssetKey,
   );
@@ -84,10 +85,10 @@ export async function handlePlaceOffer(
     (asset) => asset.key === offerForm.buyingAssetKey,
   );
   if (!sellingAsset || !buyingAsset) {
-    return showToast("Choose both selling and buying assets.", "error");
+    return showToast(messageRef("activity.chooseBothSellingAndBuyingAssets"), "error");
   }
   if (sellingAsset.key === buyingAsset.key) {
-    return showToast("Selling and buying assets must be different.", "error");
+    return showToast(messageRef("activity.sellingAndBuyingAssetsMustBeDifferent"), "error");
   }
   let amount;
   try {
@@ -100,13 +101,13 @@ export async function handlePlaceOffer(
   );
   if (!Number.isFinite(available) || available <= 0) {
     return showToast(
-      `You do not hold any available ${sellingAsset.code}.`,
+      messageRef("activity.youDoNotHoldAnyAvailableCode", { code: String(sellingAsset.code) }),
       "error",
     );
   }
   if (Number(amount) > available) {
     return showToast(
-      `Insufficient ${sellingAsset.code} balance. Available: ${available}.`,
+      messageRef("activity.insufficientCodeBalanceAvailableAvailable", { code: String(sellingAsset.code), available: String(available) }),
       "error",
     );
   }
@@ -136,7 +137,7 @@ export async function handlePlaceOffer(
       amount: "",
     }));
     showToast(
-      `Offer placed · ${result.hash.slice(0, 12)}…`,
+      messageRef("activity.offerPlacedValue1", { value1: String(result.hash.slice(0, 12)) }),
       "success",
       explorerTxUrl(result.hash),
     );
@@ -146,14 +147,14 @@ export async function handlePlaceOffer(
       await refreshOfferData();
     } catch (refreshError) {
       showToast(
-        `Offer submitted, but balances and offers could not refresh: ${refreshError.message}`,
+        messageRef("activity.offerSubmittedButBalancesAndOffersCouldNotRefreshMessage", { message: String(refreshError.message) }),
         "error",
         explorerTxUrl(result.hash),
       );
     }
   } catch (err) {
     trackFailedSubmit("manageSellOffer", err);
-    showToast(err.message || "Could not place offer.", "error");
+    showToast((err.message ? err : messageRef("activity.couldNotPlaceOffer")), "error");
   } finally {
     setLoading("");
   }
@@ -170,10 +171,10 @@ export async function handleCancelOffer(
   },
   offer,
 ) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (!describeOfferFill(offer).cancellable) {
     return showToast(
-      `Offer ${offer.offerId} has no readable open amount, so it cannot be cancelled here.`,
+      messageRef("activity.offerOfferIdHasNoReadableOpenAmountSoItCannotBe", { offerId: String(offer.offerId) }),
       "error",
     );
   }
@@ -190,7 +191,7 @@ export async function handleCancelOffer(
     const unsignedXdr = await buildUnsignedEnvelope(publicKey, [operation]);
     const result = await submitEnvelopeWithFreighter(unsignedXdr, publicKey);
     showToast(
-      `Offer ${offer.offerId} cancelled · ${result.hash.slice(0, 12)}…`,
+      messageRef("activity.offerOfferIdCancelledValue2", { offerId: String(offer.offerId), value2: String(result.hash.slice(0, 12)) }),
       "success",
       explorerTxUrl(result.hash),
     );
@@ -200,14 +201,14 @@ export async function handleCancelOffer(
       await refreshOfferData();
     } catch (refreshError) {
       showToast(
-        `Offer cancelled, but balances and offers could not refresh: ${refreshError.message}`,
+        messageRef("activity.offerCancelledButBalancesAndOffersCouldNotRefreshMessage", { message: String(refreshError.message) }),
         "error",
         explorerTxUrl(result.hash),
       );
     }
   } catch (err) {
     trackFailedSubmit("manageSellOffer", err);
-    showToast(err.message || "Could not cancel offer.", "error");
+    showToast((err.message ? err : messageRef("activity.couldNotCancelOffer")), "error");
   } finally {
     setLoading("");
   }

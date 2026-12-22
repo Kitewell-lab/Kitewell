@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   describeFriendbotResult,
   fundWithFriendbot,
@@ -12,7 +13,7 @@ export async function handleFund({
   setLoading,
   showToast,
 }) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading("fund");
   try {
     setFriendbotResult(null);
@@ -22,7 +23,7 @@ export async function handleFund({
     setBalances(next);
     showToast(funded.message);
   } catch (e) {
-    showToast(e.message || "Funding failed.", "error");
+    showToast(e?.message ? e : messageRef("activity.fundingFailed"), "error");
   } finally {
     setLoading("");
   }
@@ -39,7 +40,7 @@ export async function handleCreateAccount(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading("create-account");
   setCreateAccountResult(null);
   try {
@@ -54,12 +55,12 @@ export async function handleCreateAccount(
     });
     await refreshBalances();
     showToast(
-      `Account created · ${result.hash.slice(0, 12)}…`,
+      messageRef("activity.accountCreatedValue1", { value1: String(result.hash.slice(0, 12)) }),
       "success",
       explorerTxUrl(result.hash),
     );
   } catch (err) {
-    showToast(err.message || "Create account failed.", "error");
+    showToast(err?.message ? err : messageRef("activity.createAccountFailed"), "error");
   } finally {
     setLoading("");
   }

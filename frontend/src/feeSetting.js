@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import { persistentStore } from "./persistentStore.js";
 
 /**
@@ -25,15 +26,15 @@ export function parseFeeStroops(value) {
   const text = String(value ?? "").trim();
 
   if (!/^\d+$/.test(text)) {
-    throw new Error("Fee must be a whole number of stroops.");
+    throw new AppError("FEE_MUST_BE_A_WHOLE_NUMBER_OF_STROOPS");
   }
 
   const stroops = BigInt(text);
   if (stroops <= 0n) {
-    throw new Error("Fee must be greater than zero.");
+    throw new AppError("FEE_MUST_BE_GREATER_THAN_ZERO");
   }
   if (stroops > MAX_FEE_STROOPS) {
-    throw new Error("Fee is too large.");
+    throw new AppError("FEE_IS_TOO_LARGE");
   }
 
   return stroops.toString();
@@ -67,7 +68,7 @@ export function loadFeeSetting() {
  */
 export function saveFeeSetting({ source, stroops } = {}) {
   if (!FEE_SOURCES.includes(source)) {
-    throw new Error("Choose mode, p10, p99, or a custom fee.");
+    throw new AppError("CHOOSE_MODE_P10_P99_OR_A_CUSTOM_FEE");
   }
 
   const normalized = {

@@ -1,3 +1,4 @@
+import { AppError, message } from "./i18n/core.js";
 import { parseHorizonError } from "./horizonErrorParse";
 
 /** Freighter user declined / closed the sign prompt. */
@@ -14,10 +15,8 @@ export const CANCELLED_RESULT = "cancelled";
  * Toast can still show `message`; the failed list records `cancelled`.
  */
 export function freighterCancelledError(message) {
-  const error = new Error(
-    message || "Transaction signing was rejected in Freighter."
-  );
-  error.code = FREIGHTER_CANCELLED_CODE;
+  const error = new AppError(FREIGHTER_CANCELLED_CODE);
+  if (message) error.message = message;
   return error;
 }
 
@@ -25,8 +24,8 @@ export function freighterCancelledError(message) {
  * Build an Error tagged as a Horizon submit failure with a result sentence.
  */
 export function horizonFailureError(resultSentence, cause) {
-  const error = new Error(resultSentence || "Transaction failed.");
-  error.code = HORIZON_FAILURE_CODE;
+  const error = new AppError(HORIZON_FAILURE_CODE);
+  if (resultSentence) error.message = resultSentence;
   if (cause) error.cause = cause;
   return error;
 }
@@ -36,7 +35,7 @@ export function horizonFailureError(resultSentence, cause) {
  * Cancelled Freighter prompts become `cancelled`, not a Horizon reason.
  */
 export function submitFailureResult(error) {
-  if (!error) return "Submit failed.";
+  if (!error) return message("en", "shell.submitFailed");
   if (error.code === FREIGHTER_CANCELLED_CODE) return CANCELLED_RESULT;
   if (error.code === HORIZON_FAILURE_CODE && error.message) {
     const operationExplanation = error.transactionFailure?.operations?.find(

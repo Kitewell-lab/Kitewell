@@ -1,3 +1,4 @@
+import { AppError, message } from "./i18n/core.js";
 /**
  * Horizon error response parser.
  *
@@ -27,39 +28,39 @@
  */
 const OPERATION_RESULT_CODE_MESSAGES = {
   // Payment operation codes
-  op_no_issuer: "Asset issuer does not exist.",
-  op_no_trust: "Destination account does not trust the asset (missing trustline).",
-  op_not_authorized: "Destination account is not authorized to hold the asset.",
-  op_line_full: "Destination account trustline limit would be exceeded.",
-  op_underfunded: "Sending account does not have enough balance.",
-  op_src_no_trust: "Sending account does not trust the asset (missing trustline).",
-  op_src_not_authorized: "Sending account is not authorized to hold the asset.",
+  op_no_issuer: "horizonOperation.op_no_issuer",
+  op_no_trust: "horizonOperation.op_no_trust",
+  op_not_authorized: "horizonOperation.op_not_authorized",
+  op_line_full: "horizonOperation.op_line_full",
+  op_underfunded: "horizonOperation.op_underfunded",
+  op_src_no_trust: "horizonOperation.op_src_no_trust",
+  op_src_not_authorized: "horizonOperation.op_src_not_authorized",
 
   // Path payment codes
-  op_no_path: "No path found between source and destination assets.",
-  op_too_few_offers: "Insufficient liquidity on the order book for the path.",
-  op_offer_cross_self: "Path would cross an offer from the same account.",
-  op_over_sendmax: "Strict receive path would exceed sendMax.",
-  op_under_destmin: "Strict send path would receive less than destMin.",
+  op_no_path: "horizonOperation.op_no_path",
+  op_too_few_offers: "horizonOperation.op_too_few_offers",
+  op_offer_cross_self: "horizonOperation.op_offer_cross_self",
+  op_over_sendmax: "horizonOperation.op_over_sendmax",
+  op_under_destmin: "horizonOperation.op_under_destmin",
 
   // Change trust codes
-  op_low_reserve: "Account does not have enough reserve for a new trustline.",
-  op_invalid_limit: "Trustline limit is invalid.",
-  op_trust_not_allowed: "Asset does not allow trustlines (auth_required not set).",
+  op_low_reserve: "horizonOperation.op_low_reserve",
+  op_invalid_limit: "horizonOperation.op_invalid_limit",
+  op_trust_not_allowed: "horizonOperation.op_trust_not_allowed",
 
   // Manage offer codes
-  op_sell_no_issuer: "Selling asset issuer does not exist.",
-  op_buy_no_issuer: "Buying asset issuer does not exist.",
-  op_sell_not_authorized: "Account not authorized to sell the asset.",
-  op_buy_not_authorized: "Account not authorized to buy the asset.",
+  op_sell_no_issuer: "horizonOperation.op_sell_no_issuer",
+  op_buy_no_issuer: "horizonOperation.op_buy_no_issuer",
+  op_sell_not_authorized: "horizonOperation.op_sell_not_authorized",
+  op_buy_not_authorized: "horizonOperation.op_buy_not_authorized",
 
   // Create account codes
-  op_already_exist: "Destination account already exists.",
+  op_already_exist: "horizonOperation.op_already_exist",
 
   // General transaction codes (as operations)
-  tx_insufficient_balance: "Account has insufficient balance for the operation.",
-  tx_no_trust: "Missing required trustline.",
-  tx_too_few_offers: "Insufficient order book liquidity.",
+  tx_insufficient_balance: "horizonOperation.tx_insufficient_balance",
+  tx_no_trust: "horizonOperation.tx_no_trust",
+  tx_too_few_offers: "horizonOperation.tx_too_few_offers",
 };
 
 /**
@@ -67,18 +68,18 @@ const OPERATION_RESULT_CODE_MESSAGES = {
  * @type {Object.<string, string>}
  */
 const TRANSACTION_RESULT_CODE_MESSAGES = {
-  tx_bad_seq: "Transaction sequence number is invalid (too low or too high).",
-  tx_bad_auth: "Transaction authorization failed (missing or invalid signatures).",
-  tx_insufficient_fee: "Transaction fee is below the network minimum.",
-  tx_failed: "Transaction failed during execution.",
-  tx_internal_error: "Internal server error processing transaction.",
-  tx_too_early: "Transaction timebounds not yet reached.",
-  tx_too_late: "Transaction timebounds expired.",
-  tx_missing_operation: "Transaction has no operations.",
-  tx_bad_auth_extra: "Transaction has extra unauthorized signatures.",
-  tx_insufficient_balance: "Account has insufficient balance for fee or operations.",
-  tx_no_account: "Source account does not exist.",
-  tx_insufficient_reserve: "Account reserve insufficient for transaction.",
+  tx_bad_seq: "horizonTransaction.tx_bad_seq",
+  tx_bad_auth: "horizonTransaction.tx_bad_auth",
+  tx_insufficient_fee: "horizonTransaction.tx_insufficient_fee",
+  tx_failed: "horizonTransaction.tx_failed",
+  tx_internal_error: "horizonTransaction.tx_internal_error",
+  tx_too_early: "horizonTransaction.tx_too_early",
+  tx_too_late: "horizonTransaction.tx_too_late",
+  tx_missing_operation: "horizonTransaction.tx_missing_operation",
+  tx_bad_auth_extra: "horizonTransaction.tx_bad_auth_extra",
+  tx_insufficient_balance: "horizonTransaction.tx_insufficient_balance",
+  tx_no_account: "horizonTransaction.tx_no_account",
+  tx_insufficient_reserve: "horizonTransaction.tx_insufficient_reserve",
 };
 
 /**
@@ -124,7 +125,7 @@ const TRANSACTION_RESULT_CODE_MESSAGES = {
  */
 export function parseHorizonError(errorResponse) {
   if (!errorResponse || typeof errorResponse !== "object" || Array.isArray(errorResponse)) {
-    throw new Error("Horizon error response is required and must be an object.");
+    throw new AppError("HORIZON_ERROR_RESPONSE_IS_REQUIRED_AND_MUST_BE_AN_OBJECT");
   }
 
   const { type = "", title = "", status = 0, detail = "", extras = {} } = errorResponse;
@@ -141,14 +142,14 @@ export function parseHorizonError(errorResponse) {
   // Check operation codes first (more specific)
   for (const code of operationCodes) {
     if (OPERATION_RESULT_CODE_MESSAGES[code]) {
-      reason = OPERATION_RESULT_CODE_MESSAGES[code];
+      reason = message("en", OPERATION_RESULT_CODE_MESSAGES[code]);
       break;
     }
   }
 
   // Fall back to transaction code
   if (!reason && transactionCode && TRANSACTION_RESULT_CODE_MESSAGES[transactionCode]) {
-    reason = TRANSACTION_RESULT_CODE_MESSAGES[transactionCode];
+    reason = message("en", TRANSACTION_RESULT_CODE_MESSAGES[transactionCode]);
   }
 
   // Fall back to title/detail
@@ -244,7 +245,7 @@ export function parseTransactionFailure(errorResponse) {
           OPERATION_RESULT_CODE_MESSAGES,
           code
         )
-          ? OPERATION_RESULT_CODE_MESSAGES[code]
+          ? message("en", OPERATION_RESULT_CODE_MESSAGES[code])
           : null,
       },
     ];
@@ -259,7 +260,7 @@ export function parseTransactionFailure(errorResponse) {
       TRANSACTION_RESULT_CODE_MESSAGES,
       transactionCode
     )
-      ? TRANSACTION_RESULT_CODE_MESSAGES[transactionCode]
+      ? message("en", TRANSACTION_RESULT_CODE_MESSAGES[transactionCode])
       : null;
 
   return {

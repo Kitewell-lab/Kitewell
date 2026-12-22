@@ -1,33 +1,33 @@
+import { useLocale } from "./i18n/localeContext.js";
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { useEffect, useState } from "react";
 import { getTransactionDetails, explorerTxUrl } from "./stellar";
 import { describeEffect, operationName } from "./txDetails";
 
 export function TransactionDetailsView({ details, error, loading }) {
-  if (loading) return <p className="muted">Loading transaction…</p>;
+  const { locale, display } = useLocale();
+  if (loading) return <p className="muted"><LocalizedMessage id="ui.loadingTransaction" /></p>;
   if (error) {
-    return <div className="info-box info-box--warning" role="alert">{error}</div>;
+    return <div className="info-box info-box--warning" role="alert">{display(error)}</div>;
   }
   if (!details) return null;
 
   const { transaction, operations, effects } = details;
   return (
     <div className="info-box tx-details" aria-live="polite">
-      <span className="eyebrow">
-        Transaction · {transaction.successful ? "Success" : "Failed"}
+      <span className="eyebrow"><LocalizedMessage id="ui.transaction2" />{" "}{transaction.successful ? <LocalizedMessage id="ui.success" /> : <LocalizedMessage id="ui.failed" />}
       </span>
-      <a href={explorerTxUrl(transaction.hash)} target="_blank" rel="noreferrer">
-        View on StellarExpert ↗
-      </a>
-      <h4>Operations</h4>
+      <a href={explorerTxUrl(transaction.hash)} target="_blank" rel="noreferrer"><LocalizedMessage id="ui.viewOnStellarExpert" /></a>
+      <h4><LocalizedMessage id="ui.operations" /></h4>
       <ol className="tx-details__list">
         {operations.map((operation, index) => (
           <li key={operation.id ?? index}>
-            {operationName(operation.type)}
-            {operation.transaction_successful === false && " · Failed"}
+            {operationName(operation.type, locale)}
+            {operation.transaction_successful === false && <>{" · "}<LocalizedMessage id="ui.failed" /></>}
           </li>
         ))}
       </ol>
-      <h4>Effects</h4>
+      <h4><LocalizedMessage id="ui.effects" /></h4>
       {effects.length > 0 ? (
         <ul className="tx-details__list">
           {effects.map((effect, index) => (
@@ -35,7 +35,7 @@ export function TransactionDetailsView({ details, error, loading }) {
           ))}
         </ul>
       ) : (
-        <p className="muted">No effects.</p>
+        <p className="muted"><LocalizedMessage id="ui.noEffects" /></p>
       )}
     </div>
   );

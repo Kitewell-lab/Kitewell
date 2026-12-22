@@ -1,6 +1,8 @@
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { useEffect, useEffectEvent } from "react";
 import { TradeSettlement } from "../../TradeSettlement.jsx";
-import { Spinner, formatCreatedAt } from "../../appSupport.jsx";
+import { useLocale } from "../../i18n/localeContext.js";
+import { Spinner } from "../../appSupport.jsx";
 export default function TradesView({
   activeNetwork,
   handleLoadMoreTrades,
@@ -11,6 +13,7 @@ export default function TradesView({
   trades,
   tradesNextCursor,
 }) {
+  const { amount, dateTime } = useLocale();
   const enter = useEffectEvent(() => {
     handleTrades();
   });
@@ -21,7 +24,7 @@ export default function TradesView({
     <>
       <div className="section">
         <div className="section__row">
-          <h2>Trade history</h2>
+          <h2><LocalizedMessage id="ui.tradeHistory" /></h2>
           <button
             className="btn btn--secondary"
             type="button"
@@ -30,17 +33,13 @@ export default function TradesView({
           >
             {loading === "trades" ? (
               <>
-                <Spinner /> Loading…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="activity.loading" /></>
             ) : (
-              "Refresh"
+              <LocalizedMessage id="activity.refresh" />
             )}
           </button>
         </div>
-        <p className="muted">
-          Trades that filled offers on the decentralized exchange. This list is
-          separate from payment history.
-        </p>
+        <p className="muted"><LocalizedMessage id="ui.tradesThatFilledOffersOnTheDecentralizedExchangeThisListIs" /></p>
         {trades.length > 0 ? (
           <div className="tx-list">
             {trades.map((trade) => {
@@ -63,18 +62,16 @@ export default function TradesView({
                       parseFloat(trade.price.n) / parseFloat(trade.price.d)
                     ).toFixed(7)
                   : "—";
-              const tradeTime = formatCreatedAt(trade.ledger_close_time);
+              const tradeTime = dateTime(trade.ledger_close_time);
               return (
                 <div key={trade.id} className="tx-item">
-                  <div className="tx-item__direction">Trade</div>
-                  <div className="tx-item__amount">
-                    Sold {parseFloat(soldAmount).toLocaleString()} {soldAsset}
+                  <div className="tx-item__direction"><LocalizedMessage id="ui.trade" /></div>
+                  <div className="tx-item__amount"><LocalizedMessage id="ui.sold" />{" "}<bdi dir="ltr">{amount(soldAmount)}</bdi> {soldAsset}
                   </div>
-                  <div className="tx-item__amount">
-                    Bought {parseFloat(boughtAmount).toLocaleString()}{" "}
+                  <div className="tx-item__amount"><LocalizedMessage id="ui.bought" />{" "}<bdi dir="ltr">{amount(boughtAmount)}</bdi>{" "}
                     {boughtAsset}
                   </div>
-                  <div className="tx-item__addr muted">Price: {price}</div>
+                  <div className="tx-item__addr muted"><LocalizedMessage id="ui.price2" />{" "}<bdi dir="ltr">{amount(price)}</bdi></div>
                   <TradeSettlement trade={trade} network={activeNetwork} />
                   {tradeTime && (
                     <time
@@ -89,7 +86,7 @@ export default function TradesView({
             })}
           </div>
         ) : (
-          !loading && <p className="muted">No trades yet.</p>
+          !loading && <p className="muted"><LocalizedMessage id="ui.noTradesYet" /></p>
         )}
         {tradesNextCursor && (
           <div className="section__row">
@@ -101,10 +98,9 @@ export default function TradesView({
             >
               {loading === "trades-more" ? (
                 <>
-                  <Spinner /> Loading…
-                </>
+                  <Spinner />{" "}<LocalizedMessage id="activity.loading" /></>
               ) : (
-                "Load more"
+                <LocalizedMessage id="ui.loadMore" />
               )}
             </button>
           </div>

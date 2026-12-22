@@ -1,3 +1,4 @@
+import { AppError, message } from "./i18n/core.js";
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 /**
@@ -49,12 +50,12 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
  * (`contracts/kitewell/src/lib.rs`).
  */
 export const CONTRACT_ERROR_MESSAGES = Object.freeze({
-  1: "Enter a builder name to register.",
-  2: "This contract has already been initialised.",
-  3: "Only the lab admin can do that. The transaction was not submitted.",
-  4: "Registration is paused by the lab admin. Unpause it to register.",
-  5: "There is no pending admin to accept.",
-  6: "This builder is not registered, so there is nothing to remove.",
+  1: message("en", "errors.EMPTY_BUILDER"),
+  2: message("en", "errors.ALREADY_INITIALIZED"),
+  3: message("en", "errors.NOT_ADMIN"),
+  4: message("en", "errors.REGISTRY_PAUSED"),
+  5: message("en", "errors.NO_PENDING_ADMIN"),
+  6: message("en", "errors.NOT_REGISTERED"),
 });
 
 /**
@@ -112,7 +113,7 @@ function fromScVal(result, scVal) {
 
 function assertContractId(contractId) {
   if (!StellarSdk.StrKey.isValidContract(contractId)) {
-    throw new Error("Contract ID must be a valid Soroban contract strkey (C…).");
+    throw new AppError("CONTRACT_ID");
   }
 }
 
@@ -139,7 +140,7 @@ export function createKitewellClient({
 
   function buildTransaction(method, args, sourceAccount, timeout = 60) {
     const spec = KITEWELL_CONTRACT_SPEC.methods[method];
-    if (!spec) throw new Error(`Unknown Kitewell contract method: ${method}`);
+    if (!spec) throw new AppError("UNKNOWN_KITEWELL_CONTRACT_METHOD_METHOD", { method: String(method) });
 
     const scArgs = args.map((value, index) => toScVal(spec.args[index], value));
 
@@ -155,7 +156,7 @@ export function createKitewellClient({
   async function read(method, values = []) {
     const spec = KITEWELL_CONTRACT_SPEC.methods[method];
     if (!spec || !spec.read) {
-      throw new Error(`Unknown Kitewell read method: ${method}`);
+      throw new AppError("UNKNOWN_KITEWELL_READ_METHOD_METHOD", { method: String(method) });
     }
 
     const source = new StellarSdk.Account(ZERO_ADDRESS, "0");
@@ -163,7 +164,12 @@ export function createKitewellClient({
     const simulation = await rpc.simulateTransaction(transaction);
 
     if (simulation.error) {
-      throw new Error(`${method}() simulation failed: ${simulation.error}`);
+      const detail = String(simulation.error);
+      // Translate an upstream SDK diagnostic once at the integration boundary.
+      if (/archived/i.test(detail) && /restore/i.test(detail)) {
+        throw new AppError("CONTRACT_ARCHIVED", { detail });
+      }
+      throw new AppError("METHOD_SIMULATION_FAILED_DETAIL", { method: String(method), detail: String(detail) });
     }
 
     return fromScVal(spec.result, simulation.result?.retval ?? null);
@@ -182,10 +188,10 @@ export function createKitewellClient({
   async function invoke(publicKey, method, args, signer) {
     const spec = KITEWELL_CONTRACT_SPEC.methods[method];
     if (!spec || spec.read) {
-      throw new Error(`Unknown Kitewell invoke method: ${method}`);
+      throw new AppError("UNKNOWN_KITEWELL_INVOKE_METHOD_METHOD", { method: String(method) });
     }
     if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
-      throw new Error("Connect a valid Freighter address first.");
+      throw new AppError("WALLET_ADDRESS");
     }
 
     const sourceAccount = await rpc.getAccount(publicKey);
@@ -204,9 +210,7 @@ export function createKitewellClient({
     const sendResult = await rpc.sendTransaction(signed);
 
     if (sendResult.status === "ERROR") {
-      throw new Error(
-        `Contract invoke rejected by the network. Tx hash: ${sendResult.hash}`
-      );
+      throw new AppError("CONTRACT_INVOKE_REJECTED_BY_THE_NETWORK_TX_HASH_HASH", { hash: String(sendResult.hash) });
     }
 
     // RPC submission is asynchronous: poll getTransaction until applied.
@@ -222,9 +226,7 @@ export function createKitewellClient({
         };
       }
       if (status.status === "FAILED") {
-        throw new Error(
-          `Contract invoke failed on-chain. Tx hash: ${sendResult.hash}`
-        );
+        throw new AppError("CONTRACT_INVOKE_FAILED_ON_CHAIN_TX_HASH_HASH", { hash: String(sendResult.hash) });
       }
       await sleep(POLL_INTERVAL_MS);
     }

@@ -1,3 +1,5 @@
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
+import { messageRef } from "./i18n/core.js";
 import {
   handleBuildMuxed as featureHandleBuildMuxed,
   handleSplitMuxed as featureHandleSplitMuxed,
@@ -120,7 +122,6 @@ import { useWalletField } from "./walletStore.jsx";
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import {
   EVENT_POLL_MS,
-  HORIZON_SLOWDOWN_MESSAGE,
   MAX_COMPOSED_OPERATIONS,
   MEMO_FIELDS,
   PATH_MODE_FIELDS,
@@ -1097,8 +1098,8 @@ export function useKitewellModel() {
       } catch (detailsError) {
         if (detailsError?.name === "AbortError") return;
         if (isHorizonSlowdownError(detailsError)) {
-          setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
-          showToast(HORIZON_SLOWDOWN_MESSAGE, "info");
+          setHorizonNotice(messageRef("errors.NETWORK_SLOWDOWN"));
+          showToast(messageRef("errors.NETWORK_SLOWDOWN"), "info");
         } else {
           setAccountDetails(null);
         }
@@ -1108,12 +1109,12 @@ export function useKitewellModel() {
       setBalances([]);
       setClaimableBalances([]);
       if (isHorizonSlowdownError(error)) {
-        setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
-        showToast(HORIZON_SLOWDOWN_MESSAGE, "info");
+        setHorizonNotice(messageRef("errors.NETWORK_SLOWDOWN"));
+        showToast(messageRef("errors.NETWORK_SLOWDOWN"), "info");
       } else {
         setHorizonNotice(null);
         showToast(
-          "Account not found on Testnet yet. Fund it with Friendbot.",
+          messageRef("activity.accountNotFoundOnTestnetYetFundItWithFriendbot"),
           "error",
         );
       }
@@ -1141,14 +1142,14 @@ export function useKitewellModel() {
     }
   };
   const handleClearData = async (name) => {
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
     setLoading(`data-clear-${name}`);
     try {
       await manageDataWithFreighter(publicKey, name, null);
       await refreshAccountDetails();
-      showToast(`Cleared account data "${name}".`);
+      showToast(messageRef("activity.clearedAccountData", { name }));
     } catch (err) {
-      showToast(err.message || `Could not clear "${name}".`, "error");
+      showToast(err?.message ? err : messageRef("activity.failedClearAccountData", { name }), "error");
     } finally {
       setLoading("");
     }
@@ -1175,7 +1176,7 @@ export function useKitewellModel() {
       setClaimableBalances(await getSponsoredClaimableBalances(publicKey));
     } catch (err) {
       setClaimableBalances([]);
-      showToast(err.message || "Could not load claimable balances.", "error");
+      showToast(err?.message ? err : messageRef("activity.loadClaimableFailed"), "error");
     } finally {
       setLoading("");
     }
@@ -1184,7 +1185,7 @@ export function useKitewellModel() {
     trackFailedSubmit(loading || "submit", error);
     if (!isTxBadSeqFailure(error)) {
       showToast(
-        existingMessage || error.message || "Transaction failed.",
+        (existingMessage || error.message || messageRef("activity.transactionFailed")),
         "error",
       );
       return;
@@ -1193,27 +1194,27 @@ export function useKitewellModel() {
       const details = await getAccountDetails(publicKey);
       setAccountDetails(details);
       showToast(
-        `Sequence was stale. Reloaded; next try will use sequence ${details.sequence}.`,
+        messageRef("activity.sequenceWasStaleReloadedNextTryWillUseSequenceSequence", { sequence: String(details.sequence) }),
         "info",
       );
     } catch {
       showToast(
-        "Sequence was stale, but the new sequence could not be read.",
+        messageRef("activity.sequenceWasStaleButTheNewSequenceCouldNotBeRead"),
         "error",
       );
     }
   };
   const handleCreateClaimable = async (e) => {
     e.preventDefault();
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
     if (!claimableForm.claimant) {
-      return showToast("Claimant is required.", "error");
+      return showToast(messageRef("activity.claimantRequired"), "error");
     }
     const selected = balances.find((b) => b.key === claimableForm.assetKey);
-    if (!selected) return showToast("Choose an asset you hold.", "error");
+    if (!selected) return showToast(messageRef("activity.chooseHeldAsset"), "error");
     if (parseFloat(claimableForm.amount) > parseFloat(selected.balance)) {
       return showToast(
-        `Insufficient ${selected.code} balance. Available: ${selected.balance}.`,
+        messageRef("activity.insufficientCodeBalanceAvailableBalance", { code: String(selected.code), balance: String(selected.balance) }),
         "error",
       );
     }
@@ -1254,12 +1255,12 @@ export function useKitewellModel() {
         /* balances refresh separately */
       }
       showToast(
-        `Claimable balance created · ${result.hash.slice(0, 12)}…`,
+        messageRef("activity.claimableBalanceCreatedValue1", { value1: String(result.hash.slice(0, 12)) }),
         "success",
         explorerTxUrl(result.hash),
       );
     } catch (err) {
-      showToast(err.message || "Could not create claimable balance.", "error");
+      showToast(err?.message ? err : messageRef("activity.createClaimableFailed"), "error");
     } finally {
       setLoading("");
     }
@@ -1372,12 +1373,12 @@ export function useKitewellModel() {
       setBaseReserveInStroops(null);
       setReserveError(null);
       setReserveSubentryCount("0");
-      showToast(`Switched to ${next.label}. Refresh to load balances.`, "info");
+      showToast(messageRef("activity.switchedNetwork", { network: next.label }), "info");
       if (publicKey) refreshBalances();
       else if (activeTab === "Assets") refreshReserve();
       if (activeTab === "Lab") loadLabInfo();
     } catch (e) {
-      showToast(e.message || "Could not switch network.", "error");
+      showToast(e?.message ? e : messageRef("activity.switchFailed"), "error");
     }
   };
   const switchFromStorage = useRef(handleNetworkChange);
@@ -1402,9 +1403,9 @@ export function useKitewellModel() {
       // The Horizon root must answer like Horizon before anything is saved.
       const network = await saveVerifiedCustomNetwork(customNetworkForm);
       handleNetworkChange(network.id);
-      showToast(`Saved and selected ${network.label}.`, "info");
+      showToast(messageRef("activity.savedNetwork", { network: network.label }), "info");
     } catch (error) {
-      showToast(error.message || "Could not save custom network.", "error");
+      showToast(error?.message ? error : messageRef("activity.saveNetworkFailed"), "error");
     } finally {
       setCustomNetworkChecking(false);
     }
@@ -1418,7 +1419,7 @@ export function useKitewellModel() {
       rpcUrl: "",
       passphrase: "",
     });
-    showToast("Custom network removed. Switched to Testnet.", "info");
+    showToast(messageRef("activity.removedNetwork"), "info");
     if (activeTab === "Lab") loadLabInfo();
   };
   const loadTrades = async (cursor) => {
@@ -1471,7 +1472,7 @@ export function useKitewellModel() {
       setHorizonNotice(null);
     } catch (e) {
       if (isHorizonSlowdownError(e)) {
-        setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
+        setHorizonNotice(messageRef("errors.NETWORK_SLOWDOWN"));
         setPendingError(null);
         return;
       }
@@ -1579,11 +1580,11 @@ export function useKitewellModel() {
   /** Validate the send form and return the args shared by preview and send. */
   const sendFormArgs = () => {
     if (!publicKey) {
-      showToast("Connect Freighter first.", "error");
+      showToast(messageRef("shell.connectFirst"), "error");
       return null;
     }
     if (!sendForm.destination) {
-      showToast("Destination is required.", "error");
+      showToast(messageRef("activity.destinationRequired"), "error");
       return null;
     }
     let amount;
@@ -1597,29 +1598,29 @@ export function useKitewellModel() {
       sendForm.memoType === "text" &&
       new TextEncoder().encode(sendForm.memo).length > 28
     ) {
-      showToast("Text memos must be 28 UTF-8 bytes or fewer.", "error");
+      showToast(messageRef("errors.TEXT_MEMO_LENGTH"), "error");
       return null;
     }
     if (sendForm.memoType === "hash") {
       const normalizedHash = sendForm.memo.replace(/\s/g, "");
       if (!normalizedHash) {
-        return showToast("Hash memo is required.", "error");
+        return showToast(messageRef("errors.HASH_MEMO"), "error");
       }
       if (!/^[0-9a-fA-F]{64}$/.test(normalizedHash)) {
         return showToast(
-          "Hash memos must be exactly 64 hexadecimal characters.",
+          messageRef("errors.HASH_MEMO_LENGTH"),
           "error",
         );
       }
     }
     const selected = balances.find((b) => b.key === sendForm.assetKey);
     if (!selected) {
-      showToast("Choose an asset you hold a trustline for.", "error");
+      showToast(messageRef("activity.chooseTrustline"), "error");
       return null;
     }
     if (!selected.isNative && selected.isAuthorized === false) {
       showToast(
-        `${selected.code} is unauthorized by its issuer and cannot be sent.`,
+        messageRef("activity.codeIsUnauthorizedByItsIssuerAndCannotBeSent", { code: String(selected.code) }),
         "error",
       );
       return null;
@@ -1627,7 +1628,7 @@ export function useKitewellModel() {
     const available = parseFloat(selected.available || selected.balance);
     if (parseFloat(amount) > available) {
       showToast(
-        `Insufficient ${selected.code} balance. Available: ${available.toFixed(7)} (after reserves and liabilities).`,
+        messageRef("activity.insufficientCodeBalanceAvailableValue2AfterReservesAndLiabilities", { code: String(selected.code), value2: String(available.toFixed(7)) }),
         "error",
       );
       return null;
@@ -1770,18 +1771,18 @@ export function useKitewellModel() {
     );
   const handleClawback = async (e) => {
     e.preventDefault();
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
     const asset = clawbackAssets.find(
       (candidate) => candidate.key === clawbackForm.assetKey,
     );
     if (!asset) {
       return showToast(
-        "Choose an asset you issue with clawback enabled.",
+        messageRef("activity.chooseAnAssetYouIssueWithClawbackEnabled"),
         "error",
       );
     }
     if (!clawbackForm.holder || !clawbackForm.amount) {
-      return showToast("Holder and amount are required.", "error");
+      return showToast(messageRef("activity.holderAndAmountRequired"), "error");
     }
     const gate = submitGuardRef.current.begin(
       "clawback",
@@ -1804,12 +1805,12 @@ export function useKitewellModel() {
         amount: "",
       }));
       showToast(
-        `Clawback submitted · ${result.hash.slice(0, 12)}…`,
+        messageRef("activity.clawbackSubmittedValue1", { value1: String(result.hash.slice(0, 12)) }),
         "success",
         explorerTxUrl(result.hash),
       );
     } catch (err) {
-      showToast(err.message || "Clawback failed.", "error");
+      showToast(err?.message ? err : messageRef("activity.clawbackFailed"), "error");
     } finally {
       submitGuardRef.current.end("clawback");
       setLoading("");
@@ -1817,12 +1818,12 @@ export function useKitewellModel() {
   };
   const handleSponsor = async (e) => {
     e.preventDefault();
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
     if (!sponsorForm.sponsoredAccount) {
-      return showToast("Sponsored account is required.", "error");
+      return showToast(messageRef("activity.sponsoredAccountRequired"), "error");
     }
     if (!sponsorForm.code || !sponsorForm.issuer) {
-      return showToast("Asset code and issuer are required.", "error");
+      return showToast(messageRef("activity.codeAndIssuerRequired"), "error");
     }
     const gate = submitGuardRef.current.begin(
       "sponsor",
@@ -1844,12 +1845,12 @@ export function useKitewellModel() {
         issuer: "",
       });
       showToast(
-        `Sponsored trustline submitted · ${result.hash.slice(0, 12)}…`,
+        messageRef("activity.sponsoredTrustlineSubmittedValue1", { value1: String(result.hash.slice(0, 12)) }),
         "success",
         explorerTxUrl(result.hash),
       );
     } catch (err) {
-      showToast(err.message || "Sponsored trustline failed.", "error");
+      showToast(err?.message ? err : messageRef("activity.sponsorTrustlineFailed"), "error");
     } finally {
       submitGuardRef.current.end("sponsor");
       setLoading("");
@@ -2557,7 +2558,7 @@ export function useKitewellModel() {
     event.preventDefault();
     if (composeOps.length >= MAX_COMPOSED_OPERATIONS) {
       return showToast(
-        `A transaction can contain at most ${MAX_COMPOSED_OPERATIONS} operations.`,
+        messageRef("activity.aTransactionCanContainAtMostMAXCOMPOSEDOPERATIONSOperations", { MAX_COMPOSED_OPERATIONS: String(MAX_COMPOSED_OPERATIONS) }),
         "error",
       );
     }
@@ -2634,7 +2635,7 @@ export function useKitewellModel() {
       return;
     }
     if (!publicKey) {
-      return showToast("Connect Freighter first.", "error");
+      return showToast(messageRef("shell.connectFirst"), "error");
     }
     setLoading("compose");
     setComposeError(null);
@@ -2647,7 +2648,7 @@ export function useKitewellModel() {
       });
       setComposeOps([]);
       showToast(
-        `Composed transaction submitted · ${result.hash.slice(0, 12)}…`,
+        messageRef("activity.composedTransactionSubmittedValue1", { value1: String(result.hash.slice(0, 12)) }),
       );
       try {
         const next = await getAccountBalances(publicKey);
@@ -2657,7 +2658,7 @@ export function useKitewellModel() {
       }
     } catch (err) {
       setComposeError(err.message || "Composed transaction failed.");
-      showToast(err.message || "Composed transaction failed.", "error");
+      showToast(err?.message ? err : messageRef("activity.composeFailed"), "error");
     } finally {
       setLoading("");
     }
@@ -2856,7 +2857,7 @@ export function useKitewellModel() {
       })
       .catch((err) => {
         if (!cancelled)
-          showToast(err.message || "Federation lookup failed.", "error");
+          showToast((err.message ? err : messageRef("activity.federationLookupFailed")), "error");
       })
       .finally(() => {
         if (!cancelled) setLoading("");
@@ -2867,11 +2868,8 @@ export function useKitewellModel() {
   }, [sendForm.destination]);
   const txWatchPanel = (
     <div className="section">
-      <h2>Transaction status</h2>
-      <p className="muted">
-        A transaction submitted here is followed until it reaches the ledger,
-        fails, or passes its max time.
-      </p>
+      <h2><LocalizedMessage id="ui.transactionStatus" /></h2>
+      <p className="muted"><LocalizedMessage id="ui.aTransactionSubmittedHereIsFollowedUntilItReachesTheLedger" /></p>
 
       {txWatch && (
         <div
@@ -2896,22 +2894,18 @@ export function useKitewellModel() {
               marginTop: 6,
               display: "inline-block",
             }}
-          >
-            Explorer ↗
-          </a>
+          ><LocalizedMessage id="shell.explorer" /></a>
         </div>
       )}
       {txWatchError && (
         <div className="info-box info-box--warning">
-          <span className="eyebrow">Transaction watch</span>
+          <span className="eyebrow"><LocalizedMessage id="ui.transactionWatch" /></span>
           <p className="muted">{txWatchError}</p>
         </div>
       )}
 
       <form className="form" onSubmit={handleWatchHash}>
-        <label className="label" htmlFor="watch-tx-hash">
-          Watch a transaction hash
-        </label>
+        <label className="label" htmlFor="watch-tx-hash"><LocalizedMessage id="ui.watchATransactionHash" /></label>
         <input
           id="watch-tx-hash"
           className="input"
@@ -2935,9 +2929,7 @@ export function useKitewellModel() {
           className="btn btn--primary"
           type="submit"
           disabled={loading === "issue"}
-        >
-          Watch status
-        </button>
+        ><LocalizedMessage id="ui.watchStatus" /></button>
       </form>
     </div>
   );

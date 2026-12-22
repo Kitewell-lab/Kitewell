@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 /**
  * Validate a trustline asset code before it reaches Freighter/Horizon.
  *
@@ -20,13 +21,11 @@ export function validateAssetCode(value, label = "Asset code") {
   const text = String(value ?? "").trim();
 
   if (!text) {
-    throw new Error(`${label} is required.`);
+    throw new AppError("LABEL_IS_REQUIRED", { label: String(label) });
   }
 
   if (!/^[A-Za-z0-9]{1,12}$/.test(text)) {
-    throw new Error(
-      `${label} must be 1–12 alphanumeric characters (A–Z, 0–9).`
-    );
+    throw new AppError("LABEL_MUST_BE_1_12_ALPHANUMERIC_CHARACTERS_A_Z_0_9", { label: String(label) });
   }
 
   return text.toUpperCase();

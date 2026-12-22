@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { OfferFillSummary } from "../../OfferFillSummary.jsx";
 import { describeOfferFill, shortenAddress } from "../../appSupport.jsx";
 export default function OrderView({
@@ -17,21 +19,18 @@ export default function OrderView({
   sellableAssets,
   setOfferForm,
 }) {
+  const { t: localizedText } = useLocale();
   return (
     <>
       <div className="section">
         <div className="section__row">
-          <h2>Order Book</h2>
-          <p className="muted">
-            Place, list, and cancel offers using your account assets.
-          </p>
+          <h2><LocalizedMessage id="ui.orderBook2" /></h2>
+          <p className="muted"><LocalizedMessage id="ui.placeListAndCancelOffersUsingYourAccountAssets" /></p>
         </div>
         {publicKey ? (
           <>
             <form className="form" onSubmit={handlePlaceOffer}>
-              <label className="label" htmlFor="offer-selling-asset">
-                Selling asset
-              </label>
+              <label className="label" htmlFor="offer-selling-asset"><LocalizedMessage id="ui.sellingAsset" /></label>
               <select
                 id="offer-selling-asset"
                 className="input"
@@ -44,20 +43,16 @@ export default function OrderView({
                 }
                 required
               >
-                <option value="" disabled>
-                  Choose a held asset
-                </option>
+                <option value="" disabled><LocalizedMessage id="ui.chooseAHeldAsset" /></option>
                 {sellableAssets.map((asset) => (
                   <option key={asset.key} value={asset.key}>
                     {asset.isNative
-                      ? "XLM (native)"
-                      : `${asset.code} · ${shortenAddress(asset.issuer)}`}
+                      ? <LocalizedMessage id="ui.xlmNative" />
+                      : <LocalizedMessage id="ui.codeValue2" params={{ code: String(asset.code), value2: String(shortenAddress(asset.issuer)) }} />}
                   </option>
                 ))}
               </select>
-              <label className="label" htmlFor="offer-buying-asset">
-                Buying asset
-              </label>
+              <label className="label" htmlFor="offer-buying-asset"><LocalizedMessage id="ui.buyingAsset" /></label>
               <select
                 id="offer-buying-asset"
                 className="input"
@@ -70,23 +65,17 @@ export default function OrderView({
                 }
                 required
               >
-                <option value="" disabled>
-                  Choose an asset you can receive
-                </option>
+                <option value="" disabled><LocalizedMessage id="ui.chooseAnAssetYouCanReceive" /></option>
                 {assetBalances.map((asset) => (
                   <option key={asset.key} value={asset.key}>
                     {asset.isNative
-                      ? "XLM (native)"
-                      : `${asset.code} · ${shortenAddress(asset.issuer)}`}
+                      ? <LocalizedMessage id="ui.xlmNative" />
+                      : <LocalizedMessage id="ui.codeValue2" params={{ code: String(asset.code), value2: String(shortenAddress(asset.issuer)) }} />}
                   </option>
                 ))}
               </select>
-              <p className="muted">
-                Price is the buying-asset amount per one selling-asset unit.
-              </p>
-              <label className="label" htmlFor="offer-price-numerator">
-                Price numerator
-              </label>
+              <p className="muted"><LocalizedMessage id="ui.priceIsTheBuyingAssetAmountPerOneSellingAssetUnit" /></p>
+              <label className="label" htmlFor="offer-price-numerator"><LocalizedMessage id="ui.priceNumerator" /></label>
               <input
                 id="offer-price-numerator"
                 className="input"
@@ -102,9 +91,7 @@ export default function OrderView({
                 }
                 required
               />
-              <label className="label" htmlFor="offer-price-denominator">
-                Price denominator
-              </label>
+              <label className="label" htmlFor="offer-price-denominator"><LocalizedMessage id="ui.priceDenominator" /></label>
               <input
                 id="offer-price-denominator"
                 className="input"
@@ -120,9 +107,7 @@ export default function OrderView({
                 }
                 required
               />
-              <label className="label" htmlFor="offer-amount">
-                Amount to sell
-              </label>
+              <label className="label" htmlFor="offer-amount"><LocalizedMessage id="ui.amountToSell" /></label>
               <input
                 id="offer-amount"
                 className="input"
@@ -143,32 +128,29 @@ export default function OrderView({
                 type="submit"
                 disabled={loading === "offer-place"}
               >
-                {loading === "offer-place" ? "Submitting…" : "Place offer"}
+                {loading === "offer-place" ? <LocalizedMessage id="ui.submitting" /> : <LocalizedMessage id="ui.placeOffer" />}
               </button>
             </form>
 
             <div className="section__row">
-              <h3 className="subhead">Order book</h3>
+              <h3 className="subhead"><LocalizedMessage id="ui.orderBook" /></h3>
               <button
                 className="btn btn--secondary"
                 type="button"
                 onClick={handleOrderBook}
                 disabled={loading === "order-book"}
               >
-                {loading === "order-book" ? "Loading…" : "Load order book"}
+                {loading === "order-book" ? <LocalizedMessage id="activity.loading" /> : <LocalizedMessage id="ui.loadOrderBook" />}
               </button>
             </div>
-            <p className="muted">
-              Best bids and asks for the offer pair, up to ten each. Choosing a
-              row fills the offer price; it does not place an offer.
-            </p>
+            <p className="muted"><LocalizedMessage id="ui.bestBidsAndAsksForTheOfferPairUpToTen" /></p>
             {orderBookError && (
               <p className="muted" role="alert">
                 {orderBookError}
               </p>
             )}
             {orderBook && orderBook.isEmpty && (
-              <p className="muted">No resting offers for this pair yet.</p>
+              <p className="muted"><LocalizedMessage id="ui.noRestingOffersForThisPairYet" /></p>
             )}
             {orderBook && !orderBook.isEmpty && (
               <div className="order-book">
@@ -185,7 +167,7 @@ export default function OrderView({
                   <div key={side.label} className="order-book__side">
                     <span className="eyebrow">{side.label}</span>
                     {side.rows.length === 0 ? (
-                      <p className="muted">No {side.label.toLowerCase()}.</p>
+                      <p className="muted"><LocalizedMessage id="ui.no" />{" "}{side.label.toLowerCase()}.</p>
                     ) : (
                       <ul className="order-book__rows">
                         {side.rows.map((row, index) => (
@@ -194,7 +176,7 @@ export default function OrderView({
                               className="order-book__row"
                               type="button"
                               onClick={() => fillOfferPrice(row)}
-                              title="Fill the offer price from this row"
+                              title={localizedText("ui.fillTheOfferPriceFromThisRow")}
                             >
                               <span>{row.amount}</span>
                               <span>{row.price}</span>
@@ -209,14 +191,14 @@ export default function OrderView({
             )}
 
             <div className="section__row">
-              <h3 className="subhead">Active offers</h3>
+              <h3 className="subhead"><LocalizedMessage id="ui.activeOffers" /></h3>
               <button
                 className="btn btn--secondary"
                 type="button"
                 onClick={handleListOffers}
                 disabled={loadingOffers}
               >
-                {loadingOffers ? "Loading…" : "Refresh offers"}
+                {loadingOffers ? <LocalizedMessage id="activity.loading" /> : <LocalizedMessage id="ui.refreshOffers" />}
               </button>
             </div>
             {offerList.length > 0 ? (
@@ -229,10 +211,9 @@ export default function OrderView({
                   return (
                     <li key={offer.offerId} className="balance-row">
                       <div>
-                        <strong>Offer {offer.offerId}</strong>
-                        <p className="muted">
-                          Sell {assetLabel(offer.selling)} for{" "}
-                          {assetLabel(offer.buying)} at {offer.priceNumerator}/
+                        <strong><LocalizedMessage id="ui.offer" />{" "}{offer.offerId}</strong>
+                        <p className="muted"><LocalizedMessage id="ui.sell" />{" "}{assetLabel(offer.selling)}{" "}<LocalizedMessage id="ui.for" />{" "}
+                          {assetLabel(offer.buying)}{" "}<LocalizedMessage id="ui.at" />{" "}{offer.priceNumerator}/
                           {offer.priceDenominator}
                         </p>
                         <OfferFillSummary
@@ -250,19 +231,19 @@ export default function OrderView({
                         }
                       >
                         {loading === `offer-cancel-${offer.offerId}`
-                          ? "Cancelling…"
-                          : "Cancel"}
+                          ? <LocalizedMessage id="ui.cancelling" />
+                          : <LocalizedMessage id="ui.cancel" />}
                       </button>
                     </li>
                   );
                 })}
               </ul>
             ) : (
-              <p className="muted">No active offers loaded.</p>
+              <p className="muted"><LocalizedMessage id="ui.noActiveOffersLoaded" /></p>
             )}
           </>
         ) : (
-          <p className="muted">Connect Freighter to manage offers.</p>
+          <p className="muted"><LocalizedMessage id="ui.connectFreighterToManageOffers" /></p>
         )}
       </div>
     </>

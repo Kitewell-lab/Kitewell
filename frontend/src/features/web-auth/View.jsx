@@ -1,4 +1,6 @@
-import { Spinner, formatCreatedAt, shortenAddress } from "../../appSupport.jsx";
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
+import { Spinner, shortenAddress } from "../../appSupport.jsx";
 export default function WebAuthView({
   handleWebAuth,
   loading,
@@ -8,20 +10,15 @@ export default function WebAuthView({
   webAuthForm,
   webAuthResult,
 }) {
+  const { dateTime } = useLocale();
   return (
     <>
       <div className="section">
-        <h2>Web authentication</h2>
-        <p className="muted">
-          Ask an anchor for a sign-in challenge, check it, sign it in Freighter,
-          and show what the returned session says. The session lives in this
-          panel only — it is never stored.
-        </p>
+        <h2><LocalizedMessage id="ui.webAuthentication" /></h2>
+        <p className="muted"><LocalizedMessage id="ui.askAnAnchorForASignInChallengeCheckItSign" /></p>
 
         <form className="form" onSubmit={handleWebAuth}>
-          <label className="label" htmlFor="webauth-endpoint">
-            Web-auth endpoint
-          </label>
+          <label className="label" htmlFor="webauth-endpoint"><LocalizedMessage id="ui.webAuthEndpoint" /></label>
           <input
             id="webauth-endpoint"
             className="input"
@@ -36,9 +33,7 @@ export default function WebAuthView({
             }
             required
           />
-          <label className="label" htmlFor="webauth-server-account">
-            Endpoint&apos;s server account
-          </label>
+          <label className="label" htmlFor="webauth-server-account"><LocalizedMessage id="ui.endpointSServerAccount" /></label>
           <input
             id="webauth-server-account"
             className="input"
@@ -53,10 +48,7 @@ export default function WebAuthView({
             }
             required
           />
-          <p className="muted">
-            A challenge whose source account is not this one is refused before
-            anything is signed, and so is one that has already expired.
-          </p>
+          <p className="muted"><LocalizedMessage id="ui.aChallengeWhoseSourceAccountIsNotThisOneIsRefused" /></p>
           <button
             className="btn btn--primary"
             type="submit"
@@ -64,61 +56,60 @@ export default function WebAuthView({
           >
             {loading === "webauth" ? (
               <>
-                <Spinner /> Signing in Freighter…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="ui.signingInFreighter" /></>
             ) : (
-              "Request & sign challenge"
+              <LocalizedMessage id="ui.requestSignChallenge" />
             )}
           </button>
-          {requireWallet && <p className="muted">Connect Freighter to sign.</p>}
+          {requireWallet && <p className="muted"><LocalizedMessage id="ui.connectFreighterToSign" /></p>}
         </form>
 
         {webAuthError && (
           <div className="info-box info-box--warning">
-            <span className="eyebrow">Web authentication</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.webAuthentication" /></span>
             <p className="muted">{webAuthError}</p>
           </div>
         )}
 
         {webAuthResult && (
           <div className="info-box" role="status" aria-live="polite">
-            <span className="eyebrow">Signed challenge</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.signedChallenge" /></span>
             <div className="metadata-grid">
               <div>
-                <span className="metadata-label">Server</span>
+                <span className="metadata-label"><LocalizedMessage id="ui.server" /></span>
                 <span className="metadata-value">
                   {shortenAddress(webAuthResult.serverAccount)}
                 </span>
               </div>
               <div>
-                <span className="metadata-label">Operation</span>
+                <span className="metadata-label"><LocalizedMessage id="ui.operation" /></span>
                 <span className="metadata-value">
                   {webAuthResult.operationName} · {webAuthResult.operationCount}
                 </span>
               </div>
               <div>
-                <span className="metadata-label">Valid until</span>
+                <span className="metadata-label"><LocalizedMessage id="ui.validUntil" /></span>
                 <span className="metadata-value">
-                  {formatCreatedAt(webAuthResult.expiresAtMs) ?? "—"}
+                  {dateTime(webAuthResult.expiresAtMs) || "—"}
                 </span>
               </div>
               <div>
-                <span className="metadata-label">Session subject</span>
+                <span className="metadata-label"><LocalizedMessage id="ui.sessionSubject" /></span>
                 <span className="metadata-value">
                   {shortenAddress(webAuthResult.session.subject)}
                 </span>
               </div>
               <div>
-                <span className="metadata-label">Session expires</span>
+                <span className="metadata-label"><LocalizedMessage id="ui.sessionExpires" /></span>
                 <span className="metadata-value">
-                  {formatCreatedAt(webAuthResult.session.expiresAtMs) ?? "—"}
+                  {dateTime(webAuthResult.session.expiresAtMs) || "—"}
                 </span>
               </div>
             </div>
             <p className="muted">
               {webAuthResult.session.expired
-                ? "The session token has already expired."
-                : "The session token is current."}
+                ? <LocalizedMessage id="ui.theSessionTokenHasAlreadyExpired" />
+                : <LocalizedMessage id="ui.theSessionTokenIsCurrent" />}
             </p>
           </div>
         )}

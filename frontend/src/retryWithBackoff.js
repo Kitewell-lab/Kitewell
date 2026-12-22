@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 /**
  * Retry an async function with exponential backoff, up to a configurable
  * max-attempt cap. Intended for flaky Horizon calls that occasionally fail
@@ -51,7 +52,7 @@ export async function retryWithBackoff(fn, options = {}) {
   }
 
   // Unreachable: the loop above always returns or throws.
-  throw new Error("retryWithBackoff: unreachable");
+  throw new AppError("RETRYWITHBACKOFF_UNREACHABLE");
 }
 
 /**

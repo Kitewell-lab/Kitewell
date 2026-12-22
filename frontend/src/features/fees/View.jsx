@@ -1,3 +1,4 @@
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { useEffect, useEffectEvent } from "react";
 import { FEE_PERCENTILES, Spinner } from "../../appSupport.jsx";
 export default function FeesView({
@@ -21,7 +22,7 @@ export default function FeesView({
     <>
       <div className="section">
         <div className="section__row">
-          <h2>Network fee</h2>
+          <h2><LocalizedMessage id="ui.networkFee" /></h2>
           <button
             className="btn btn--secondary"
             type="button"
@@ -30,25 +31,20 @@ export default function FeesView({
           >
             {loading === "feestats" ? (
               <>
-                <Spinner /> Loading…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="activity.loading" /></>
             ) : (
-              "Refresh stats"
+              <LocalizedMessage id="ui.refreshStats" />
             )}
           </button>
         </div>
-        <p className="muted">
-          Horizon reports the fees charged in the last ledger. Pick one of its
-          percentiles or type your own; the next payment, trustline, or path
-          payment uses that fee per operation.
-        </p>
+        <p className="muted"><LocalizedMessage id="ui.horizonReportsTheFeesChargedInTheLastLedgerPickOne" /></p>
 
         <div className="info-box">
-          <span className="eyebrow">Current fee</span>
+          <span className="eyebrow"><LocalizedMessage id="ui.currentFee" /></span>
           <code>
             {feeSetting
-              ? `${feeSetting.stroops} stroops per operation`
-              : "SDK default (100 stroops per operation)"}
+              ? <LocalizedMessage id="ui.stroopsStroopsPerOperation" params={{ stroops: String(feeSetting.stroops) }} />
+              : <LocalizedMessage id="ui.sdkDefault100StroopsPerOperation" />}
           </code>
           {feeSetting && (
             <p
@@ -56,41 +52,36 @@ export default function FeesView({
               style={{
                 marginTop: 6,
               }}
-            >
-              Source:{" "}
+            ><LocalizedMessage id="ui.source2" />{" "}
               {feeSetting.source === "custom"
-                ? "custom"
-                : `Horizon ${feeSetting.source}`}
+                ? <LocalizedMessage id="ui.custom" />
+                : <LocalizedMessage id="ui.horizonSource" params={{ source: String(feeSetting.source) }} />}
             </p>
           )}
         </div>
 
         {feeStatsError && (
           <div className="info-box info-box--warning" role="alert">
-            <span className="eyebrow">Fee stats</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.feeStats" /></span>
             <p className="muted">{feeStatsError}</p>
           </div>
         )}
 
         {feeStats && (
           <div className="info-box">
-            <span className="eyebrow">
-              Last ledger
-              {feeStats.lastLedger ? ` · ${feeStats.lastLedger}` : ""}
+            <span className="eyebrow"><LocalizedMessage id="ui.lastLedger" />{feeStats.lastLedger ? <LocalizedMessage id="ui.lastledger" params={{ lastLedger: String(feeStats.lastLedger) }} /> : ""}
             </span>
             <div className="metadata-grid">
               {FEE_PERCENTILES.map(({ key, label }) => (
                 <div key={key}>
                   <span className="metadata-label">{label}</span>
                   <span className="metadata-value">
-                    {feeStats[key]} stroops
-                  </span>
+                    {feeStats[key]}{" "}<LocalizedMessage id="ui.stroops" /></span>
                   <button
                     className="btn btn--secondary"
                     type="button"
                     onClick={() => applyFeePreset(key)}
-                  >
-                    Use {label}
+                  ><LocalizedMessage id="ui.use" />{" "}{label}
                   </button>
                 </div>
               ))}
@@ -99,9 +90,7 @@ export default function FeesView({
         )}
 
         <form className="form" onSubmit={handleCustomFee}>
-          <label className="label" htmlFor="custom-fee">
-            Custom fee (stroops per operation)
-          </label>
+          <label className="label" htmlFor="custom-fee"><LocalizedMessage id="ui.customFeeStroopsPerOperation" /></label>
           <input
             id="custom-fee"
             className="input"
@@ -112,9 +101,7 @@ export default function FeesView({
             value={customFee}
             onChange={(e) => setCustomFee(e.target.value)}
           />
-          <button className="btn btn--secondary" type="submit">
-            Use custom fee
-          </button>
+          <button className="btn btn--secondary" type="submit"><LocalizedMessage id="ui.useCustomFee" /></button>
         </form>
       </div>
     </>

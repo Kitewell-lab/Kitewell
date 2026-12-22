@@ -1,3 +1,4 @@
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { describeOfferFill } from "./stellar";
 
 /**
@@ -10,9 +11,7 @@ export function OfferFillSummary({ offer, assetLabel }) {
 
   if (fill.state === "unknown") {
     return (
-      <p className="muted" data-fill="unknown">
-        Open amount unknown. This offer cannot be cancelled from here.
-      </p>
+      <p className="muted" data-fill="unknown"><LocalizedMessage id="ui.openAmountUnknownThisOfferCannotBeCancelledFromHere" /></p>
     );
   }
 
@@ -20,15 +19,13 @@ export function OfferFillSummary({ offer, assetLabel }) {
     return (
       <p className="muted" data-fill="original-unknown">
         {fill.remaining}
-        {unit} still open · original amount unknown
-      </p>
+        {unit}{" "}<LocalizedMessage id="ui.stillOpenOriginalAmountUnknown" /></p>
     );
   }
 
   if (fill.state === "open") {
     return (
-      <p className="muted" data-fill="open">
-        Fully open · {fill.remaining} of {fill.original}
+      <p className="muted" data-fill="open"><LocalizedMessage id="ui.fullyOpen" />{" "}{fill.remaining}{" "}<LocalizedMessage id="ui.of" />{" "}{fill.original}
         {unit}
       </p>
     );
@@ -36,9 +33,8 @@ export function OfferFillSummary({ offer, assetLabel }) {
 
   return (
     <p className="muted" data-fill="partial">
-      {fill.remaining} of {fill.original}
-      {unit} still open · {fill.filled}
-      {unit} filled
-    </p>
+      {fill.remaining}{" "}<LocalizedMessage id="ui.of" />{" "}{fill.original}
+      {unit}{" "}<LocalizedMessage id="ui.stillOpen" />{" "}{fill.filled}
+      {unit}{" "}<LocalizedMessage id="ui.filled" /></p>
   );
 }

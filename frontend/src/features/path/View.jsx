@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { Spinner, formatPathHops } from "../../appSupport.jsx";
 export default function PathView({
   handlePathPayment,
@@ -12,19 +14,15 @@ export default function PathView({
   txWatchPanel,
   updatePathForm,
 }) {
+  const { t: localizedText } = useLocale();
   return (
     <>
       <div className="section">
-        <h2>Path payment</h2>
-        <p className="muted">
-          Builds a <code>pathPaymentStrictSend</code> /{" "}
-          <code>pathPaymentStrictReceive</code> op, signs it in Freighter, then
-          submits it to Horizon Testnet.
-        </p>
+        <h2><LocalizedMessage id="ui.pathPayment" /></h2>
+        <p className="muted"><LocalizedMessage id="ui.buildsA" />{" "}<code><LocalizedMessage id="ui.pathpaymentstrictsend" /></code> /{" "}
+          <code><LocalizedMessage id="ui.pathpaymentstrictreceive" /></code>{" "}<LocalizedMessage id="ui.opSignsItInFreighterThenSubmitsItToHorizonTestnet" /></p>
         <form onSubmit={handlePathPayment} className="form">
-          <label className="label" htmlFor="path-mode">
-            Mode
-          </label>
+          <label className="label" htmlFor="path-mode"><LocalizedMessage id="ui.mode" /></label>
           <select
             id="path-mode"
             className="input"
@@ -35,17 +33,11 @@ export default function PathView({
               })
             }
           >
-            <option value="strictSend">
-              Strict send — fix the amount sent
-            </option>
-            <option value="strictReceive">
-              Strict receive — fix the amount received
-            </option>
+            <option value="strictSend"><LocalizedMessage id="ui.strictSendFixTheAmountSent" /></option>
+            <option value="strictReceive"><LocalizedMessage id="ui.strictReceiveFixTheAmountReceived" /></option>
           </select>
 
-          <label className="label" htmlFor="path-destination">
-            Destination
-          </label>
+          <label className="label" htmlFor="path-destination"><LocalizedMessage id="ui.destination" /></label>
           <input
             id="path-destination"
             className="input"
@@ -60,9 +52,7 @@ export default function PathView({
             required
           />
 
-          <label className="label" htmlFor="path-send-asset">
-            Send asset
-          </label>
+          <label className="label" htmlFor="path-send-asset"><LocalizedMessage id="ui.sendAsset" /></label>
           <select
             id="path-send-asset"
             className="input"
@@ -73,15 +63,15 @@ export default function PathView({
               })
             }
           >
-            <option value="native">XLM (native)</option>
-            <option value="credit">Credit asset</option>
+            <option value="native"><LocalizedMessage id="ui.xlmNative" /></option>
+            <option value="credit"><LocalizedMessage id="ui.creditAsset" /></option>
           </select>
           {pathForm.sendAssetType === "credit" && (
             <>
               <input
                 className="input"
                 type="text"
-                placeholder="Asset code, e.g. USDC"
+                placeholder={localizedText("ui.assetCodeEGUSDC")}
                 maxLength={12}
                 value={pathForm.sendCode}
                 onChange={(e) =>
@@ -94,7 +84,7 @@ export default function PathView({
               <input
                 className="input"
                 type="text"
-                placeholder="Send asset issuer G…"
+                placeholder={localizedText("ui.sendAssetIssuerG")}
                 value={pathForm.sendIssuer}
                 onChange={(e) =>
                   updatePathForm({
@@ -106,9 +96,7 @@ export default function PathView({
             </>
           )}
 
-          <label className="label" htmlFor="path-dest-asset">
-            Destination asset
-          </label>
+          <label className="label" htmlFor="path-dest-asset"><LocalizedMessage id="ui.destinationAsset" /></label>
           <select
             id="path-dest-asset"
             className="input"
@@ -119,15 +107,15 @@ export default function PathView({
               })
             }
           >
-            <option value="native">XLM (native)</option>
-            <option value="credit">Credit asset</option>
+            <option value="native"><LocalizedMessage id="ui.xlmNative" /></option>
+            <option value="credit"><LocalizedMessage id="ui.creditAsset" /></option>
           </select>
           {pathForm.destAssetType === "credit" && (
             <>
               <input
                 className="input"
                 type="text"
-                placeholder="Asset code, e.g. USDC"
+                placeholder={localizedText("ui.assetCodeEGUSDC")}
                 maxLength={12}
                 value={pathForm.destCode}
                 onChange={(e) =>
@@ -140,7 +128,7 @@ export default function PathView({
               <input
                 className="input"
                 type="text"
-                placeholder="Destination asset issuer G…"
+                placeholder={localizedText("ui.destinationAssetIssuerG")}
                 value={pathForm.destIssuer}
                 onChange={(e) =>
                   updatePathForm({
@@ -191,14 +179,12 @@ export default function PathView({
           />
           <p className="muted">{pathModeField.boundHint}</p>
 
-          <label className="label" htmlFor="path-hops">
-            Intermediate path (optional)
-          </label>
+          <label className="label" htmlFor="path-hops"><LocalizedMessage id="ui.intermediatePathOptional" /></label>
           <input
             id="path-hops"
             className="input"
             type="text"
-            placeholder="CODE:ISSUER, CODE:ISSUER"
+            placeholder={localizedText("ui.codeISSUERCODEISSUER")}
             value={pathForm.path}
             onChange={(e) =>
               updatePathForm({
@@ -206,10 +192,7 @@ export default function PathView({
               })
             }
           />
-          <p className="muted">
-            Leave empty to route through the direct order book. Intermediate
-            hops add a fixed path to the operation.
-          </p>
+          <p className="muted"><LocalizedMessage id="ui.leaveEmptyToRouteThroughTheDirectOrderBookIntermediateHops" /></p>
 
           <button
             className="btn btn--secondary"
@@ -219,16 +202,15 @@ export default function PathView({
           >
             {loading === "pathquote" ? (
               <>
-                <Spinner /> Asking Horizon…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="ui.askingHorizon" /></>
             ) : (
-              "Get a Horizon path quote"
+              <LocalizedMessage id="ui.getAHorizonPathQuote" />
             )}
           </button>
 
           {pathQuote && (
             <div className="info-box">
-              <span className="eyebrow">Horizon paths</span>
+              <span className="eyebrow"><LocalizedMessage id="ui.horizonPaths" /></span>
               {pathQuote.error ? (
                 <p className="muted">{pathQuote.error}</p>
               ) : (
@@ -257,9 +239,7 @@ export default function PathView({
                           className="btn btn--secondary"
                           type="button"
                           onClick={() => handleUsePath(quote.path)}
-                        >
-                          Use this path
-                        </button>
+                        ><LocalizedMessage id="ui.useThisPath" /></button>
                       </div>
                     );
                   })}
@@ -275,17 +255,16 @@ export default function PathView({
           >
             {loading === "path" ? (
               <>
-                <Spinner /> Signing in Freighter…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="ui.signingInFreighter" /></>
             ) : (
-              "Sign & submit path payment"
+              <LocalizedMessage id="ui.signSubmitPathPayment" />
             )}
           </button>
         </form>
 
         {pathResult && (
           <div className="info-box">
-            <span className="eyebrow">Path payment submitted</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.pathPaymentSubmitted" /></span>
             <code>{pathResult.hash}</code>
             <a
               className="text-link"
@@ -296,9 +275,7 @@ export default function PathView({
                 marginTop: 6,
                 display: "inline-block",
               }}
-            >
-              View on StellarExpert ↗
-            </a>
+            ><LocalizedMessage id="ui.viewOnStellarExpert" /></a>
           </div>
         )}
 

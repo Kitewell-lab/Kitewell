@@ -1,3 +1,4 @@
+import { AppError, messageRef } from "../../i18n/core.js";
 import {
   getLiquidityPool,
   validatePositivePrice,
@@ -23,10 +24,10 @@ export async function handleLiquidity(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   const poolId = liquidityForm.poolId.trim();
   if (!/^[0-9a-f]{64}$/i.test(poolId)) {
-    return showToast("Pool ID must be 64 hexadecimal characters.", "error");
+    return showToast(messageRef("activity.poolId"), "error");
   }
   const operationType =
     liquidityForm.mode === "withdraw"
@@ -36,10 +37,10 @@ export async function handleLiquidity(
   try {
     const pool = await getLiquidityPool(poolId);
     if (!Array.isArray(pool.reserves) || pool.reserves.length !== 2) {
-      throw new Error("Horizon did not return both pool reserves.");
+      throw new AppError("HORIZON_DID_NOT_RETURN_BOTH_POOL_RESERVES");
     }
     if (pool.reserves[0].asset === pool.reserves[1].asset) {
-      throw new Error("A pair of the same asset is not supported.");
+      throw new AppError("A_PAIR_OF_THE_SAME_ASSET_IS_NOT_SUPPORTED");
     }
     let operation;
     if (liquidityForm.mode === "deposit") {
@@ -52,7 +53,7 @@ export async function handleLiquidity(
         "Maximum price",
       );
       if (Number(minPrice) > Number(maxPrice)) {
-        throw new Error("Minimum price cannot exceed maximum price.");
+        throw new AppError("MINIMUM_PRICE_CANNOT_EXCEED_MAXIMUM_PRICE");
       }
       operation = liquidityPoolDeposit(
         poolId,
@@ -69,12 +70,12 @@ export async function handleLiquidity(
         validatePaymentAmount(liquidityForm.minAmountB, "Minimum amount B"),
       );
     } else {
-      throw new Error("Choose deposit or withdraw.");
+      throw new AppError("CHOOSE_DEPOSIT_OR_WITHDRAW");
     }
     const unsignedXdr = await buildUnsignedEnvelope(publicKey, [operation]);
     const result = await submitEnvelopeWithFreighter(unsignedXdr, publicKey);
     showToast(
-      `Liquidity ${liquidityForm.mode} submitted · ${result.hash.slice(0, 12)}…`,
+      messageRef("activity.liquidityModeSubmittedValue2", { mode: String(liquidityForm.mode), value2: String(result.hash.slice(0, 12)) }),
       "success",
       explorerTxUrl(result.hash),
     );
@@ -84,14 +85,14 @@ export async function handleLiquidity(
       setBalances(await getAccountBalances(publicKey));
     } catch (refreshError) {
       showToast(
-        `Transaction submitted, but balances could not refresh: ${refreshError.message}`,
+        messageRef("activity.transactionSubmittedButBalancesCouldNotRefreshMessage", { message: String(refreshError.message) }),
         "error",
         explorerTxUrl(result.hash),
       );
     }
   } catch (err) {
     trackFailedSubmit(operationType, err);
-    showToast(err.message || "Liquidity operation failed.", "error");
+    showToast(err?.message ? err : messageRef("activity.liquidityFailed"), "error");
   } finally {
     setLoading("");
   }

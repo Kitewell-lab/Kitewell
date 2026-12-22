@@ -1,3 +1,4 @@
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 export default function OffersView({
   handleWatchOffer,
   offerWatch,
@@ -10,17 +11,11 @@ export default function OffersView({
   return (
     <>
       <div className="section">
-        <h2>Watch an offer</h2>
-        <p className="muted">
-          Paste the id returned when an offer was placed. The panel polls the
-          remaining amount and price until the offer leaves the book or you stop
-          watching. Stopping the watch does not cancel the offer.
-        </p>
+        <h2><LocalizedMessage id="ui.watchAnOffer" /></h2>
+        <p className="muted"><LocalizedMessage id="ui.pasteTheIdReturnedWhenAnOfferWasPlacedThePanel" /></p>
 
         <form className="form" onSubmit={handleWatchOffer}>
-          <label className="label" htmlFor="offer-id">
-            Offer id
-          </label>
+          <label className="label" htmlFor="offer-id"><LocalizedMessage id="ui.offerId" /></label>
           <input
             id="offer-id"
             className="input"
@@ -32,14 +27,9 @@ export default function OffersView({
             onChange={(e) => setOfferWatchId(e.target.value)}
             required
           />
-          <p className="muted">
-            Watching only reads the order book. Offer placement and cancellation
-            stay outside this panel.
-          </p>
+          <p className="muted"><LocalizedMessage id="ui.watchingOnlyReadsTheOrderBookOfferPlacementAndCancellationStay" /></p>
           <div className="section__row">
-            <button className="btn btn--primary" type="submit">
-              Watch offer
-            </button>
+            <button className="btn btn--primary" type="submit"><LocalizedMessage id="ui.watchOffer" /></button>
             {offerWatch &&
               (offerWatch.status === "watching" ||
                 offerWatch.status === "open") && (
@@ -47,40 +37,38 @@ export default function OffersView({
                   className="btn btn--secondary"
                   type="button"
                   onClick={stopOfferWatch}
-                >
-                  Stop watching
-                </button>
+                ><LocalizedMessage id="ui.stopWatching" /></button>
               )}
           </div>
         </form>
 
         {offerWatchError && (
           <div className="info-box info-box--warning" role="alert">
-            <span className="eyebrow">Offer watch</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.offerWatch" /></span>
             <p className="muted">{offerWatchError}</p>
           </div>
         )}
 
         {offerWatch && (
           <div className="info-box" role="status" aria-live="polite">
-            <span className="eyebrow">Offer {offerWatch.offerId}</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.offer" />{" "}{offerWatch.offerId}</span>
             {offerWatch.status === "watching" && (
-              <p className="muted">Waiting for the first poll…</p>
+              <p className="muted"><LocalizedMessage id="ui.waitingForTheFirstPoll" /></p>
             )}
             {offerWatch.status === "open" && (
               <div className="metadata-grid">
                 <div>
-                  <span className="metadata-label">Remaining</span>
+                  <span className="metadata-label"><LocalizedMessage id="ui.remaining" /></span>
                   <span className="metadata-value">{offerWatch.amount}</span>
                 </div>
                 <div>
-                  <span className="metadata-label">Price</span>
+                  <span className="metadata-label"><LocalizedMessage id="ui.price" /></span>
                   <span className="metadata-value">
                     {offerWatch.price ?? "—"}
                   </span>
                 </div>
                 <div>
-                  <span className="metadata-label">Selling / buying</span>
+                  <span className="metadata-label"><LocalizedMessage id="ui.sellingBuying" /></span>
                   <span className="metadata-value">
                     {offerWatch.selling ?? "—"} / {offerWatch.buying ?? "—"}
                   </span>
@@ -89,30 +77,23 @@ export default function OffersView({
             )}
             {offerWatch.status === "gone" && (
               <>
-                <p className="muted">
-                  The offer is no longer in the book.{" "}
+                <p className="muted"><LocalizedMessage id="ui.theOfferIsNoLongerInTheBook" />{" "}
                   {offerWatch.stillListed === true
-                    ? "This account still lists it."
+                    ? <LocalizedMessage id="ui.thisAccountStillListsIt" />
                     : offerWatch.stillListed === false
                       ? "This account no longer lists it."
                       : publicKey
                         ? "Whether the account still lists it could not be read."
                         : "Connect Freighter to check whether the account still lists it."}
                 </p>
-                <p className="muted">
-                  The panel does not guess whether it filled or was cancelled.
-                </p>
+                <p className="muted"><LocalizedMessage id="ui.thePanelDoesNotGuessWhetherItFilledOrWasCancelled" /></p>
               </>
             )}
             {offerWatch.status === "stopped" && (
-              <p className="muted">
-                Watch stopped. The offer was not cancelled.
-              </p>
+              <p className="muted"><LocalizedMessage id="ui.watchStoppedTheOfferWasNotCancelled" /></p>
             )}
             {offerWatch.status === "still-open" && (
-              <p className="muted">
-                The watch window ended while the offer was still in the book.
-              </p>
+              <p className="muted"><LocalizedMessage id="ui.theWatchWindowEndedWhileTheOfferWasStillInThe" /></p>
             )}
           </div>
         )}

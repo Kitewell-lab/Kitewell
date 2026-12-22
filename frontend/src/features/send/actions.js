@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   submitEnvelopeWithFreighter,
   saveSendFormMemory,
@@ -37,11 +38,11 @@ export async function handlePreviewEnvelope({
     if (!xdr) return;
     setUnsignedEnvelope(xdr);
     showToast(
-      "Unsigned envelope ready. Nothing was signed or submitted.",
+      messageRef("activity.unsignedEnvelopeReadyNothingWasSignedOrSubmitted"),
       "info",
     );
   } catch (err) {
-    showToast(err.message || "Could not build the unsigned envelope.", "error");
+    showToast((err.message ? err : messageRef("activity.couldNotBuildTheUnsignedEnvelope")), "error");
   } finally {
     setLoading("");
   }
@@ -69,12 +70,12 @@ export async function handleSend(
       if (!xdr) return;
       setUnsignedEnvelope(xdr);
       showToast(
-        "Review the unsigned envelope, then click Sign & send to sign this exact XDR.",
+        messageRef("activity.reviewTheUnsignedEnvelopeThenClickSignSendToSignThis"),
         "info",
       );
     } catch (err) {
       showToast(
-        err.message || "Could not build the unsigned envelope.",
+        (err.message ? err : messageRef("activity.couldNotBuildTheUnsignedEnvelope")),
         "error",
       );
     }
@@ -114,7 +115,7 @@ export async function handleConfirmedSend({
     );
     setUnsignedEnvelope(null);
     startTxWatch(result.hash);
-    showToast("Payment submitted.", "success", explorerTxUrl(result.hash));
+    showToast(messageRef("activity.paymentSubmitted"), "success", explorerTxUrl(result.hash));
     await refreshBalances();
   } catch (err) {
     await handleSubmitFailure(err, err.message || "Payment failed.");
@@ -137,10 +138,10 @@ export async function handleConfirmSend({
   trackSubmission,
 }) {
   if (!publicKey) {
-    return showToast("Connect Freighter first.", "error");
+    return showToast(messageRef("shell.connectFirst"), "error");
   }
   if (!sendPrepared?.transaction) {
-    return showToast("No payment prepared.", "error");
+    return showToast(messageRef("activity.noPaymentPrepared"), "error");
   }
   setLoading("send");
   try {
@@ -166,7 +167,7 @@ export async function handleConfirmSend({
       maxTime: "",
     });
     showToast(
-      `Payment submitted · ${result.hash.slice(0, 12)}…`,
+      messageRef("activity.paymentSubmittedValue1", { value1: String(result.hash.slice(0, 12)) }),
       "success",
       explorerTxUrl(result.hash),
     );
@@ -184,7 +185,7 @@ export function handleClearSendFormMemory({ showToast, updateSendForm }) {
     destination: "",
     assetKey: "native",
   });
-  showToast("Cleared the remembered destination and asset.", "info");
+  showToast(messageRef("activity.clearedTheRememberedDestinationAndAsset"), "info");
 }
 export function handleSep7UriChange(
   { setSendForm, setSep7Request, setSep7Uri, showToast },
@@ -208,6 +209,6 @@ export function handleSep7UriChange(
     }));
   } catch (error) {
     setSep7Request(null);
-    showToast(error.message || "Invalid SEP-7 pay URI.", "error");
+    showToast((error.message ? error : messageRef("activity.invalidSEP7PayURI")), "error");
   }
 }

@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 /**
  * Address shortener.
  *
@@ -37,7 +38,7 @@ function normalizeLength(value, name, fallback) {
   if (value === undefined) return fallback;
 
   if (!Number.isInteger(value) || value < 0) {
-    throw new Error(`${name} must be a non-negative integer.`);
+    throw new AppError("NAME_MUST_BE_A_NON_NEGATIVE_INTEGER", { name: String(name) });
   }
 
   return value;
@@ -63,17 +64,17 @@ function normalizeLength(value, name, fallback) {
  */
 export function shortenAddress(address, options = {}) {
   if (typeof address !== "string") {
-    throw new Error("Address must be a string.");
+    throw new AppError("ADDRESS_MUST_BE_A_STRING");
   }
 
   const value = address.trim();
 
   if (!value) {
-    throw new Error("Address is required.");
+    throw new AppError("ADDRESS_IS_REQUIRED");
   }
 
   if (!STELLAR_ADDRESS.test(value)) {
-    throw new Error("Invalid Stellar address. Expected a G... public key.");
+    throw new AppError("INVALID_STELLAR_ADDRESS_EXPECTED_A_G_PUBLIC_KEY");
   }
 
   const opts = options ?? {};
@@ -89,7 +90,7 @@ export function shortenAddress(address, options = {}) {
   );
 
   if (prefixLength + suffixLength === 0) {
-    throw new Error("prefixLength and suffixLength cannot both be 0.");
+    throw new AppError("PREFIXLENGTH_AND_SUFFIXLENGTH_CANNOT_BOTH_BE_0");
   }
 
   if (value.length <= prefixLength + suffixLength) return value;

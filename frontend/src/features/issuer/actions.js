@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   loadIssuerCurrencyList,
   getAccountAuthConfig,
@@ -76,7 +77,7 @@ export async function handleSetIssuerOptions(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading("issuer-update");
   try {
     await setAccountOptionsWithFreighter(publicKey, {
@@ -87,12 +88,12 @@ export async function handleSetIssuerOptions(
       authImmutable: issuerForm.authImmutable,
       immutableConfirmation: issuerForm.confirmation,
     });
-    showToast("Account flags updated.");
+    showToast(messageRef("activity.flagsUpdated"));
     // A successful update refreshes both the flags and the account balances.
     await refreshIssuerPanel();
     await refreshBalances();
   } catch (err) {
-    showToast(err.message || "Could not update account flags.", "error");
+    showToast(err?.message ? err : messageRef("activity.flagsFailed"), "error");
   } finally {
     setLoading("");
   }
@@ -102,7 +103,7 @@ export async function handleAllowTrust(
   entry,
   authorize,
 ) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading(`allow-${entry.key}`);
   try {
     await allowTrustWithFreighter(publicKey, {
@@ -112,11 +113,11 @@ export async function handleAllowTrust(
       authorize,
     });
     showToast(
-      `${authorize ? "Authorized" : "Revoked"} ${shortenAddress(entry.holder)} for ${entry.assetCode}.`,
+      messageRef("activity.value1Value2ForAssetCode", { value1: String(authorize ? "Authorized" : "Revoked"), value2: String(shortenAddress(entry.holder)), assetCode: String(entry.assetCode) }),
     );
     await refreshIssuerPanel();
   } catch (err) {
-    showToast(err.message || "Could not update the trustline.", "error");
+    showToast(err?.message ? err : messageRef("activity.trustlineFailed"), "error");
   } finally {
     setLoading("");
   }

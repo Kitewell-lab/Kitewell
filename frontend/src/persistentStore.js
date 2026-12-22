@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import { StrKey } from "@stellar/stellar-sdk";
 
 const DATABASE = "kitewell-browser";
@@ -40,11 +41,11 @@ function safeEndpoint(value) {
 }
 
 function validLog(input, collection, now) {
-  if (!Array.isArray(input) || input.length > MAX_LOG_ROWS) throw new Error("Invalid transaction history.");
+  if (!Array.isArray(input) || input.length > MAX_LOG_ROWS) throw new AppError("INVALID_TRANSACTION_HISTORY");
   return input.flatMap((row) => {
     const time = Date.parse(row?.time);
     if (!Number.isFinite(time) || time > now + 60_000 ||
-      !validText(row.operationType, 60) || !NETWORK_IDS.has(row.network)) throw new Error("Invalid transaction history entry.");
+      !validText(row.operationType, 60) || !NETWORK_IDS.has(row.network)) throw new AppError("INVALID_TRANSACTION_HISTORY_ENTRY");
     if (time < now - MAX_LOG_AGE_MS) return [];
     const entry = { time: new Date(time).toISOString(), network: row.network, operationType: row.operationType };
     if (collection === "submitted" && typeof row.hash === "string" && /^[a-f\d]{64}$/i.test(row.hash)) {
@@ -53,7 +54,7 @@ function validLog(input, collection, now) {
     if (collection === "failed" && typeof row.result === "string" && /^[a-z_]+(?:: (?:op_|tx_)[a-z_, ]+)?$/.test(row.result) && row.result.length <= 180) {
       return [{ ...entry, result: row.result }];
     }
-    throw new Error("Invalid transaction history entry.");
+    throw new AppError("INVALID_TRANSACTION_HISTORY_ENTRY");
   });
 }
 
@@ -62,7 +63,7 @@ function normalize(collection, value, now) {
   const serialized = JSON.stringify(value) ?? "";
   if (secret.test(serialized) || /"(?:seed|secret|token|signedXdr|envelope|privateKey)"\s*:/i.test(serialized) ||
       /\bAAAAA[A-Za-z0-9+/]{70,}={0,2}/.test(serialized)) {
-    throw new Error("Sensitive data cannot be stored.");
+    throw new AppError("SENSITIVE_DATA_CANNOT_BE_STORED");
   }
   if (collection === "network" && NETWORK_IDS.has(value)) return value;
   if (collection === "hideZeroAssets" && typeof value === "boolean") return value;
@@ -83,38 +84,38 @@ function normalize(collection, value, now) {
     (value.assetKey === undefined || value.assetKey === "native" || asset(value.assetKey))) {
     const destination = value.destination;
     if (destination && !publicAddress(destination) && !/^[A-Za-z0-9_.-]{1,70}\*[A-Za-z0-9.-]{1,128}$/.test(destination)) {
-      throw new Error("Invalid remembered recipient.");
+      throw new AppError("INVALID_REMEMBERED_RECIPIENT");
     }
     return { destination, ...(value.assetKey ? { assetKey: value.assetKey } : {}) };
   }
   if (collection === "submitted" || collection === "failed") return validLog(value, collection, now);
-  throw new Error("Invalid or sensitive browser settings.");
+  throw new AppError("INVALID_OR_SENSITIVE_BROWSER_SETTINGS");
 }
 
 function identity(collection, key = "") {
-  if (!known.has(collection)) throw new Error("Unknown storage collection.");
+  if (!known.has(collection)) throw new AppError("UNKNOWN_STORAGE_COLLECTION");
   if (collection === "submitted" || collection === "failed") {
     const [network, address, ...extra] = key.split(":");
     if (!NETWORK_IDS.has(network) || !StrKey.isValidEd25519PublicKey(address) || extra.length) {
-      throw new Error("Invalid history account or network.");
+      throw new AppError("INVALID_HISTORY_ACCOUNT_OR_NETWORK");
     }
-  } else if (key) throw new Error("Settings do not belong to a wallet.");
+  } else if (key) throw new AppError("SETTINGS_DO_NOT_BELONG_TO_A_WALLET");
   return `${collection}:${key}`;
 }
 
 function checkCapacity(rows) {
   if (rows.length > MAX_ROWS || sizeOf({ format: "kitewell-browser", version: VERSION, rows }) > MAX_FILE_BYTES) {
-    throw new Error("Browser storage limit reached. Clear a collection first.");
+    throw new AppError("BROWSER_STORAGE_LIMIT_REACHED_CLEAR_A_COLLECTION_FIRST");
   }
 }
 
 function parseRow(row, now) {
   // Version zero was the raw settings representation before export was introduced.
-  if (row.version !== 0 && row.version !== VERSION) throw new Error("This browser storage version is unsupported.");
+  if (row.version !== 0 && row.version !== VERSION) throw new AppError("THIS_BROWSER_STORAGE_VERSION_IS_UNSUPPORTED");
   const id = identity(row.collection, row.key);
   const value = normalize(row.collection, row.value, now);
   if (Array.isArray(value) && value.some(item => item.network !== row.key.split(":")[0])) {
-    throw new Error("History belongs to a different network.");
+    throw new AppError("HISTORY_BELONGS_TO_A_DIFFERENT_NETWORK");
   }
   return { id, version: VERSION, collection: row.collection, key: row.key ?? "", value };
 }
@@ -184,7 +185,7 @@ export function createPersistentStore({ indexedDB, legacy, channel, now = Date.n
   const open = () => opening ??= (async () => {
     let opened;
     try {
-      if (!indexedDB) throw new Error("IndexedDB unavailable");
+      if (!indexedDB) throw new AppError("INDEXEDDB_UNAVAILABLE");
       const request = indexedDB.open(DATABASE, 1);
       request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: "id" });
       opened = await new Promise((resolve, reject) => {
@@ -307,12 +308,12 @@ export function createPersistentStore({ indexedDB, legacy, channel, now = Date.n
   }));
 
   function previewImport(text) {
-    if (new TextEncoder().encode(text).length > MAX_FILE_BYTES) throw new Error("Browser storage file is too large.");
+    if (new TextEncoder().encode(text).length > MAX_FILE_BYTES) throw new AppError("BROWSER_STORAGE_FILE_IS_TOO_LARGE");
     const document = JSON.parse(text);
     if (document.format !== "kitewell-browser" || ![0, VERSION].includes(document.version) ||
-        !Array.isArray(document.rows) || document.rows.length > MAX_ROWS) throw new Error("Unsupported browser storage file.");
+        !Array.isArray(document.rows) || document.rows.length > MAX_ROWS) throw new AppError("UNSUPPORTED_BROWSER_STORAGE_FILE");
     const rows = document.rows.map(row => parseRow(row, now()));
-    if (new Set(rows.map(row => row.id)).size !== rows.length) throw new Error("The file contains duplicate collections.");
+    if (new Set(rows.map(row => row.id)).size !== rows.length) throw new AppError("THE_FILE_CONTAINS_DUPLICATE_COLLECTIONS");
     return { rows, overlapping: rows.filter(row => cache.has(row.id)).map(row => row.id) };
   }
 

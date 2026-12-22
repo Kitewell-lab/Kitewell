@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   getTransactions,
   isHorizonSlowdownError,
@@ -14,7 +15,7 @@ export async function handleHistory({
   setTransactions,
   showToast,
 }) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setHistoryError(null);
   setLoading("history");
   const signal = beginHorizonRead();
@@ -27,7 +28,7 @@ export async function handleHistory({
     setNextCursor(page.nextCursor);
     setPageCursors([null]);
     setHorizonNotice(null);
-    if (page.records.length === 0) showToast("No payments yet.", "info");
+    if (page.records.length === 0) showToast(messageRef("history.empty"), "info");
   } catch (error) {
     if (error?.name === "AbortError") return;
     setHistoryError(error.message || "Could not load payment history.");
@@ -35,7 +36,7 @@ export async function handleHistory({
       setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
       showToast(HORIZON_SLOWDOWN_MESSAGE, "info");
     } else {
-      showToast("Could not load payment history.", "error");
+      showToast(messageRef("activity.couldNotLoadPaymentHistory"), "error");
     }
   } finally {
     setLoading("");
@@ -73,7 +74,7 @@ export async function handleLoadNext({
       setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
       showToast(HORIZON_SLOWDOWN_MESSAGE, "info");
     } else {
-      showToast("Could not load older payments.", "error");
+      showToast(messageRef("activity.couldNotLoadOlderPayments"), "error");
     }
   } finally {
     setLoading("");
@@ -112,7 +113,7 @@ export async function handleLoadPrevious({
       setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
       showToast(HORIZON_SLOWDOWN_MESSAGE, "info");
     } else {
-      showToast("Could not load newer payments.", "error");
+      showToast(messageRef("activity.couldNotLoadNewerPayments"), "error");
     }
   } finally {
     setLoading("");

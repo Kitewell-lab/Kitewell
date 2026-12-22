@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import {
   createContext,
   useCallback,
@@ -46,7 +47,7 @@ export function WalletStoreProvider({ children }) {
 
 function useWalletStore() {
   const store = useContext(WalletContext);
-  if (!store) throw new Error("WalletStoreProvider is required");
+  if (!store) throw new AppError("WALLETSTOREPROVIDER_IS_REQUIRED");
   return store;
 }
 

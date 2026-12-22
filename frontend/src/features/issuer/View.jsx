@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { useEffect, useEffectEvent } from "react";
 import {
   IMMUTABLE_CONFIRMATION,
@@ -23,6 +25,7 @@ export default function IssuerView({
   setIssuerForm,
   setIssuerInput,
 }) {
+  const { t: localizedText } = useLocale();
   const enter = useEffectEvent(() => {
     refreshIssuerPanel();
   });
@@ -33,7 +36,7 @@ export default function IssuerView({
     <>
       <div className="section">
         <div className="section__row">
-          <h2>Issuer controls</h2>
+          <h2><LocalizedMessage id="ui.issuerControls" /></h2>
           <button
             className="btn btn--secondary"
             type="button"
@@ -42,25 +45,22 @@ export default function IssuerView({
           >
             {loading === "issuer" ? (
               <>
-                <Spinner /> Loading…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="activity.loading" /></>
             ) : (
-              "Refresh"
+              <LocalizedMessage id="activity.refresh" />
             )}
           </button>
         </div>
-        <p className="muted">
-          Reads auth flags from Horizon and signs <code>setOptions</code> /{" "}
-          <code>allowTrust</code> with Freighter.
-        </p>
+        <p className="muted"><LocalizedMessage id="ui.readsAuthFlagsFromHorizonAndSigns" />{" "}<code><LocalizedMessage id="ui.setoptions" /></code> /{" "}
+          <code><LocalizedMessage id="ui.allowtrust" /></code>{" "}<LocalizedMessage id="ui.withFreighter" /></p>
 
         {requireWallet ? (
-          <p className="muted">Connect Freighter to manage an issuer.</p>
+          <p className="muted"><LocalizedMessage id="ui.connectFreighterToManageAnIssuer" /></p>
         ) : (
           <>
             {issuerConfigError && (
               <div className="info-box info-box--warning">
-                <span className="eyebrow">Account flags</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.accountFlags" /></span>
                 <p className="muted">{issuerConfigError}</p>
               </div>
             )}
@@ -68,28 +68,28 @@ export default function IssuerView({
             {issuerConfig && (
               <form className="form" onSubmit={handleSetIssuerOptions}>
                 <div className="info-box">
-                  <span className="eyebrow">Current account flags</span>
+                  <span className="eyebrow"><LocalizedMessage id="ui.currentAccountFlags" /></span>
                   <div className="metadata-grid">
                     <div>
-                      <span className="metadata-label">Home domain</span>
+                      <span className="metadata-label"><LocalizedMessage id="ui.homeDomain" /></span>
                       <span className="metadata-value">
                         {issuerConfig.homeDomain || "—"}
                       </span>
                     </div>
                     <div>
-                      <span className="metadata-label">Auth required</span>
+                      <span className="metadata-label"><LocalizedMessage id="ui.authRequired" /></span>
                       <span className="metadata-value">
                         {String(issuerConfig.authRequired)}
                       </span>
                     </div>
                     <div>
-                      <span className="metadata-label">Auth revocable</span>
+                      <span className="metadata-label"><LocalizedMessage id="ui.authRevocable" /></span>
                       <span className="metadata-value">
                         {String(issuerConfig.authRevocable)}
                       </span>
                     </div>
                     <div>
-                      <span className="metadata-label">Auth immutable</span>
+                      <span className="metadata-label"><LocalizedMessage id="ui.authImmutable" /></span>
                       <span className="metadata-value">
                         {String(issuerConfig.authImmutable)}
                       </span>
@@ -97,9 +97,7 @@ export default function IssuerView({
                   </div>
                 </div>
 
-                <label className="label" htmlFor="issuer-home-domain">
-                  Home domain (32 bytes max)
-                </label>
+                <label className="label" htmlFor="issuer-home-domain"><LocalizedMessage id="ui.homeDomain32BytesMax" /></label>
                 <input
                   id="issuer-home-domain"
                   className="input"
@@ -125,9 +123,7 @@ export default function IssuerView({
                       })
                     }
                     disabled={issuerConfig.authImmutable}
-                  />
-                  Auth required — holders need approval
-                </label>
+                  /><LocalizedMessage id="ui.authRequiredHoldersNeedApproval" /></label>
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
@@ -139,17 +135,12 @@ export default function IssuerView({
                       })
                     }
                     disabled={issuerConfig.authImmutable}
-                  />
-                  Auth revocable — the issuer can revoke holders
-                </label>
+                  /><LocalizedMessage id="ui.authRevocableTheIssuerCanRevokeHolders" /></label>
 
                 {!issuerConfig.authImmutable && (
                   <div className="info-box info-box--warning">
-                    <span className="eyebrow">Irreversible</span>
-                    <p className="muted">
-                      Auth immutable can never be turned off. It is a separate
-                      control from the two flags above.
-                    </p>
+                    <span className="eyebrow"><LocalizedMessage id="ui.irreversible" /></span>
+                    <p className="muted"><LocalizedMessage id="ui.authImmutableCanNeverBeTurnedOffItIsASeparate" /></p>
                   </div>
                 )}
                 <label className="checkbox-row">
@@ -166,15 +157,11 @@ export default function IssuerView({
                       })
                     }
                     disabled={issuerConfig.authImmutable}
-                  />
-                  Auth immutable (one-way)
-                </label>
+                  /><LocalizedMessage id="ui.authImmutableOneWay" /></label>
 
                 {issuerForm.authImmutable && !issuerConfig.authImmutable && (
                   <>
-                    <label className="label" htmlFor="immutable-confirmation">
-                      Type {IMMUTABLE_CONFIRMATION} to confirm
-                    </label>
+                    <label className="label" htmlFor="immutable-confirmation"><LocalizedMessage id="ui.type" />{" "}{IMMUTABLE_CONFIRMATION}{" "}<LocalizedMessage id="ui.toConfirm" /></label>
                     <input
                       id="immutable-confirmation"
                       className="input"
@@ -203,21 +190,18 @@ export default function IssuerView({
                 >
                   {loading === "issuer-update" ? (
                     <>
-                      <Spinner /> Signing…
-                    </>
+                      <Spinner />{" "}<LocalizedMessage id="ui.signing" /></>
                   ) : (
-                    "Sign setOptions"
+                    <LocalizedMessage id="ui.signSetOptions" />
                   )}
                 </button>
                 {issuerConfig.authImmutable && (
-                  <p className="muted">
-                    Flags are locked on-chain — auth immutable is already set.
-                  </p>
+                  <p className="muted"><LocalizedMessage id="ui.flagsAreLockedOnChainAuthImmutableIsAlreadySet" /></p>
                 )}
               </form>
             )}
 
-            <h3 className="subhead">Trustlines you issued</h3>
+            <h3 className="subhead"><LocalizedMessage id="ui.trustlinesYouIssued" /></h3>
             {issuedTrustlinesError && (
               <div className="info-box info-box--warning">
                 <p className="muted">{issuedTrustlinesError}</p>
@@ -236,7 +220,7 @@ export default function IssuerView({
                     <div className="balance-row__actions">
                       <span className="muted">
                         {entry.isAuthorized === null
-                          ? "status unknown"
+                          ? <LocalizedMessage id="ui.statusUnknown" />
                           : entry.isAuthorized
                             ? "authorized"
                             : "not authorized"}
@@ -246,48 +230,36 @@ export default function IssuerView({
                         type="button"
                         onClick={() => handleAllowTrust(entry, true)}
                         disabled={loading === `allow-${entry.key}`}
-                      >
-                        Authorize
-                      </button>
+                      ><LocalizedMessage id="ui.authorize" /></button>
                       <button
                         className="btn btn--secondary btn--sm"
                         type="button"
                         onClick={() => handleAllowTrust(entry, false)}
                         disabled={loading === `allow-${entry.key}`}
-                      >
-                        Revoke
-                      </button>
+                      ><LocalizedMessage id="ui.revoke" /></button>
                     </div>
                   </li>
                 ))}
               </ul>
             ) : (
               !issuedTrustlinesError && (
-                <p className="muted">
-                  No accounts hold an asset issued by this address.
-                </p>
+                <p className="muted"><LocalizedMessage id="ui.noAccountsHoldAnAssetIssuedByThisAddress" /></p>
               )
             )}
           </>
         )}
       </div>
       <div className="section">
-        <h2>Issuer stellar.toml</h2>
-        <p className="muted">
-          An issuer account is looked up for the home domain it publishes, then
-          that domain&apos;s stellar.toml is read over HTTPS only. A file that
-          does not parse shows the failure and no rows.
-        </p>
+        <h2><LocalizedMessage id="ui.issuerStellarToml" /></h2>
+        <p className="muted"><LocalizedMessage id="ui.anIssuerAccountIsLookedUpForTheHomeDomainIt" /></p>
 
         <form className="form" onSubmit={handleIssuerLookup}>
-          <label className="label" htmlFor="issuer-account-or-domain">
-            Issuer account or home domain
-          </label>
+          <label className="label" htmlFor="issuer-account-or-domain"><LocalizedMessage id="ui.issuerAccountOrHomeDomain" /></label>
           <input
             id="issuer-account-or-domain"
             className="input"
             type="text"
-            placeholder="G… or example.org"
+            placeholder={localizedText("ui.gOrExampleOrg")}
             value={issuerInput}
             onChange={(e) => setIssuerInput(e.target.value)}
             required
@@ -299,17 +271,16 @@ export default function IssuerView({
           >
             {loading === "issuer" ? (
               <>
-                <Spinner /> Reading…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="ui.reading" /></>
             ) : (
-              "Read stellar.toml"
+              <LocalizedMessage id="ui.readStellarToml" />
             )}
           </button>
         </form>
 
         {issuerError && (
           <div className="info-box info-box--warning">
-            <span className="eyebrow">stellar.toml</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.stellarToml" /></span>
             <p className="muted">{issuerError}</p>
           </div>
         )}
@@ -317,11 +288,9 @@ export default function IssuerView({
         {issuerResult && (
           <>
             <div className="info-box">
-              <span className="eyebrow">
-                Published by {issuerResult.homeDomain}
+              <span className="eyebrow"><LocalizedMessage id="ui.publishedBy" />{" "}{issuerResult.homeDomain}
               </span>
-              <p className="muted">
-                Organisation: {issuerResult.orgName ?? "not published"}
+              <p className="muted"><LocalizedMessage id="ui.organisation" />{" "}{issuerResult.orgName ?? "not published"}
               </p>
               {issuerResult.account && (
                 <a
@@ -329,13 +298,11 @@ export default function IssuerView({
                   href={explorerAccountUrl(issuerResult.account)}
                   target="_blank"
                   rel="noreferrer"
-                >
-                  Issuer account on explorer ↗
-                </a>
+                ><LocalizedMessage id="ui.issuerAccountOnExplorer" /></a>
               )}
             </div>
 
-            <div className="subhead">DOCUMENTATION</div>
+            <div className="subhead"><LocalizedMessage id="ui.documentation" /></div>
             {Object.keys(issuerResult.documentation ?? {}).length > 0 ? (
               <div className="metadata-grid">
                 {Object.entries(issuerResult.documentation).map(
@@ -348,10 +315,10 @@ export default function IssuerView({
                 )}
               </div>
             ) : (
-              <p className="muted">No DOCUMENTATION table is published.</p>
+              <p className="muted"><LocalizedMessage id="ui.noDOCUMENTATIONTableIsPublished" /></p>
             )}
 
-            <div className="subhead">Currencies</div>
+            <div className="subhead"><LocalizedMessage id="ui.currencies" /></div>
             {issuerResult.rows.length > 0 ? (
               <ul className="balance-list">
                 {issuerResult.rows.map((row, index) => (
@@ -368,8 +335,7 @@ export default function IssuerView({
                       )}
                     </div>
                     <div className="balance-row__actions">
-                      <span>
-                        display decimals{" "}
+                      <span><LocalizedMessage id="ui.displayDecimals" />{" "}
                         {row.displayDecimals ?? "not published"}
                       </span>
                       {row.issuer && (
@@ -378,16 +344,14 @@ export default function IssuerView({
                           href={explorerAccountUrl(row.issuer)}
                           target="_blank"
                           rel="noreferrer"
-                        >
-                          Explorer ↗
-                        </a>
+                        ><LocalizedMessage id="shell.explorer" /></a>
                       )}
                     </div>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="muted">No CURRENCIES rows are published.</p>
+              <p className="muted"><LocalizedMessage id="ui.noCURRENCIESRowsArePublished" /></p>
             )}
           </>
         )}

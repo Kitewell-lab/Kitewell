@@ -1,9 +1,10 @@
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
+import { useLocale } from "../../i18n/localeContext.js";
 import { useEffect, useEffectEvent } from "react";
 import { formatHistoryFee } from "../../historyFee.js";
 import {
   Spinner,
   explorerTxUrl,
-  formatCreatedAt,
   mapPaymentMemo,
   shortenAddress,
   streamStatusLabel,
@@ -29,6 +30,7 @@ export default function HistoryView({
   txWatchPanel,
   visibleTransactions,
 }) {
+  const { t, amount, dateTime, display } = useLocale();
   const enter = useEffectEvent(() => {
     handleHistory();
   });
@@ -39,7 +41,7 @@ export default function HistoryView({
     <>
       <div className="section">
         <div className="section__row">
-          <h2>Payment history</h2>
+          <h2>{t("history.title")}</h2>
           <button
             className="btn btn--secondary"
             type="button"
@@ -48,10 +50,10 @@ export default function HistoryView({
           >
             {loading === "history" ? (
               <>
-                <Spinner /> Loading…
+                <Spinner /> {t("activity.loading")}
               </>
             ) : (
-              "Refresh"
+              t("activity.refresh")
             )}
           </button>
         </div>
@@ -60,15 +62,15 @@ export default function HistoryView({
         </p>
         {historyError && (
           <div className="info-box info-box--warning" role="alert">
-            <p className="muted">{historyError}</p>
+            <p className="muted">{display(historyError)}</p>
           </div>
         )}
         <div className="section__row">
           <label className="label">
-            Asset
+            {t("history.asset")}
             <select
               className="input"
-              aria-label="Filter payment history by asset"
+              aria-label={t("history.filterAsset")}
               value={historyFilters.asset}
               onChange={(event) =>
                 setHistoryFilters((previous) => ({
@@ -77,7 +79,7 @@ export default function HistoryView({
                 }))
               }
             >
-              <option value="">All assets</option>
+              <option value="">{t("history.allAssets")}</option>
               {historyAssets.map((asset) => (
                 <option key={asset} value={asset}>
                   {asset}
@@ -86,10 +88,10 @@ export default function HistoryView({
             </select>
           </label>
           <label className="label">
-            Direction
+            {t("history.direction")}
             <select
               className="input"
-              aria-label="Filter payment history by direction"
+              aria-label={t("history.filterDirection")}
               value={historyFilters.direction}
               onChange={(event) =>
                 setHistoryFilters((previous) => ({
@@ -98,20 +100,20 @@ export default function HistoryView({
                 }))
               }
             >
-              <option value="">Sent and received</option>
-              <option value="sent">Sent</option>
-              <option value="received">Received</option>
+              <option value="">{t("history.sentAndReceived")}</option>
+              <option value="sent">{t("history.sent")}</option>
+              <option value="received">{t("history.received")}</option>
             </select>
           </label>
         </div>
         <p className="muted">
-          Current cursor: <code>{currentHistoryCursor || "first page"}</code>
+          {t("history.cursor", { cursor: currentHistoryCursor || t("history.firstPage") })}
         </p>
         {filteredTransactions.length > 0 ? (
           <div className="tx-list">
             {filteredTransactions.map((tx) => {
               const isOutgoing = tx.from === publicKey;
-              const createdAt = formatCreatedAt(tx.created_at);
+              const createdAt = dateTime(tx.created_at);
               const memo = mapPaymentMemo(tx);
               return (
                 <div
@@ -120,23 +122,22 @@ export default function HistoryView({
                   onClick={() => setSelectedTxHash(tx.transaction_hash)}
                 >
                   <div className="tx-item__direction">
-                    {isOutgoing ? "Sent" : "Received"}
+                    {t(isOutgoing ? "history.sent" : "history.received")}
                     <button
                       className="tx-item__details-btn"
                       type="button"
                       aria-pressed={selectedTxHash === tx.transaction_hash}
                     >
-                      Details
+                      {t("history.details")}
                     </button>
                   </div>
                   <div className="tx-item__amount">
-                    {parseFloat(tx.amount).toLocaleString()}{" "}
-                    {tx.asset_code || "XLM"}
+                    <bdi dir="ltr">{amount(tx.amount)} {tx.asset_code || "XLM"}</bdi>
                   </div>
                   <div className="tx-item__addr muted">
-                    {isOutgoing
-                      ? `To ${shortenAddress(tx.to)}`
-                      : `From ${shortenAddress(tx.from)}`}
+                    {t(isOutgoing ? "history.to" : "history.from", {
+                      address: `⁦${shortenAddress(isOutgoing ? tx.to : tx.from)}⁩`,
+                    })}
                   </div>
                   <a
                     href={explorerTxUrl(tx.transaction_hash)}
@@ -145,7 +146,7 @@ export default function HistoryView({
                     className="tx-item__link"
                     onClick={(event) => event.stopPropagation()}
                   >
-                    Explorer ↗
+                    {t("shell.explorer")}
                   </a>
                   <div className="tx-item__fee muted">
                     {formatHistoryFee(tx)}
@@ -167,8 +168,8 @@ export default function HistoryView({
           !loading && (
             <p className="muted">
               {visibleTransactions.length > 0
-                ? "No payments match these filters."
-                : "No payments yet."}
+                ? t("history.noFiltered")
+                : t("history.empty")}
             </p>
           )
         )}
@@ -181,10 +182,10 @@ export default function HistoryView({
           >
             {loading === "history-previous" ? (
               <>
-                <Spinner /> Loading…
+                <Spinner /> {t("activity.loading")}
               </>
             ) : (
-              "Previous page"
+              t("history.previous")
             )}
           </button>
           <button
@@ -195,10 +196,9 @@ export default function HistoryView({
           >
             {loading === "history-next" ? (
               <>
-                <Spinner /> Loading…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="activity.loading" /></>
             ) : (
-              "Next page"
+              t("history.next")
             )}
           </button>
         </div>

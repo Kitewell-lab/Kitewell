@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { clearStoredOrderBookPair } from "../../appSupport.jsx";
 export default function BookView({
   bookClearGenerationRef,
@@ -6,11 +8,12 @@ export default function BookView({
   parsedBookPair,
   setBookPair,
 }) {
+  const { t: localizedText } = useLocale();
   return (
     <>
       <div className="section">
         <div className="section__row">
-          <h2>Order book</h2>
+          <h2><LocalizedMessage id="ui.orderBook" /></h2>
           <button
             className="btn btn--secondary"
             type="button"
@@ -22,20 +25,16 @@ export default function BookView({
                 buying: "",
               });
             }}
-          >
-            Clear pair
-          </button>
+          ><LocalizedMessage id="ui.clearPair" /></button>
         </div>
-        <p className="muted">Enter XLM or CODE:ISSUER for each asset.</p>
+        <p className="muted"><LocalizedMessage id="ui.enterXLMOrCODEISSUERForEachAsset" /></p>
         <div className="form">
-          <label className="label" htmlFor="book-selling">
-            Selling asset
-          </label>
+          <label className="label" htmlFor="book-selling"><LocalizedMessage id="ui.sellingAsset" /></label>
           <input
             id="book-selling"
             className="input"
             type="text"
-            placeholder="XLM"
+            placeholder={localizedText("ui.xlm")}
             value={bookPair.selling}
             onChange={(event) =>
               setBookPair((pair) => ({
@@ -44,14 +43,12 @@ export default function BookView({
               }))
             }
           />
-          <label className="label" htmlFor="book-buying">
-            Buying asset
-          </label>
+          <label className="label" htmlFor="book-buying"><LocalizedMessage id="ui.buyingAsset" /></label>
           <input
             id="book-buying"
             className="input"
             type="text"
-            placeholder="USDC:G…"
+            placeholder={localizedText("ui.usdcG")}
             value={bookPair.buying}
             onChange={(event) =>
               setBookPair((pair) => ({
@@ -62,14 +59,10 @@ export default function BookView({
           />
         </div>
         {!parsedBookPair && (
-          <p className="muted">
-            Choose two different valid assets to load the book.
-          </p>
+          <p className="muted"><LocalizedMessage id="ui.chooseTwoDifferentValidAssetsToLoadTheBook" /></p>
         )}
         {parsedBookPair && !currentBookResult && (
-          <p className="muted" role="status">
-            Loading order book…
-          </p>
+          <p className="muted" role="status"><LocalizedMessage id="ui.loadingOrderBook" /></p>
         )}
         {currentBookResult?.error && (
           <p className="muted" role="alert">
@@ -78,25 +71,23 @@ export default function BookView({
         )}
         {currentBookResult?.data && (
           <div className="info-box">
-            <strong>Asks</strong>
+            <strong><LocalizedMessage id="ui.asks" /></strong>
             {currentBookResult.data.asks?.length ? (
               currentBookResult.data.asks.slice(0, 10).map((offer, index) => (
-                <span key={index}>
-                  Price {offer.price} · Amount {offer.amount}
+                <span key={index}><LocalizedMessage id="ui.price" />{" "}{offer.price}{" "}<LocalizedMessage id="ui.amount" />{" "}{offer.amount}
                 </span>
               ))
             ) : (
-              <span className="muted">No asks</span>
+              <span className="muted"><LocalizedMessage id="ui.noAsks" /></span>
             )}
-            <strong>Bids</strong>
+            <strong><LocalizedMessage id="ui.bids" /></strong>
             {currentBookResult.data.bids?.length ? (
               currentBookResult.data.bids.slice(0, 10).map((offer, index) => (
-                <span key={index}>
-                  Price {offer.price} · Amount {offer.amount}
+                <span key={index}><LocalizedMessage id="ui.price" />{" "}{offer.price}{" "}<LocalizedMessage id="ui.amount" />{" "}{offer.amount}
                 </span>
               ))
             ) : (
-              <span className="muted">No bids</span>
+              <span className="muted"><LocalizedMessage id="ui.noBids" /></span>
             )}
           </div>
         )}

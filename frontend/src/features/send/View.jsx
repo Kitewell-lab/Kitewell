@@ -1,3 +1,7 @@
+import { formatStroops, toStroops } from "../../amountFormat.js";
+import { messageRef } from "../../i18n/core.js";
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { useEffect, useEffectEvent } from "react";
 import {
   SigningPassphraseConfirmation,
@@ -32,6 +36,7 @@ export default function SendView({
   unsignedEnvelope,
   updateSendForm,
 }) {
+  const { t: localizedText, amount } = useLocale();
   const enter = useEffectEvent(() => {
     if (publicKey) refreshBalances();
   });
@@ -41,51 +46,39 @@ export default function SendView({
   return (
     <>
       <div className="section">
-        <h2>Send payment</h2>
-        <p className="muted">
-          Builds a payment op for XLM or a credit asset you hold. Review the
-          unsigned envelope XDR, then sign in Freighter to submit it to Horizon
-          Testnet.
-        </p>
+        <h2><LocalizedMessage id="ui.sendPayment" /></h2>
+        <p className="muted"><LocalizedMessage id="ui.buildsAPaymentOpForXLMOrACreditAssetYou" /></p>
         <div className="section__row">
-          <p className="muted">
-            The last destination and asset are remembered in this browser.
-          </p>
+          <p className="muted"><LocalizedMessage id="ui.theLastDestinationAndAssetAreRememberedInThisBrowser" /></p>
           <button
             className="btn btn--secondary btn--sm"
             type="button"
             onClick={handleClearSendFormMemory}
-          >
-            Clear remembered details
-          </button>
+          ><LocalizedMessage id="ui.clearRememberedDetails" /></button>
         </div>
         <form onSubmit={handleSend} className="form">
-          <label className="label" htmlFor="sep7-uri">
-            SEP-7 payment URI
-          </label>
+          <label className="label" htmlFor="sep7-uri"><LocalizedMessage id="ui.sep7PaymentURI" /></label>
           <input
             id="sep7-uri"
             className="input"
             type="text"
-            placeholder="web+stellar:pay?destination=G..."
+            placeholder={localizedText("ui.webStellarPayDestinationG")}
             value={sep7Uri}
             onChange={(e) => handleSep7UriChange(e.target.value)}
           />
           {sep7Request && (
             <div className="muted">
-              <p>Payment details imported from SEP-7.</p>
-              <p>Origin domain: {sep7Request.originDomain || "Not provided"}</p>
-              <p>Signature: {sep7Request.signature || "Not provided"}</p>
+              <p><LocalizedMessage id="ui.paymentDetailsImportedFromSEP7" /></p>
+              <p><LocalizedMessage id="ui.originDomain" />{" "}{sep7Request.originDomain || "Not provided"}</p>
+              <p><LocalizedMessage id="ui.signature" />{" "}{sep7Request.signature || "Not provided"}</p>
             </div>
           )}
-          <label className="label" htmlFor="send-destination">
-            Destination (G… or M…)
-          </label>
+          <label className="label" htmlFor="send-destination"><LocalizedMessage id="ui.destinationGOrM" /></label>
           <input
             id="send-destination"
             className="input"
             type="text"
-            placeholder="G… or M…"
+            placeholder={localizedText("ui.gOrM")}
             value={sendForm.destination}
             onChange={(e) =>
               updateSendForm({
@@ -95,14 +88,9 @@ export default function SendView({
             required
           />
           {muxedSendBase && (
-            <p className="muted">
-              Muxed payment arrives at {shortenAddress(muxedSendBase)} (the base
-              account).
-            </p>
+            <p className="muted"><LocalizedMessage id="ui.muxedPaymentArrivesAt" />{" "}{shortenAddress(muxedSendBase)}{" "}<LocalizedMessage id="ui.theBaseAccount" /></p>
           )}
-          <label className="label" htmlFor="send-asset">
-            Asset
-          </label>
+          <label className="label" htmlFor="send-asset"><LocalizedMessage id="history.asset" /></label>
           <select
             id="send-asset"
             className="input"
@@ -113,41 +101,37 @@ export default function SendView({
               })
             }
           >
-            <option value="">Choose an asset</option>
-            <option value="native">XLM (native)</option>
+            <option value=""><LocalizedMessage id="ui.chooseAnAsset" /></option>
+            <option value="native"><LocalizedMessage id="ui.xlmNative" /></option>
             {sep7Request?.assetKey &&
               sep7Request.assetKey !== "native" &&
               !balances.some((b) => b.key === sep7Request.assetKey) && (
                 <option value={sep7Request.assetKey}>
-                  {sep7Request.assetCode} · requested by SEP-7
-                </option>
+                  {sep7Request.assetCode}{" "}<LocalizedMessage id="ui.requestedBySEP7" /></option>
               )}
             {balances
               .filter((b) => !b.isNative)
               .map((b) => {
-                const available =
-                  parseFloat(b.balance) -
-                  parseFloat(b.sellingLiabilities || "0");
+                const spendable = toStroops(String(b.balance)) -
+                  toStroops(String(b.sellingLiabilities || "0"));
+                const available = spendable < 0n
+                  ? `-${formatStroops(-spendable)}`
+                  : formatStroops(spendable);
                 return (
                   <option key={b.key} value={b.key}>
                     {b.code} ·{" "}
-                    {available.toLocaleString(undefined, {
-                      maximumFractionDigits: 4,
-                    })}
+                    {amount(available)}
                   </option>
                 );
               })}
           </select>
           {selectedSendAsset?.isAuthorized === false && (
             <p className="muted" role="alert">
-              {selectedSendAsset.code} is unauthorized by its issuer, so it
-              cannot be selected as a send asset.
-            </p>
+              {selectedSendAsset.code}{" "}<LocalizedMessage id="ui.isUnauthorizedByItsIssuerSoItCannotBeSelectedAs" /></p>
           )}
-          <label className="label" htmlFor="send-amount">
-            Amount ({selectedSendAsset?.code ?? "XLM"})
+          <label className="label" htmlFor="send-amount"><LocalizedMessage id="ui.amount3" />{selectedSendAsset?.code ?? "XLM"})
             {selectedSendAssetAvailable !== null
-              ? ` · Available: ${selectedSendAssetAvailable.toFixed(7)}`
+              ? <LocalizedMessage id="ui.availableValue1" params={{ value1: String(selectedSendAssetAvailable.toFixed(7)) }} />
               : ""}
           </label>
           <input
@@ -165,9 +149,7 @@ export default function SendView({
             }
             required
           />
-          <label className="label" htmlFor="send-memo-type">
-            Memo type
-          </label>
+          <label className="label" htmlFor="send-memo-type"><LocalizedMessage id="ui.memoType" /></label>
           <select
             id="send-memo-type"
             className="input"
@@ -179,13 +161,11 @@ export default function SendView({
               })
             }
           >
-            <option value="text">Text</option>
+            <option value="text"><LocalizedMessage id="ui.text" /></option>
             <option value="id">ID</option>
-            <option value="hash">Hash</option>
+            <option value="hash"><LocalizedMessage id="ui.hash" /></option>
           </select>
-          <label className="label" htmlFor="send-memo">
-            Memo (optional)
-          </label>
+          <label className="label" htmlFor="send-memo"><LocalizedMessage id="ui.memoOptional" /></label>
           <input
             id="send-memo"
             className="input"
@@ -203,7 +183,7 @@ export default function SendView({
           />
           {unsignedEnvelope && (
             <div className="info-box">
-              <span className="eyebrow">Unsigned envelope XDR</span>
+              <span className="eyebrow"><LocalizedMessage id="ui.unsignedEnvelopeXDR" /></span>
               <code
                 style={{
                   wordBreak: "break-all",
@@ -211,23 +191,18 @@ export default function SendView({
               >
                 {unsignedEnvelope}
               </code>
-              <p className="muted">
-                Copy this envelope to hand it to another signer or the decoder.
-                Copying does not sign or submit it.
-              </p>
+              <p className="muted"><LocalizedMessage id="ui.copyThisEnvelopeToHandItToAnotherSignerOrThe" /></p>
               <button
                 className="btn btn--secondary btn--sm"
                 type="button"
                 onClick={() => {
                   navigator.clipboard.writeText(unsignedEnvelope);
                   showToast(
-                    "Unsigned envelope copied. Nothing was signed or submitted.",
+                    messageRef("activity.unsignedEnvelopeCopiedNothingWasSignedOrSubmitted"),
                     "info",
                   );
                 }}
-              >
-                Copy XDR
-              </button>
+              ><LocalizedMessage id="ui.copyXDR" /></button>
             </div>
           )}
           {signingConfirmationOpen && (
@@ -236,7 +211,7 @@ export default function SendView({
               onConfirm={handleConfirmedSend}
               onCancel={() => {
                 setSigningConfirmationOpen(false);
-                showToast("Signing cancelled. Nothing was signed.", "info");
+                showToast(messageRef("activity.signingCancelledNothingWasSigned"), "info");
               }}
             />
           )}
@@ -249,10 +224,9 @@ export default function SendView({
             >
               {loading === "preview" ? (
                 <>
-                  <Spinner /> Building…
-                </>
+                  <Spinner />{" "}<LocalizedMessage id="ui.building" /></>
               ) : (
-                "Build unsigned envelope"
+                <LocalizedMessage id="ui.buildUnsignedEnvelope" />
               )}
             </button>
             <button
@@ -267,10 +241,9 @@ export default function SendView({
             >
               {loading === "send" ? (
                 <>
-                  <Spinner /> Signing in Freighter…
-                </>
+                  <Spinner />{" "}<LocalizedMessage id="ui.signingInFreighter" /></>
               ) : (
-                "Sign & send"
+                <LocalizedMessage id="ui.signSend" />
               )}
             </button>
           </div>
@@ -278,37 +251,36 @@ export default function SendView({
 
         {sendPrepared && (
           <div className="info-box">
-            <span className="eyebrow">Review payment</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.reviewPayment" /></span>
 
             <p>
-              <strong>Destination:</strong>
+              <strong><LocalizedMessage id="ui.destination2" /></strong>
               <br />
               {sendPrepared.summary.destination}
             </p>
 
             <p>
-              <strong>Amount:</strong>
+              <strong><LocalizedMessage id="ui.amount4" /></strong>
               <br />
               {sendPrepared.summary.amount}
             </p>
 
             <p>
-              <strong>Asset:</strong>
+              <strong><LocalizedMessage id="ui.asset" /></strong>
               <br />
               {sendPrepared.summary.asset}
             </p>
 
             <p>
-              <strong>Memo:</strong>
+              <strong><LocalizedMessage id="ui.memo2" /></strong>
               <br />
               {sendPrepared.summary.memo}
             </p>
 
             <p>
-              <strong>Network fee:</strong>
+              <strong><LocalizedMessage id="ui.networkFee2" /></strong>
               <br />
-              {sendPrepared.summary.fee} stroops
-            </p>
+              {sendPrepared.summary.fee}{" "}<LocalizedMessage id="ui.stroops" /></p>
 
             <div className="info-box__actions">
               <button
@@ -319,10 +291,9 @@ export default function SendView({
               >
                 {loading === "send" ? (
                   <>
-                    <Spinner /> Waiting for Freighter…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.waitingForFreighter" /></>
                 ) : (
-                  "Confirm in Freighter"
+                  <LocalizedMessage id="ui.confirmInFreighter" />
                 )}
               </button>
 
@@ -331,9 +302,7 @@ export default function SendView({
                 type="button"
                 disabled={loading === "send"}
                 onClick={() => setSendPrepared(null)}
-              >
-                Cancel
-              </button>
+              ><LocalizedMessage id="ui.cancel" /></button>
             </div>
           </div>
         )}

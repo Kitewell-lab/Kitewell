@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { useEffect, useEffectEvent } from "react";
 import {
   LabAdminPanel,
@@ -113,6 +115,7 @@ export default function LabView({
   ttlResult,
   wasmFile,
 }) {
+  const { t: localizedText } = useLocale();
   const enter = useEffectEvent(() => {
     loadLabInfo().then((info) => {
       const contractId = info?.network?.contract?.kitewell;
@@ -127,7 +130,7 @@ export default function LabView({
     <>
       <div className="section">
         <div className="section__row">
-          <h2>Lab stack</h2>
+          <h2><LocalizedMessage id="ui.labStack" /></h2>
           <button
             className="btn btn--secondary"
             type="button"
@@ -136,39 +139,34 @@ export default function LabView({
           >
             {loading === "lab" ? (
               <>
-                <Spinner /> Checking…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="ui.checking" /></>
             ) : (
-              "Refresh"
+              <LocalizedMessage id="activity.refresh" />
             )}
           </button>
         </div>
-        <p className="muted">
-          Kitewell is a monorepo: <code>frontend</code> · <code>backend</code> ·{" "}
-          <code>contracts</code>. This panel reads the local API and contract
-          config.
-        </p>
+        <p className="muted"><LocalizedMessage id="ui.kitewellIsAMonorepo" />{" "}<code><LocalizedMessage id="ui.frontend" /></code> · <code><LocalizedMessage id="ui.backend" /></code> ·{" "}
+          <code><LocalizedMessage id="ui.contracts" /></code><LocalizedMessage id="ui.thisPanelReadsTheLocalAPIAndContractConfig" /></p>
         {labError && (
           <div className="info-box info-box--warning">
-            <span className="eyebrow">Backend</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.backend2" /></span>
             <p className="muted">{labError}</p>
           </div>
         )}
         {labInfo && (
           <>
             <div className="info-box">
-              <span className="eyebrow">Backend health</span>
+              <span className="eyebrow"><LocalizedMessage id="ui.backendHealth" /></span>
               <code>
-                {labInfo.health.service} · {labInfo.health.network} · ok=
-                {String(labInfo.health.ok)}
+                {labInfo.health.service} · {labInfo.health.network}{" "}<LocalizedMessage id="ui.ok" />{String(labInfo.health.ok)}
               </code>
             </div>
             <div className="info-box">
-              <span className="eyebrow">Horizon</span>
+              <span className="eyebrow"><LocalizedMessage id="ui.horizon" /></span>
               <code>{labInfo.network.horizonUrl}</code>
             </div>
             <div className="info-box">
-              <span className="eyebrow">Soroban · kitewell</span>
+              <span className="eyebrow"><LocalizedMessage id="ui.sorobanKitewell" /></span>
               <code>
                 {activeContractId ||
                   "Not deployed yet — deploy below or see contracts/README.md"}
@@ -178,24 +176,17 @@ export default function LabView({
                 style={{
                   marginTop: 6,
                 }}
-              >
-                Status:{" "}
+              ><LocalizedMessage id="ui.status" />{" "}
                 {sessionContractId
-                  ? "deployed this session"
+                  ? <LocalizedMessage id="ui.deployedThisSession" />
                   : labInfo.network.contract?.status}
               </p>
             </div>
             {!configuredContractId && (
               <div className="info-box">
-                <span className="eyebrow">Deploy from Wasm</span>
-                <p className="muted">
-                  No contract id is configured on the backend. Install the
-                  registry Wasm, then run <code>init</code> with your connected
-                  account as admin.
-                </p>
-                <label className="label" htmlFor="kitewell-wasm">
-                  kitewell.wasm
-                </label>
+                <span className="eyebrow"><LocalizedMessage id="ui.deployFromWasm" /></span>
+                <p className="muted"><LocalizedMessage id="ui.noContractIdIsConfiguredOnTheBackendInstallTheRegistry" />{" "}<code><LocalizedMessage id="ui.init" /></code>{" "}<LocalizedMessage id="ui.withYourConnectedAccountAsAdmin" /></p>
+                <label className="label" htmlFor="kitewell-wasm"><LocalizedMessage id="ui.kitewellWasm" /></label>
                 <input
                   id="kitewell-wasm"
                   className="input"
@@ -207,11 +198,8 @@ export default function LabView({
                     setDeployError(null);
                   }}
                 />
-                <p className="muted">
-                  Build with <code>npm run build:contracts</code> (output:{" "}
-                  <code>
-                    contracts/target/wasm32v1-none/release/kitewell.wasm
-                  </code>
+                <p className="muted"><LocalizedMessage id="ui.buildWith" />{" "}<code><LocalizedMessage id="ui.npmRunBuildContracts" /></code>{" "}<LocalizedMessage id="ui.output" />{" "}
+                  <code><LocalizedMessage id="ui.contractsTargetWasm32v1NoneReleaseKitewellWasm" /></code>
                   ).
                 </p>
                 {!confirmRedeploy && (
@@ -225,8 +213,7 @@ export default function LabView({
                   >
                     {loading === "deploy" ? (
                       <>
-                        <Spinner /> Installing &amp; initialising…
-                      </>
+                        <Spinner />{" "}<LocalizedMessage id="ui.installingInitialising" /></>
                     ) : sessionContractId ? (
                       "Deploy another…"
                     ) : (
@@ -235,15 +222,10 @@ export default function LabView({
                   </button>
                 )}
                 {!publicKey && (
-                  <p className="muted">
-                    Connect Freighter to sign the install and init transactions.
-                  </p>
+                  <p className="muted"><LocalizedMessage id="ui.connectFreighterToSignTheInstallAndInitTransactions" /></p>
                 )}
                 {sessionContractId && !confirmRedeploy && (
-                  <p className="muted">
-                    First id stays visible below; deploying again creates a new
-                    one and asks for confirmation first.
-                  </p>
+                  <p className="muted"><LocalizedMessage id="ui.firstIdStaysVisibleBelowDeployingAgainCreatesANewOne" /></p>
                 )}
                 {confirmRedeploy && (
                   <div
@@ -252,20 +234,15 @@ export default function LabView({
                       marginTop: 8,
                     }}
                   >
-                    <span className="eyebrow">Confirm re-deploy</span>
-                    <p className="muted">
-                      A contract was already deployed this session:{" "}
-                      <code>{sessionContractId}</code>. A new deploy creates
-                      another id; the first stays listed below.
-                    </p>
+                    <span className="eyebrow"><LocalizedMessage id="ui.confirmReDeploy" /></span>
+                    <p className="muted"><LocalizedMessage id="ui.aContractWasAlreadyDeployedThisSession" />{" "}
+                      <code>{sessionContractId}</code><LocalizedMessage id="ui.aNewDeployCreatesAnotherIdTheFirstStaysListedBelow" /></p>
                     <div className="section__row">
                       <button
                         className="btn btn--secondary"
                         type="button"
                         onClick={() => setConfirmRedeploy(false)}
-                      >
-                        Cancel
-                      </button>
+                      ><LocalizedMessage id="ui.cancel" /></button>
                       <button
                         className="btn btn--primary"
                         type="button"
@@ -274,10 +251,9 @@ export default function LabView({
                       >
                         {loading === "deploy" ? (
                           <>
-                            <Spinner /> Deploying…
-                          </>
+                            <Spinner />{" "}<LocalizedMessage id="ui.deploying" /></>
                         ) : (
-                          "Confirm deploy"
+                          <LocalizedMessage id="ui.confirmDeploy" />
                         )}
                       </button>
                     </div>
@@ -287,46 +263,34 @@ export default function LabView({
             )}
             {deployError && (
               <div className="info-box info-box--warning">
-                <span className="eyebrow">Deploy failed</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.deployFailed" /></span>
                 <p className="muted">{deployError.message}</p>
                 {deployError.contractId && (
-                  <p className="muted">
-                    Install succeeded with id{" "}
-                    <code>{deployError.contractId}</code>, but <code>init</code>{" "}
-                    did not complete.
-                  </p>
+                  <p className="muted"><LocalizedMessage id="ui.installSucceededWithId" />{" "}
+                    <code>{deployError.contractId}</code><LocalizedMessage id="ui.but" />{" "}<code><LocalizedMessage id="ui.init" /></code>{" "}<LocalizedMessage id="ui.didNotComplete" /></p>
                 )}
               </div>
             )}
             {sessionContractId && (
               <div className="info-box">
-                <span className="eyebrow">Deployed this session</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.deployedThisSession2" /></span>
                 <code>{sessionContractId}</code>
                 <div className="section__row">
                   <button
                     className="btn btn--secondary btn--sm"
                     type="button"
                     onClick={() => copyContractId(sessionContractId)}
-                  >
-                    Copy id
-                  </button>
-                  <span className="muted">
-                    Active for Lab reads &amp; register
-                  </span>
+                  ><LocalizedMessage id="ui.copyId" /></button>
+                  <span className="muted"><LocalizedMessage id="ui.activeForLabReadsRegister" /></span>
                 </div>
-                <p className="muted">
-                  Set <code>KITEWELL_CONTRACT_ID={sessionContractId}</code> on
-                  the backend to persist it. This panel does not write backend
-                  env vars.
-                </p>
+                <p className="muted"><LocalizedMessage id="ui.set" />{" "}<code><LocalizedMessage id="ui.kitewellCONTRACTID" />{sessionContractId}</code>{" "}<LocalizedMessage id="ui.onTheBackendToPersistItThisPanelDoesNotWrite" /></p>
                 {deployedContracts.length > 1 && (
                   <div className="metadata-grid">
                     {deployedContracts.map((entry, index) => (
                       <div key={`${entry.contractId}-${index}`}>
-                        <span className="metadata-label">
-                          Deploy #{index + 1}
+                        <span className="metadata-label"><LocalizedMessage id="ui.deploy" />{index + 1}
                           {entry.contractId === sessionContractId
-                            ? " · active"
+                            ? <LocalizedMessage id="ui.active" />
                             : ""}
                         </span>
                         <code>{entry.contractId}</code>
@@ -337,7 +301,7 @@ export default function LabView({
               </div>
             )}
             <div className="section__row">
-              <div className="subhead">On-chain registry</div>
+              <div className="subhead"><LocalizedMessage id="ui.onChainRegistry" /></div>
               <button
                 className="btn btn--secondary"
                 type="button"
@@ -346,15 +310,13 @@ export default function LabView({
               >
                 {loading === "labstate" ? (
                   <>
-                    <Spinner /> Reading…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.reading" /></>
                 ) : (
-                  "Refresh"
+                  <LocalizedMessage id="activity.refresh" />
                 )}
               </button>
             </div>
-            <p className="muted" role="status">
-              Contract instance: {contractStatusLabel(contractStatus)}
+            <p className="muted" role="status"><LocalizedMessage id="ui.contractInstance" />{" "}{contractStatusLabel(contractStatus)}
             </p>
             {contractCallBlock && (
               <div className="info-box info-box--warning">
@@ -366,8 +328,8 @@ export default function LabView({
             ) : (
               <p className="muted">
                 {activeContractId
-                  ? "Reads lab_name, builder_count, and get_builder via Soroban RPC."
-                  : "No contract is configured; there is no lab state to read."}
+                  ? <LocalizedMessage id="ui.readsLabNameBuilderCountAndGetBuilderViaSorobanRPC" />
+                  : <LocalizedMessage id="ui.noContractIsConfiguredThereIsNoLabStateToRead" />}
               </p>
             )}
             <LabAdminPanel
@@ -382,15 +344,14 @@ export default function LabView({
             />
             {labStateError && (
               <div className="info-box info-box--warning">
-                <span className="eyebrow">Contract state</span>
-                <p className="muted">
-                  Could not load the lab name: {labStateError}
+                <span className="eyebrow"><LocalizedMessage id="ui.contractState" /></span>
+                <p className="muted"><LocalizedMessage id="ui.couldNotLoadTheLabName" />{" "}{labStateError}
                 </p>
               </div>
             )}
 
             <div className="section__row">
-              <div className="subhead">Registered builders</div>
+              <div className="subhead"><LocalizedMessage id="ui.registeredBuilders" /></div>
               <button
                 className="btn btn--secondary"
                 type="button"
@@ -399,10 +360,9 @@ export default function LabView({
               >
                 {loading === "builders" ? (
                   <>
-                    <Spinner /> Reading…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.reading" /></>
                 ) : (
-                  "Refresh"
+                  <LocalizedMessage id="activity.refresh" />
                 )}
               </button>
               <button
@@ -412,24 +372,17 @@ export default function LabView({
                 onClick={() =>
                   downloadCsv(buildersToCsv(builderList?.rows), "builders.csv")
                 }
-                title="Download the builder page currently loaded"
-              >
-                Download CSV
-              </button>
+                title={localizedText("ui.downloadTheBuilderPageCurrentlyLoaded")}
+              ><LocalizedMessage id="ui.downloadCSV" /></button>
             </div>
             {!builderList && (
-              <p className="muted">Load the builder registry to export it.</p>
+              <p className="muted"><LocalizedMessage id="ui.loadTheBuilderRegistryToExportIt" /></p>
             )}
             {builderList && builderList.rows.length === 0 && (
-              <p className="muted">
-                No builders on this page — the export will contain only the
-                header.
-              </p>
+              <p className="muted"><LocalizedMessage id="ui.noBuildersOnThisPageTheExportWillContainOnlyThe" /></p>
             )}
             {!configuredContractId && (
-              <p className="muted">
-                No contract id configured — no builders to list.
-              </p>
+              <p className="muted"><LocalizedMessage id="ui.noContractIdConfiguredNoBuildersToList" /></p>
             )}
             {builderListError && (
               <div className="info-box info-box--warning">
@@ -438,8 +391,7 @@ export default function LabView({
             )}
             {builderList && configuredContractId && (
               <>
-                <p className="muted">
-                  Loaded {builderList.rows.length} / builder_count{" "}
+                <p className="muted"><LocalizedMessage id="ui.loaded" />{" "}{builderList.rows.length}{" "}<LocalizedMessage id="ui.builderCount2" />{" "}
                   {labState?.builderCount ?? "unavailable"}
                 </p>
                 {isBuilderCountMismatch(
@@ -448,9 +400,7 @@ export default function LabView({
                   builderList.nextStart,
                 ) && (
                   <div className="info-box info-box--warning">
-                    <p className="muted">
-                      Count mismatch: loaded {builderList.rows.length} builders,
-                      but the contract reports {labState.builderCount}.
+                    <p className="muted"><LocalizedMessage id="ui.countMismatchLoaded" />{" "}{builderList.rows.length}{" "}<LocalizedMessage id="ui.buildersButTheContractReports" />{" "}{labState.builderCount}.
                     </p>
                   </div>
                 )}
@@ -470,8 +420,8 @@ export default function LabView({
                 ) : (
                   <p className="muted">
                     {builderList.start > 0
-                      ? "Empty page — no more builders."
-                      : "No builders registered yet."}
+                      ? <LocalizedMessage id="ui.emptyPageNoMoreBuilders" />
+                      : <LocalizedMessage id="ui.noBuildersRegisteredYet" />}
                   </p>
                 )}
                 {builderList.nextStart !== null && (
@@ -483,19 +433,15 @@ export default function LabView({
                       onClick={() =>
                         loadBuilderPage(builderList.nextStart, undefined, true)
                       }
-                    >
-                      Load next page
-                    </button>
+                    ><LocalizedMessage id="ui.loadNextPage" /></button>
                   </div>
                 )}
               </>
             )}
 
             <form className="form" onSubmit={handleBuilderLookup}>
-              <div className="subhead">Builder lookup</div>
-              <label className="label" htmlFor="builder-lookup-address">
-                Stellar address
-              </label>
+              <div className="subhead"><LocalizedMessage id="ui.builderLookup" /></div>
+              <label className="label" htmlFor="builder-lookup-address"><LocalizedMessage id="ui.stellarAddress" /></label>
               <input
                 id="builder-lookup-address"
                 className="input"
@@ -512,10 +458,9 @@ export default function LabView({
               >
                 {loading === "builder-lookup" ? (
                   <>
-                    <Spinner /> Looking up…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.lookingUp" /></>
                 ) : (
-                  "Look up builder"
+                  <LocalizedMessage id="ui.lookUpBuilder" />
                 )}
               </button>
             </form>
@@ -526,24 +471,22 @@ export default function LabView({
             )}
             {builderLookupResult && (
               <div className="info-box">
-                <span className="eyebrow">Builder</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.builder" /></span>
                 {builderLookupResult.registered ? (
                   <code>{builderLookupResult.name}</code>
                 ) : (
-                  <span className="muted">Not registered</span>
+                  <span className="muted"><LocalizedMessage id="ui.notRegistered" /></span>
                 )}
               </div>
             )}
 
             <form className="form" onSubmit={handleRegister}>
-              <label className="label" htmlFor="builder-name">
-                Builder name
-              </label>
+              <label className="label" htmlFor="builder-name"><LocalizedMessage id="ui.builderName" /></label>
               <input
                 id="builder-name"
                 className="input"
                 maxLength={64}
-                placeholder="e.g. stellar-alice"
+                placeholder={localizedText("ui.eGStellarAlice")}
                 value={registerForm.name}
                 onChange={(e) => {
                   setRegisterForm({
@@ -567,10 +510,9 @@ export default function LabView({
               >
                 {loading === "register" ? (
                   <>
-                    <Spinner /> Signing in Freighter…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.signingInFreighter" /></>
                 ) : (
-                  "Sign & register"
+                  <LocalizedMessage id="ui.signRegister" />
                 )}
               </button>
               <button
@@ -586,107 +528,88 @@ export default function LabView({
               >
                 {loading === "simulate" ? (
                   <>
-                    <Spinner /> Simulating…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.simulating" /></>
                 ) : (
-                  "Simulate register"
+                  <LocalizedMessage id="ui.simulateRegister" />
                 )}
               </button>
               {!publicKey && (
-                <p className="muted">Connect Freighter to sign.</p>
+                <p className="muted"><LocalizedMessage id="ui.connectFreighterToSign" /></p>
               )}
             </form>
             {simulationFees && (
               <div className="info-box">
-                <span className="eyebrow">Simulated fees (stroops)</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.simulatedFeesStroops" /></span>
                 {simulationFees.error ? (
-                  <p className="muted">
-                    Simulation failed: {simulationFees.error}
+                  <p className="muted"><LocalizedMessage id="ui.simulationFailed" />{" "}{simulationFees.error}
                   </p>
                 ) : (
                   <>
                     <div className="metadata-grid">
                       <div>
-                        <span className="metadata-label">Return value</span>
+                        <span className="metadata-label"><LocalizedMessage id="ui.returnValue" /></span>
                         <span className="metadata-value">
                           {formatArgumentValue(simulationFees.returnValue)}
                         </span>
                       </div>
                       <div>
-                        <span className="metadata-label">Inclusion fee</span>
+                        <span className="metadata-label"><LocalizedMessage id="ui.inclusionFee" /></span>
                         <span className="metadata-value">
                           {formatSimulationFee(simulationFees.inclusionFee)}
                         </span>
                       </div>
                       <div>
-                        <span className="metadata-label">Resource fee</span>
+                        <span className="metadata-label"><LocalizedMessage id="ui.resourceFee" /></span>
                         <span className="metadata-value">
                           {formatSimulationFee(simulationFees.resourceFee)}
                         </span>
                       </div>
                       <div>
-                        <span className="metadata-label">Total fee</span>
+                        <span className="metadata-label"><LocalizedMessage id="ui.totalFee" /></span>
                         <span className="metadata-value">
                           {formatSimulationFee(simulationFees.totalFee)}
                         </span>
                       </div>
                     </div>
                     <div>
-                      <span className="metadata-label">
-                        Authorization entries
-                      </span>
+                      <span className="metadata-label"><LocalizedMessage id="ui.authorizationEntries" /></span>
                       {(simulationFees.authAddresses || []).length > 0 ? (
                         <ul>
                           {simulationFees.authAddresses.map((address) => (
                             <li key={address}>
                               <code>{address}</code>{" "}
                               {address === publicKey
-                                ? "(connected wallet)"
-                                : "(someone else's)"}
+                                ? <LocalizedMessage id="ui.connectedWallet" />
+                                : <LocalizedMessage id="ui.someoneElseS" />}
                             </li>
                           ))}
                         </ul>
                       ) : (
-                        <p className="muted">
-                          Connected wallet ({shortenAddress(publicKey)}) is the
-                          only signer.
-                        </p>
+                        <p className="muted"><LocalizedMessage id="ui.connectedWallet2" />{shortenAddress(publicKey)}<LocalizedMessage id="ui.isTheOnlySigner" /></p>
                       )}
                     </div>
-                    <p className="muted">
-                      Simulation does not submit. Press Sign &amp; register to
-                      sign and submit this invocation.
-                    </p>
+                    <p className="muted"><LocalizedMessage id="ui.simulationDoesNotSubmitPressSignRegisterToSignAndSubmit" /></p>
                   </>
                 )}
               </div>
             )}
             {lastRegisterTx && (
               <div className="info-box">
-                <span className="eyebrow">Register tx</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.registerTx" /></span>
                 <code>{lastRegisterTx.hash}</code>
                 <a
                   href={explorerTxUrl(lastRegisterTx.hash)}
                   target="_blank"
                   rel="noreferrer"
                   className="text-link"
-                >
-                  Explorer ↗
-                </a>
+                ><LocalizedMessage id="shell.explorer" /></a>
               </div>
             )}
 
-            <div className="subhead">Sponsor a new account</div>
-            <p className="muted">
-              Creates the account and its reserve in one transaction: begin
-              sponsoring, create the account with a starting balance of 0, then
-              end sponsoring. The new key signs too, so both signatures are
-              collected before submit.
-            </p>
+            <div className="subhead"><LocalizedMessage id="ui.sponsorANewAccount" /></div>
+            <p className="muted"><LocalizedMessage id="ui.createsTheAccountAndItsReserveInOneTransactionBeginSponsoring" /></p>
             <form className="form" onSubmit={handleSponsorAccount}>
-              <label className="label" htmlFor="sponsor-new-account">
-                New account public key
-              </label>
+              <label className="label" htmlFor="sponsor-new-account"><LocalizedMessage id="ui.newAccountPublicKey" /></label>
               <input
                 id="sponsor-new-account"
                 className="input"
@@ -710,19 +633,15 @@ export default function LabView({
               >
                 {loading === "sponsor-draft" ? (
                   <>
-                    <Spinner /> Building…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.building" /></>
                 ) : (
-                  "Build unsigned envelope"
+                  <LocalizedMessage id="ui.buildUnsignedEnvelope" />
                 )}
               </button>
               {sponsorDraft && (
                 <div className="info-box">
-                  <span className="eyebrow">Unsigned envelope</span>
-                  <p className="muted">
-                    Have the new account sign this exact XDR, then paste the
-                    signed XDR below. Nothing has been submitted yet.
-                  </p>
+                  <span className="eyebrow"><LocalizedMessage id="ui.unsignedEnvelope" /></span>
+                  <p className="muted"><LocalizedMessage id="ui.haveTheNewAccountSignThisExactXDRThenPasteThe" /></p>
                   <textarea
                     className="input"
                     rows={4}
@@ -731,18 +650,16 @@ export default function LabView({
                     value={sponsorDraft.xdr}
                     onFocus={(e) => e.target.select()}
                   />
-                  <p className="muted">Hash {sponsorDraft.hash}</p>
+                  <p className="muted"><LocalizedMessage id="ui.hash" />{" "}{sponsorDraft.hash}</p>
                 </div>
               )}
-              <label className="label" htmlFor="sponsor-cosigned-xdr">
-                Co-signed envelope (base64 XDR)
-              </label>
+              <label className="label" htmlFor="sponsor-cosigned-xdr"><LocalizedMessage id="ui.coSignedEnvelopeBase64XDR" /></label>
               <textarea
                 id="sponsor-cosigned-xdr"
                 className="input"
                 rows={4}
                 spellCheck={false}
-                placeholder="Paste the XDR signed by the new account"
+                placeholder={localizedText("ui.pasteTheXDRSignedByTheNewAccount")}
                 value={sponsorForm.coSignedXdr}
                 onChange={(e) =>
                   setSponsorForm({
@@ -753,8 +670,8 @@ export default function LabView({
               />
               <p className="muted">
                 {sponsorForm.coSignedXdr.trim()
-                  ? "The sponsor signs this co-signed envelope in Freighter before it is sent."
-                  : "A missing second signature is never submitted."}
+                  ? <LocalizedMessage id="ui.theSponsorSignsThisCoSignedEnvelopeInFreighterBeforeIt" />
+                  : <LocalizedMessage id="ui.aMissingSecondSignatureIsNeverSubmitted" />}
               </p>
               <button
                 className="btn btn--primary"
@@ -768,18 +685,16 @@ export default function LabView({
               >
                 {loading === "sponsor" ? (
                   <>
-                    <Spinner /> Signing in Freighter…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.signingInFreighter" /></>
                 ) : (
-                  "Sign as sponsor & submit"
+                  <LocalizedMessage id="ui.signAsSponsorSubmit" />
                 )}
               </button>
             </form>
             {sponsorResult && (
               <div className="info-box">
-                <span className="eyebrow">Sponsored account</span>
-                <p className="muted">
-                  New account id: {sponsorResult.newAccount}
+                <span className="eyebrow"><LocalizedMessage id="ui.sponsoredAccount" /></span>
+                <p className="muted"><LocalizedMessage id="ui.newAccountId" />{" "}{sponsorResult.newAccount}
                 </p>
                 <code>{sponsorResult.hash}</code>
                 <a
@@ -787,22 +702,14 @@ export default function LabView({
                   target="_blank"
                   rel="noreferrer"
                   className="text-link"
-                >
-                  Explorer ↗
-                </a>
+                ><LocalizedMessage id="shell.explorer" /></a>
               </div>
             )}
 
-            <div className="subhead">End a sponsorship</div>
-            <p className="muted">
-              Ends one entry from the sponsorship list with a single
-              revoke-sponsorship operation. Nothing is signed until the
-              confirmation below is accepted.
-            </p>
+            <div className="subhead"><LocalizedMessage id="ui.endASponsorship" /></div>
+            <p className="muted"><LocalizedMessage id="ui.endsOneEntryFromTheSponsorshipListWithASingleRevoke" /></p>
             <form className="form" onSubmit={handleReviewEndSponsorship}>
-              <label className="label" htmlFor="end-sponsor-account">
-                Sponsored account
-              </label>
+              <label className="label" htmlFor="end-sponsor-account"><LocalizedMessage id="ui.sponsoredAccount" /></label>
               <input
                 id="end-sponsor-account"
                 className="input"
@@ -817,14 +724,12 @@ export default function LabView({
                   setEndSponsorConfirmation(null);
                 }}
               />
-              <label className="label" htmlFor="end-sponsor-code">
-                Asset code
-              </label>
+              <label className="label" htmlFor="end-sponsor-code"><LocalizedMessage id="ui.assetCode" /></label>
               <input
                 id="end-sponsor-code"
                 className="input"
                 type="text"
-                placeholder="USDC"
+                placeholder={localizedText("ui.usdc")}
                 maxLength={12}
                 value={endSponsorForm.assetCode}
                 onChange={(e) => {
@@ -835,9 +740,7 @@ export default function LabView({
                   setEndSponsorConfirmation(null);
                 }}
               />
-              <label className="label" htmlFor="end-sponsor-issuer">
-                Asset issuer
-              </label>
+              <label className="label" htmlFor="end-sponsor-issuer"><LocalizedMessage id="ui.assetIssuer" /></label>
               <input
                 id="end-sponsor-issuer"
                 className="input"
@@ -863,23 +766,21 @@ export default function LabView({
                     ...endSponsorForm,
                   })
                 }
-              >
-                Review
-              </button>
+              ><LocalizedMessage id="ui.review" /></button>
             </form>
             {endSponsorConfirmation && (
               <div className="info-box info-box--warning">
-                <span className="eyebrow">Confirm end sponsorship</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.confirmEndSponsorship" /></span>
                 <p className="muted">{endSponsorConfirmation.message}</p>
                 <div className="metadata-grid">
                   <div>
-                    <span className="metadata-label">Sponsored account</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.sponsoredAccount" /></span>
                     <span className="metadata-value">
                       {endSponsorConfirmation.sponsoredAccount}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">Entry</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.entry" /></span>
                     <span className="metadata-value">
                       {endSponsorConfirmation.entryLabel}
                     </span>
@@ -890,9 +791,7 @@ export default function LabView({
                     className="btn btn--secondary"
                     type="button"
                     onClick={() => setEndSponsorConfirmation(null)}
-                  >
-                    Cancel
-                  </button>
+                  ><LocalizedMessage id="ui.cancel" /></button>
                   <button
                     className="btn btn--primary"
                     type="button"
@@ -901,10 +800,9 @@ export default function LabView({
                   >
                     {loading === "end-sponsorship" ? (
                       <>
-                        <Spinner /> Signing in Freighter…
-                      </>
+                        <Spinner />{" "}<LocalizedMessage id="ui.signingInFreighter" /></>
                     ) : (
-                      "Sign & end sponsorship"
+                      <LocalizedMessage id="ui.signEndSponsorship" />
                     )}
                   </button>
                 </div>
@@ -912,9 +810,9 @@ export default function LabView({
             )}
             {endSponsorResult && (
               <div className="info-box">
-                <span className="eyebrow">Sponsorship ended</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.sponsorshipEnded" /></span>
                 <p className="muted">
-                  {endSponsorResult.entryLabel} held by{" "}
+                  {endSponsorResult.entryLabel}{" "}<LocalizedMessage id="ui.heldBy" />{" "}
                   {endSponsorResult.sponsoredAccount}
                 </p>
                 <code>{endSponsorResult.hash}</code>
@@ -923,14 +821,12 @@ export default function LabView({
                   target="_blank"
                   rel="noreferrer"
                   className="text-link"
-                >
-                  Explorer ↗
-                </a>
+                ><LocalizedMessage id="shell.explorer" /></a>
               </div>
             )}
 
             <div className="section__row">
-              <div className="subhead">Contract instance TTL</div>
+              <div className="subhead"><LocalizedMessage id="ui.contractInstanceTTL" /></div>
               <button
                 className="btn btn--secondary"
                 type="button"
@@ -939,43 +835,39 @@ export default function LabView({
               >
                 {loading === "ttl" ? (
                   <>
-                    <Spinner /> Reading…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.reading" /></>
                 ) : (
-                  "Refresh"
+                  <LocalizedMessage id="activity.refresh" />
                 )}
               </button>
             </div>
             {!configuredContractId && (
-              <p className="muted">
-                No contract id configured — set one in the backend to read or
-                extend its TTL.
-              </p>
+              <p className="muted"><LocalizedMessage id="ui.noContractIdConfiguredSetOneInTheBackendToRead" /></p>
             )}
             {ttlError && (
               <div className="info-box info-box--warning">
-                <span className="eyebrow">Soroban RPC</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.sorobanRPC" /></span>
                 <p className="muted">{ttlError}</p>
               </div>
             )}
             {ttlInfo && (
               <div className="info-box">
-                <span className="eyebrow">Instance lifetime</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.instanceLifetime" /></span>
                 <div className="metadata-grid">
                   <div>
-                    <span className="metadata-label">Latest ledger</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.latestLedger2" /></span>
                     <span className="metadata-value">
                       {ttlInfo.latestLedger}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">Expires at ledger</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.expiresAtLedger" /></span>
                     <span className="metadata-value">
                       {ttlInfo.liveUntilLedgerSeq ?? "—"}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">Ledgers remaining</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.ledgersRemaining" /></span>
                     <span className="metadata-value">
                       {ttlInfo.ledgersRemaining}
                     </span>
@@ -984,9 +876,7 @@ export default function LabView({
               </div>
             )}
             <form className="form" onSubmit={handleExtendTtl}>
-              <label className="label" htmlFor="ttl-deadline">
-                Extend to ledger
-              </label>
+              <label className="label" htmlFor="ttl-deadline"><LocalizedMessage id="ui.extendToLedger" /></label>
               <input
                 id="ttl-deadline"
                 className="input"
@@ -1001,11 +891,8 @@ export default function LabView({
                 }
                 disabled={!ttlInfo}
               />
-              <p className="muted">
-                Must be later than the current deadline. This sends only an{" "}
-                <code>extendFootprintTtl</code> op — never register, pause, or
-                unregister.
-              </p>
+              <p className="muted"><LocalizedMessage id="ui.mustBeLaterThanTheCurrentDeadlineThisSendsOnlyAn" />{" "}
+                <code><LocalizedMessage id="ui.extendfootprintttl" /></code>{" "}<LocalizedMessage id="ui.opNeverRegisterPauseOrUnregister" /></p>
               <button
                 className="btn btn--primary"
                 type="submit"
@@ -1019,37 +906,32 @@ export default function LabView({
               >
                 {loading === "ttl-extend" ? (
                   <>
-                    <Spinner /> Signing in Freighter…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.signingInFreighter" /></>
                 ) : (
-                  "Extend TTL"
+                  <LocalizedMessage id="ui.extendTTL" />
                 )}
               </button>
             </form>
             {ttlResult && (
               <div className="info-box">
-                <span className="eyebrow">New deadline</span>
-                <code>
-                  Ledger {ttlResult.liveUntilLedgerSeq} · {ttlResult.hash}
+                <span className="eyebrow"><LocalizedMessage id="ui.newDeadline" /></span>
+                <code><LocalizedMessage id="ui.ledger" />{" "}{ttlResult.liveUntilLedgerSeq} · {ttlResult.hash}
                 </code>
               </div>
             )}
 
             <div className="section__row">
-              <div className="subhead">Contract code TTL</div>
+              <div className="subhead"><LocalizedMessage id="ui.contractCodeTTL" /></div>
               <button
                 className="btn btn--secondary"
                 type="button"
                 onClick={refreshCodeTtl}
                 disabled={loading === "code-ttl" || !configuredContractId}
               >
-                {loading === "code-ttl" ? "Reading…" : "Refresh code TTL"}
+                {loading === "code-ttl" ? <LocalizedMessage id="ui.reading" /> : <LocalizedMessage id="ui.refreshCodeTTL" />}
               </button>
             </div>
-            <p className="muted">
-              Extends the Wasm code entry on its own. The instance TTL above is
-              left unchanged.
-            </p>
+            <p className="muted"><LocalizedMessage id="ui.extendsTheWasmCodeEntryOnItsOwnTheInstanceTTL" /></p>
             {codeTtlError && (
               <div className="info-box info-box--warning">
                 <p className="muted">{codeTtlError}</p>
@@ -1057,25 +939,25 @@ export default function LabView({
             )}
             {codeTtl && (
               <div className="info-box">
-                <span className="eyebrow">Code lifetime</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.codeLifetime" /></span>
                 <div className="metadata-grid">
                   <div>
-                    <span className="metadata-label">Current ledger</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.currentLedger" /></span>
                     <span className="metadata-value">
                       {codeTtl.currentLedger}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">Code TTL</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.codeTTL" /></span>
                     <span className="metadata-value">
-                      {codeTtl.codeTTL ? `Ledger ${codeTtl.codeTTL}` : "—"}
+                      {codeTtl.codeTTL ? <LocalizedMessage id="ui.ledgerCodeTTL" params={{ codeTTL: String(codeTtl.codeTTL) }} /> : "—"}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">Wasm hash</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.wasmHash" /></span>
                     <span className="metadata-value">
                       {codeTtl.wasmHash
-                        ? `${codeTtl.wasmHash.slice(0, 16)}…`
+                        ? <LocalizedMessage id="ui.value1" params={{ value1: String(codeTtl.wasmHash.slice(0, 16)) }} />
                         : "—"}
                     </span>
                   </div>
@@ -1088,26 +970,22 @@ export default function LabView({
                     loading === "extend-code" || !publicKey || !codeTtl.wasmHash
                   }
                 >
-                  {loading === "extend-code" ? "Extending…" : "Extend code TTL"}
+                  {loading === "extend-code" ? <LocalizedMessage id="ui.extending" /> : <LocalizedMessage id="ui.extendCodeTTL" />}
                 </button>
               </div>
             )}
 
             <div className="section__row">
-              <div className="subhead">Contract event tail</div>
+              <div className="subhead"><LocalizedMessage id="ui.contractEventTail" /></div>
               <button
                 className="btn btn--secondary"
                 type="button"
                 onClick={() => pollLabEvents(configuredContractId)}
                 disabled={!configuredContractId}
-              >
-                Refresh
-              </button>
+              ><LocalizedMessage id="activity.refresh" /></button>
             </div>
             {!configuredContractId && (
-              <p className="muted">
-                No contract id configured — no events to show.
-              </p>
+              <p className="muted"><LocalizedMessage id="ui.noContractIdConfiguredNoEventsToShow" /></p>
             )}
             {labEventsError && (
               <div className="info-box info-box--warning">
@@ -1120,13 +998,12 @@ export default function LabView({
                   <li key={event.id} className="balance-row">
                     <div>
                       <strong>{event.functionName ?? "unknown"}</strong>
-                      <span className="muted balance-row__issuer">
-                        ledger {event.ledger}
+                      <span className="muted balance-row__issuer"><LocalizedMessage id="ui.ledger2" />{" "}{event.ledger}
                       </span>
                     </div>
                     <div className="muted contract-event-detail">
                       {event.type === "register"
-                        ? `${event.name ?? "—"} · ${event.caller} · ${event.isNew ? "new builder" : "existing"}`
+                        ? <LocalizedMessage id="ui.value1CallerValue3" params={{ value1: String(event.name ?? "—"), caller: String(event.caller), value3: String(event.isNew ? "new builder" : "existing") }} />
                         : event.type === "paused"
                           ? `paused = ${String(event.paused)}`
                           : `topics: ${event.topics.join(" · ")}`}
@@ -1136,21 +1013,14 @@ export default function LabView({
               </ul>
             ) : (
               !labEventsError && (
-                <p className="muted">
-                  No contract events since this tab opened.
-                </p>
+                <p className="muted"><LocalizedMessage id="ui.noContractEventsSinceThisTabOpened" /></p>
               )
             )}
 
-            <div className="subhead">Replay from a ledger</div>
-            <p className="muted">
-              A one-shot read of register and pause events from a start ledger,
-              up to 200 at a time. The live tail above is left alone.
-            </p>
+            <div className="subhead"><LocalizedMessage id="ui.replayFromALedger" /></div>
+            <p className="muted"><LocalizedMessage id="ui.aOneShotReadOfRegisterAndPauseEventsFromA" /></p>
             <form className="form" onSubmit={handleReplayEvents}>
-              <label className="label" htmlFor="replay-start-ledger">
-                Start ledger
-              </label>
+              <label className="label" htmlFor="replay-start-ledger"><LocalizedMessage id="ui.startLedger" /></label>
               <input
                 id="replay-start-ledger"
                 className="input"
@@ -1169,10 +1039,9 @@ export default function LabView({
               >
                 {loading === "replay" ? (
                   <>
-                    <Spinner /> Reading…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.reading" /></>
                 ) : (
-                  "Replay events"
+                  <LocalizedMessage id="ui.replayEvents" />
                 )}
               </button>
             </form>
@@ -1187,14 +1056,13 @@ export default function LabView({
                   <li key={event.id} className="balance-row">
                     <div>
                       <strong>{event.type}</strong>
-                      <span className="muted balance-row__issuer">
-                        ledger {event.ledger}
+                      <span className="muted balance-row__issuer"><LocalizedMessage id="ui.ledger2" />{" "}{event.ledger}
                       </span>
                     </div>
                     <div className="muted">
                       {event.type === "register"
-                        ? `${event.name ?? "—"} · ${shortenAddress(event.caller)} · ${event.isNew ? "new builder" : "existing"}`
-                        : `paused = ${String(event.paused)}`}
+                        ? <LocalizedMessage id="ui.value1Value2Value3" params={{ value1: String(event.name ?? "—"), value2: String(shortenAddress(event.caller)), value3: String(event.isNew ? "new builder" : "existing") }} />
+                        : <LocalizedMessage id="ui.pausedValue1" params={{ value1: String(String(event.paused)) }} />}
                     </div>
                   </li>
                 ))}
@@ -1205,48 +1073,41 @@ export default function LabView({
         {/* Signers, weights, and thresholds management */}
         <div className="section" id="signers-thresholds-section">
           <div className="section__row">
-            <h2>Signer weights & thresholds</h2>
-            <p className="muted">
-              Manage account thresholds and signer weights. Weights are 0–255. A
-              weight of 0 removes a signer.
-            </p>
+            <h2><LocalizedMessage id="ui.signerWeightsThresholds" /></h2>
+            <p className="muted"><LocalizedMessage id="ui.manageAccountThresholdsAndSignerWeightsWeightsAre0255A" /></p>
           </div>
           {accountDetails ? (
             <div className="metadata-grid">
               <div>
-                <span className="metadata-label">Current low threshold</span>
+                <span className="metadata-label"><LocalizedMessage id="ui.currentLowThreshold" /></span>
                 <span className="metadata-value">
                   {accountDetails.thresholds?.low ?? 0}
                 </span>
               </div>
               <div>
-                <span className="metadata-label">Current medium threshold</span>
+                <span className="metadata-label"><LocalizedMessage id="ui.currentMediumThreshold" /></span>
                 <span className="metadata-value">
                   {accountDetails.thresholds?.medium ?? 0}
                 </span>
               </div>
               <div>
-                <span className="metadata-label">Current high threshold</span>
+                <span className="metadata-label"><LocalizedMessage id="ui.currentHighThreshold" /></span>
                 <span className="metadata-value">
                   {accountDetails.thresholds?.high ?? 0}
                 </span>
               </div>
             </div>
           ) : (
-            <p className="muted">
-              Connect Freighter to view current thresholds.
-            </p>
+            <p className="muted"><LocalizedMessage id="ui.connectFreighterToViewCurrentThresholds" /></p>
           )}
           {!accountDetails && !publicKey && (
-            <p className="muted">
-              Connect Freighter to manage signers and thresholds.
-            </p>
+            <p className="muted"><LocalizedMessage id="ui.connectFreighterToManageSignersAndThresholds" /></p>
           )}
           {accountDetails && (
             <form className="form" onSubmit={handleSetOptions}>
               <div className="metadata-grid">
                 <div>
-                  <span className="metadata-label">Low threshold</span>
+                  <span className="metadata-label"><LocalizedMessage id="ui.lowThreshold" /></span>
                   <input
                     type="number"
                     min="0"
@@ -1257,7 +1118,7 @@ export default function LabView({
                   />
                 </div>
                 <div>
-                  <span className="metadata-label">Medium threshold</span>
+                  <span className="metadata-label"><LocalizedMessage id="ui.mediumThreshold" /></span>
                   <input
                     type="number"
                     min="0"
@@ -1268,7 +1129,7 @@ export default function LabView({
                   />
                 </div>
                 <div>
-                  <span className="metadata-label">High threshold</span>
+                  <span className="metadata-label"><LocalizedMessage id="ui.highThreshold" /></span>
                   <input
                     type="number"
                     min="0"
@@ -1280,7 +1141,7 @@ export default function LabView({
                 </div>
               </div>
               <div className="section__row">
-                <span className="metadata-label">Signers</span>
+                <span className="metadata-label"><LocalizedMessage id="ui.signers" /></span>
                 <span className="metadata-value">{signers.length}</span>
               </div>
               {signers.length > 0 && (
@@ -1307,19 +1168,17 @@ export default function LabView({
                         className="btn btn--secondary btn--sm"
                         type="button"
                         onClick={() => handleRemoveSigner(index)}
-                      >
-                        Remove
-                      </button>
+                      ><LocalizedMessage id="shell.remove" /></button>
                     </li>
                   ))}
                 </ul>
               )}
               {signers.length < 4 && (
                 <div className="section__row">
-                  <span className="metadata-label">Add signer</span>
+                  <span className="metadata-label"><LocalizedMessage id="ui.addSigner" /></span>
                   <input
                     type="text"
-                    placeholder="Signer public key (G...)"
+                    placeholder={localizedText("ui.signerPublicKeyG")}
                     value={signerInput}
                     onChange={(e) => setSignerInput(e.target.value)}
                   />
@@ -1328,9 +1187,7 @@ export default function LabView({
                     type="button"
                     onClick={() => handleAddSigner(signerInput)}
                     disabled={!signerInput}
-                  >
-                    Add
-                  </button>
+                  ><LocalizedMessage id="ui.add" /></button>
                 </div>
               )}
               <div className="section__row">
@@ -1341,10 +1198,9 @@ export default function LabView({
                 >
                   {loading === "setoptions" ? (
                     <>
-                      <Spinner /> Signing in Freighter…
-                    </>
+                      <Spinner />{" "}<LocalizedMessage id="ui.signingInFreighter" /></>
                   ) : (
-                    "Submit setOptions"
+                    <LocalizedMessage id="ui.submitSetOptions" />
                   )}
                 </button>
               </div>
@@ -1352,7 +1208,7 @@ export default function LabView({
           )}
           {accountDetails && (
             <div className="warning-box">
-              <span className="eyebrow">Warning</span>
+              <span className="eyebrow"><LocalizedMessage id="ui.warning" /></span>
               <p className="muted">
                 {medThreshold >
                 (signers.reduce(
@@ -1360,31 +1216,29 @@ export default function LabView({
                     sum + (signerWeights[signers.indexOf(signer)] ?? 0),
                   0,
                 ) || 0)
-                  ? "Medium threshold exceeds total signer weights."
-                  : "Thresholds are covered by the current signer weights."}
+                  ? <LocalizedMessage id="ui.mediumThresholdExceedsTotalSignerWeights" />
+                  : <LocalizedMessage id="ui.thresholdsAreCoveredByTheCurrentSignerWeights" />}
               </p>
             </div>
           )}
         </div>
         <MultisigCosignPanel publicKey={publicKey} onToast={showToast} />
         {!labInfo && !labError && (
-          <p className="muted">Open this tab to probe the backend.</p>
+          <p className="muted"><LocalizedMessage id="ui.openThisTabToProbeTheBackend" /></p>
         )}
         <div className="info-box">
-          <span className="eyebrow">Failed submits</span>
+          <span className="eyebrow"><LocalizedMessage id="ui.failedSubmits" /></span>
           <p className="muted">
             {failedSubmits.length === 0
-              ? "No failed submits this session yet."
-              : `${failedSubmits.length} failed submission${failedSubmits.length === 1 ? "" : "s"} for this account and network.`}
+              ? <LocalizedMessage id="ui.noFailedSubmitsThisSessionYet" />
+              : <LocalizedMessage id="ui.lengthFailedSubmissionvalue2ForThisAccountAndNetwork" params={{ length: String(failedSubmits.length), value2: String(failedSubmits.length === 1 ? "" : "s") }} />}
           </p>
           <button
             className="btn btn--secondary"
             type="button"
             onClick={handleDownloadFailedSubmits}
             disabled={failedSubmits.length === 0}
-          >
-            Download failed JSON
-          </button>
+          ><LocalizedMessage id="ui.downloadFailedJSON" /></button>
         </div>
       </div>
     </>

@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   downloadFailedSubmitLog,
   fetchHealth,
@@ -124,22 +125,22 @@ export async function handleRegister(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (!rpcHealth.ok) {
     return showToast(
-      "Soroban RPC unreachable — the contract cannot be invoked until it recovers.",
+      messageRef("activity.sorobanRPCUnreachableTheContractCannotBeInvokedUntilItRecovers"),
       "error",
     );
   }
   const contractId = labInfo?.network?.contract?.kitewell;
   if (!contractId) {
     return showToast(
-      "No contract id configured — deploy first (contracts/README.md).",
+      messageRef("activity.noContractIdConfiguredDeployFirstContractsREADMEMd"),
       "error",
     );
   }
   if (!registerForm.name.trim()) {
-    return showToast("Enter a builder name to register.", "error");
+    return showToast(messageRef("errors.EMPTY_BUILDER"), "error");
   }
   const expectedSimulationKey = JSON.stringify([
     publicKey,
@@ -149,7 +150,7 @@ export async function handleRegister(
   ]);
   if (simulationFees?.error || simulatedRegisterKey !== expectedSimulationKey) {
     return showToast(
-      "Simulate this registration successfully before signing.",
+      messageRef("activity.simulateThisRegistrationSuccessfullyBeforeSigning"),
       "error",
     );
   }
@@ -170,9 +171,7 @@ export async function handleRegister(
     setSimulationFees(null);
     setSimulatedRegisterKey(null);
     showToast(
-      result.confirmed
-        ? `Registered on-chain · ${result.hash.slice(0, 12)}…`
-        : `Submitted · ${result.hash.slice(0, 12)}…`,
+      (result.confirmed ? messageRef("activity.registeredOnChainValue1", { value1: String(result.hash.slice(0, 12)) }) : messageRef("activity.submittedValue1", { value1: String(result.hash.slice(0, 12)) })),
       "success",
     );
     startTxWatch(result.hash);
@@ -180,7 +179,7 @@ export async function handleRegister(
     setLabState(state);
   } catch (err) {
     trackFailedSubmit("register", err);
-    showToast(err.message || "Contract invoke failed.", "error");
+    showToast((err.message ? err : messageRef("activity.contractInvokeFailed")), "error");
   } finally {
     submitGuardRef.current.end("register");
     setLoading("");
@@ -224,15 +223,15 @@ export function handleAddSigner(
   const trimmed = newSignerKey.trim();
   if (!trimmed) return;
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(trimmed)) {
-    return showToast("Invalid signer public key format.", "error");
+    return showToast(messageRef("activity.invalidSignerPublicKeyFormat"), "error");
   }
   // Check if signer already exists
   if (signers.includes(trimmed)) {
-    return showToast("This signer is already added.", "error");
+    return showToast(messageRef("activity.thisSignerIsAlreadyAdded"), "error");
   }
   setSigners([...signers, trimmed]);
   setSignerWeights([...signerWeights, 0]);
-  showToast("Signer added with weight 0.");
+  showToast(messageRef("activity.signerAddedWithWeight0"));
 }
 export async function handleSetOptions(
   {
@@ -250,7 +249,7 @@ export async function handleSetOptions(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
 
   // Build the setOptions operation with the edited values
   const operations = [];
@@ -282,13 +281,13 @@ export async function handleSetOptions(
     // Show the envelope before Freighter opens
     setUnsignedEnvelope(txXDR);
     showToast(
-      "Review the unsigned setOptions envelope, then sign in Freighter.",
+      messageRef("activity.reviewTheUnsignedSetOptionsEnvelopeThenSignInFreighter"),
       "info",
     );
   } catch (err) {
     trackFailedSubmit("setoptions", err);
     showToast(
-      err.message || "Failed to build setOptions transaction.",
+      (err.message ? err : messageRef("activity.failedToBuildSetOptionsTransaction")),
       "error",
     );
   } finally {
@@ -330,12 +329,12 @@ export async function handleExtendCodeTtl({
   setLoading,
   showToast,
 }) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (!configuredContractId) {
-    return showToast("No contract id configured.", "error");
+    return showToast(messageRef("activity.noContractIdConfigured"), "error");
   }
   if (!codeTtl?.wasmHash || !codeTtl?.currentLedger) {
-    return showToast("Refresh the code TTL first.", "error");
+    return showToast(messageRef("activity.refreshTheCodeTTLFirst"), "error");
   }
   const extendTo = codeTtl.currentLedger + 100000;
   setLoading("extend-code");
@@ -346,10 +345,10 @@ export async function handleExtendCodeTtl({
       extendTo,
       codeTtl.currentLedger,
     );
-    showToast(`Code TTL extended to ledger ${result.deadline}.`, "success");
+    showToast(messageRef("activity.codeTTLExtendedToLedgerDeadline", { deadline: String(result.deadline) }), "success");
     await refreshCodeTtl();
   } catch (err) {
-    showToast(err.message || "Failed to extend code TTL.", "error");
+    showToast((err.message ? err : messageRef("activity.failedToExtendCodeTTL")), "error");
   } finally {
     setLoading("");
   }
@@ -368,9 +367,9 @@ export async function handleExtendTtl(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (!configuredContractId) {
-    return showToast("No contract id configured — deploy first.", "error");
+    return showToast(messageRef("activity.noContractIdConfiguredDeployFirst"), "error");
   }
   setLoading("ttl-extend");
   try {
@@ -388,13 +387,11 @@ export async function handleExtendTtl(
       liveUntilLedgerSeq: result.liveUntilLedgerSeq,
     });
     showToast(
-      result.confirmed
-        ? `TTL extended to ledger ${result.liveUntilLedgerSeq}.`
-        : `TTL extension submitted · ${result.hash.slice(0, 12)}…`,
+      (result.confirmed ? messageRef("activity.ttlExtendedToLedgerLiveUntilLedgerSeq", { liveUntilLedgerSeq: String(result.liveUntilLedgerSeq) }) : messageRef("activity.ttlExtensionSubmittedValue1", { value1: String(result.hash.slice(0, 12)) })),
     );
     await refreshTtlInfo(configuredContractId);
   } catch (err) {
-    showToast(err.message || "Could not extend the instance TTL.", "error");
+    showToast((err.message ? err : messageRef("activity.couldNotExtendTheInstanceTTL")), "error");
   } finally {
     setLoading("");
   }
@@ -440,7 +437,7 @@ export async function handleBuildSponsorDraft({
   showToast,
   sponsorForm,
 }) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setSponsorDraft(null);
   setSponsorResult(null);
   setLoading("sponsor-draft");
@@ -451,12 +448,12 @@ export async function handleBuildSponsorDraft({
     );
     setSponsorDraft(draft);
     showToast(
-      "Unsigned sponsorship envelope ready. Have the new account sign it, then paste the signed XDR.",
+      messageRef("activity.unsignedSponsorshipEnvelopeReadyHaveTheNewAccountSignItThen"),
       "info",
     );
   } catch (err) {
     showToast(
-      err.message || "Could not build the sponsorship envelope.",
+      (err.message ? err : messageRef("activity.couldNotBuildTheSponsorshipEnvelope")),
       "error",
     );
   } finally {
@@ -479,10 +476,10 @@ export async function handleSponsorAccount(
   event,
 ) {
   event.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (!sponsorForm.coSignedXdr.trim()) {
     return showToast(
-      "The new account must co-sign before this is submitted.",
+      messageRef("activity.theNewAccountMustCoSignBeforeThisIsSubmitted"),
       "error",
     );
   }
@@ -500,12 +497,12 @@ export async function handleSponsorAccount(
       coSignedXdr: "",
     });
     setSponsorDraft(null);
-    showToast(`Sponsored account created · ${result.hash.slice(0, 12)}…`);
+    showToast(messageRef("activity.sponsoredAccountCreatedValue1", { value1: String(result.hash.slice(0, 12)) }));
     trackSubmission(result.hash, "sponsorAccount");
     startTxWatch(result.hash);
   } catch (err) {
     trackFailedSubmit("sponsorAccount", err);
-    showToast(err.message || "Sponsored account creation failed.", "error");
+    showToast((err.message ? err : messageRef("activity.sponsoredAccountCreationFailed")), "error");
   } finally {
     setLoading("");
   }
@@ -524,7 +521,7 @@ export function handleReviewEndSponsorship(
   if (!confirmation) {
     setEndSponsorConfirmation(null);
     return showToast(
-      "This sponsorship entry cannot be identified, so it cannot be ended.",
+      messageRef("activity.thisSponsorshipEntryCannotBeIdentifiedSoItCannotBeEnded"),
       "error",
     );
   }
@@ -543,7 +540,7 @@ export async function handleEndSponsorship({
   showToast,
   trackFailedSubmit,
 }) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (!endSponsorConfirmation) return;
   setLoading("end-sponsorship");
   try {
@@ -558,10 +555,10 @@ export async function handleEndSponsorship({
       assetCode: "",
       assetIssuer: "",
     });
-    showToast(`Sponsorship ended · ${result.hash.slice(0, 12)}…`, "success");
+    showToast(messageRef("activity.sponsorshipEndedValue1", { value1: String(result.hash.slice(0, 12)) }), "success");
   } catch (err) {
     trackFailedSubmit("endSponsorship", err);
-    showToast(err.message || "Ending the sponsorship failed.", "error");
+    showToast((err.message ? err : messageRef("activity.endingTheSponsorshipFailed")), "error");
   } finally {
     setLoading("");
   }
@@ -569,9 +566,7 @@ export async function handleEndSponsorship({
 export async function copyContractId({ showToast }, contractId) {
   const result = await copyToClipboardResult(contractId);
   showToast(
-    result.ok
-      ? "Contract id copied."
-      : "Could not copy — select the id manually.",
+    (result.ok ? messageRef("activity.contractIdCopied") : messageRef("activity.couldNotCopySelectTheIdManually")),
     result.ok ? "success" : "error",
   );
 }
@@ -590,11 +585,11 @@ export async function handleDeploy({
   wasmFile,
 }) {
   if (activeNetwork.id !== "TESTNET") {
-    return showToast("Contract deploy is Testnet-only.", "error");
+    return showToast(messageRef("activity.contractDeployIsTestnetOnly"), "error");
   }
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (!wasmFile)
-    return showToast("Choose the built kitewell.wasm first.", "error");
+    return showToast(messageRef("activity.chooseTheBuiltKitewellWasmFirst"), "error");
 
   // A second deploy needs an explicit confirmation; the first id stays listed.
   if (sessionContractId && !confirmRedeploy) {
@@ -612,9 +607,7 @@ export async function handleDeploy({
     await refreshLabState(result.contractId);
     const copied = await copyToClipboardResult(result.contractId);
     showToast(
-      copied.ok
-        ? `Deployed · ${result.contractId.slice(0, 8)}… copied.`
-        : `Deployed · ${result.contractId.slice(0, 8)}…`,
+      (copied.ok ? messageRef("activity.deployedValue1Copied", { value1: String(result.contractId.slice(0, 8)) }) : messageRef("activity.deployedValue1", { value1: String(result.contractId.slice(0, 8)) })),
       "success",
     );
   } catch (err) {
@@ -623,7 +616,7 @@ export async function handleDeploy({
       // An init failure still has an installed contract; a failed install does not.
       contractId: err.contractId || null,
     });
-    showToast("Contract deploy failed.", "error");
+    showToast(messageRef("activity.contractDeployFailed"), "error");
   } finally {
     setLoading("");
   }
@@ -642,7 +635,7 @@ export async function handleProposeAdmin(
 ) {
   event.preventDefault();
   if (!publicKey || !activeContractId || adminState?.admin !== publicKey) {
-    return showToast("Connect the current contract admin.", "error");
+    return showToast(messageRef("activity.connectTheCurrentContractAdmin"), "error");
   }
   setLoading("propose-admin");
   try {
@@ -653,7 +646,7 @@ export async function handleProposeAdmin(
     );
     await refreshLabState(activeContractId);
   } catch (error) {
-    showToast(error.message || "Could not propose admin.", "error");
+    showToast((error.message ? error : messageRef("activity.couldNotProposeAdmin")), "error");
   } finally {
     setLoading("");
   }
@@ -671,14 +664,14 @@ export async function handleAcceptAdmin({
     !activeContractId ||
     adminState?.pendingAdmin !== publicKey
   ) {
-    return showToast("Connect the pending contract admin.", "error");
+    return showToast(messageRef("activity.connectThePendingContractAdmin"), "error");
   }
   setLoading("accept-admin");
   try {
     await acceptAdminWithFreighter(publicKey, activeContractId);
     await refreshLabState(activeContractId);
   } catch (error) {
-    showToast(error.message || "Could not accept admin.", "error");
+    showToast((error.message ? error : messageRef("activity.couldNotAcceptAdmin")), "error");
   } finally {
     setLoading("");
   }
@@ -693,11 +686,11 @@ export async function handleSimulateRegister({
   setSimulationFees,
   showToast,
 }) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   const contractId = labInfo?.network?.contract?.kitewell;
   if (!contractId) {
     return showToast(
-      "No contract id configured — deploy first (contracts/README.md).",
+      messageRef("activity.noContractIdConfiguredDeployFirstContractsREADMEMd"),
       "error",
     );
   }
@@ -712,7 +705,7 @@ export async function handleSimulateRegister({
     );
     setSimulationFees(fees);
     if (fees.error) {
-      showToast(`Simulation failed: ${fees.error}`, "error");
+      showToast(messageRef("activity.simulationFailedError", { error: String(fees.error) }), "error");
     } else {
       setSimulatedRegisterKey(
         JSON.stringify([

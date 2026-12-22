@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { useEffect, useEffectEvent } from "react";
 import {
   Spinner,
@@ -44,6 +46,7 @@ export default function AssetsView({
   txWatchPanel,
   visibleAssetBalances,
 }) {
+  const { t: localizedText, amount, dateTime } = useLocale();
   const enter = useEffectEvent(() => {
     if (publicKey) refreshBalances();
     else refreshReserve();
@@ -55,16 +58,12 @@ export default function AssetsView({
   return (
     <>
       <div className="section">
-        <h2>Balances & trustlines</h2>
-        <p className="muted">
-          View holdings, open a trustline, remove an empty one, or revoke a
-          sponsored trustline with Freighter <code>signTransaction</code>.
+        <h2><LocalizedMessage id="ui.balancesTrustlines" /></h2>
+        <p className="muted"><LocalizedMessage id="ui.viewHoldingsOpenATrustlineRemoveAnEmptyOneOrRevoke" />{" "}<code><LocalizedMessage id="ui.signtransaction" /></code>.
         </p>
         <div className="info-box">
-          <span className="eyebrow">Minimum XLM calculator</span>
-          <label className="label" htmlFor="reserve-subentries">
-            Subentry count
-          </label>
+          <span className="eyebrow"><LocalizedMessage id="ui.minimumXLMCalculator" /></span>
+          <label className="label" htmlFor="reserve-subentries"><LocalizedMessage id="ui.subentryCount" /></label>
           <input
             id="reserve-subentries"
             className="input"
@@ -80,13 +79,10 @@ export default function AssetsView({
                 "Connect a wallet and load the latest ledger to calculate the minimum."}
             </p>
           ) : !/^\d+$/.test(reserveSubentryCount) ? (
-            <p className="muted">
-              Enter a non-negative whole number of subentries.
-            </p>
+            <p className="muted"><LocalizedMessage id="ui.enterANonNegativeWholeNumberOfSubentries" /></p>
           ) : (
-            <p className="muted">
-              Base reserve from the latest Horizon ledger:{" "}
-              {formatStroops(baseReserveInStroops)} XLM. Minimum balance:{" "}
+            <p className="muted"><LocalizedMessage id="ui.baseReserveFromTheLatestHorizonLedger" />{" "}
+              {formatStroops(baseReserveInStroops)}{" "}<LocalizedMessage id="ui.xlmMinimumBalance" />{" "}
               {calculateMinimumBalance(
                 baseReserveInStroops,
                 reserveSubentryCount,
@@ -105,9 +101,7 @@ export default function AssetsView({
               setHideZeroCreditAssets(checked);
               persistentStore.writeSetting("hideZeroAssets", checked);
             }}
-          />{" "}
-          Hide zero-balance credit assets (trustlines remain)
-        </label>
+          />{" "}<LocalizedMessage id="ui.hideZeroBalanceCreditAssetsTrustlinesRemain" /></label>
 
         {visibleAssetBalances.length > 0 ? (
           <ul className="balance-list">
@@ -123,39 +117,23 @@ export default function AssetsView({
                   <div className="balance-row__liabilities">
                     <span
                       className="liability selling"
-                      title="Selling liabilities (offers selling this asset)"
+                      title={localizedText("ui.sellingLiabilitiesOffersSellingThisAsset")}
                     >
                       ▼{" "}
-                      {parseFloat(b.sellingLiabilities || "0").toLocaleString(
-                        undefined,
-                        {
-                          maximumFractionDigits: 7,
-                        },
-                      )}
+                      {<bdi dir="ltr">{amount(b.sellingLiabilities || "0")}</bdi>}
                     </span>
                     <span
                       className="liability buying"
-                      title="Buying liabilities (offers buying this asset)"
+                      title={localizedText("ui.buyingLiabilitiesOffersBuyingThisAsset")}
                     >
                       ▲{" "}
-                      {parseFloat(b.buyingLiabilities || "0").toLocaleString(
-                        undefined,
-                        {
-                          maximumFractionDigits: 7,
-                        },
-                      )}
+                      {<bdi dir="ltr">{amount(b.buyingLiabilities || "0")}</bdi>}
                     </span>
                   </div>
                 </div>
                 <div className="balance-row__actions">
-                  <span>
-                    Available{" "}
-                    {parseFloat(b.available || b.balance).toLocaleString(
-                      undefined,
-                      {
-                        maximumFractionDigits: 7,
-                      },
-                    )}
+                  <span><LocalizedMessage id="ui.available" />{" "}
+                    {<bdi dir="ltr">{amount(b.available || b.balance)}</bdi>}
                   </span>
                   {!b.isNative && (
                     <>
@@ -170,25 +148,22 @@ export default function AssetsView({
                             : `Remove the ${b.code} trustline`
                         }
                       >
-                        {loading === `remove-${b.key}` ? "Removing…" : "Remove"}
+                        {loading === `remove-${b.key}` ? <LocalizedMessage id="ui.removing" /> : <LocalizedMessage id="shell.remove" />}
                       </button>
                     </>
                   )}
                 </div>
                 {!b.isNative && (
                   <div className="balance-row__actions">
-                    <span className="muted">
-                      Limit:{" "}
+                    <span className="muted"><LocalizedMessage id="ui.limit" />{" "}
                       {b.limit
-                        ? parseFloat(b.limit).toLocaleString(undefined, {
-                            maximumFractionDigits: 7,
-                          })
+                        ? <bdi dir="ltr">{amount(b.limit)}</bdi>
                         : "—"}
                     </span>
                     <input
                       className="input"
                       type="number"
-                      placeholder="New limit"
+                      placeholder={localizedText("ui.newLimit")}
                       value={limitChangeForm[b.key] || ""}
                       onChange={(e) =>
                         setLimitChangeForm({
@@ -207,8 +182,8 @@ export default function AssetsView({
                       }
                     >
                       {loading === `limit-${b.key}`
-                        ? "Changing…"
-                        : "Change limit"}
+                        ? <LocalizedMessage id="ui.changing" />
+                        : <LocalizedMessage id="ui.changeLimit" />}
                     </button>
                   </div>
                 )}
@@ -218,19 +193,19 @@ export default function AssetsView({
         ) : (
           <p className="muted">
             {requireWallet
-              ? "Connect a wallet to load balances."
-              : "No balances yet — fund the account first."}
+              ? <LocalizedMessage id="ui.connectAWalletToLoadBalances" />
+              : <LocalizedMessage id="ui.noBalancesYetFundTheAccountFirst" />}
           </p>
         )}
 
         <div className="section">
-          <h3 className="subhead">Trustlines you sponsor</h3>
+          <h3 className="subhead"><LocalizedMessage id="ui.trustlinesYouSponsor" /></h3>
           {sponsoredTrustlinesLoading ? (
-            <p className="muted">Loading sponsored trustlines…</p>
+            <p className="muted"><LocalizedMessage id="ui.loadingSponsoredTrustlines" /></p>
           ) : sponsoredTrustlinesError ? (
             <p className="muted">{sponsoredTrustlinesError}</p>
           ) : sponsoredTrustlines.length === 0 ? (
-            <p className="muted">You are not sponsoring any trustlines.</p>
+            <p className="muted"><LocalizedMessage id="ui.youAreNotSponsoringAnyTrustlines" /></p>
           ) : (
             <ul className="balance-list">
               {sponsoredTrustlines.map((asset) => (
@@ -242,8 +217,8 @@ export default function AssetsView({
                     </span>
                     <span className="muted balance-row__issuer">
                       {asset.holder === publicKey
-                        ? "Held by connected account"
-                        : `Held by ${shortenAddress(asset.holder)}`}
+                        ? <LocalizedMessage id="ui.heldByConnectedAccount" />
+                        : <LocalizedMessage id="ui.heldByValue1" params={{ value1: String(shortenAddress(asset.holder)) }} />}
                     </span>
                   </div>
                   <button
@@ -253,8 +228,8 @@ export default function AssetsView({
                     disabled={loading === `revoke-${asset.key}`}
                   >
                     {loading === `revoke-${asset.key}`
-                      ? "Revoking…"
-                      : "Revoke sponsorship"}
+                      ? <LocalizedMessage id="ui.revoking" />
+                      : <LocalizedMessage id="ui.revokeSponsorship" />}
                   </button>
                 </li>
               ))}
@@ -264,36 +239,33 @@ export default function AssetsView({
 
         {poolShares.length > 0 && (
           <div className="section">
-            <h3 className="subhead">Liquidity pool shares</h3>
+            <h3 className="subhead"><LocalizedMessage id="ui.liquidityPoolShares" /></h3>
             {poolShares.map((row) => (
               <div key={row.poolId} className="info-box">
-                <span className="eyebrow">
-                  Pool {shortenAddress(row.poolId)}
+                <span className="eyebrow"><LocalizedMessage id="ui.pool" />{" "}{shortenAddress(row.poolId)}
                 </span>
                 <div className="metadata-grid">
                   <div>
-                    <span className="metadata-label">Your shares</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.yourShares" /></span>
                     <span className="metadata-value">{row.shares}</span>
                   </div>
                   <div>
-                    <span className="metadata-label">Total shares</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.totalShares" /></span>
                     <span className="metadata-value">
                       {row.totalShares ?? "—"}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">Your share</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.yourShare" /></span>
                     <span className="metadata-value">
-                      {row.percentage !== null ? `${row.percentage}%` : "—"}
+                      {row.percentage !== null ? <LocalizedMessage id="ui.percentage" params={{ percentage: String(row.percentage) }} /> : "—"}
                     </span>
                   </div>
                 </div>
                 {row.loading ? (
-                  <p className="muted">Loading pool reserves…</p>
+                  <p className="muted"><LocalizedMessage id="ui.loadingPoolReserves" /></p>
                 ) : row.reservesUnavailable ? (
-                  <p className="muted">
-                    Reserves unavailable — Horizon could not load this pool.
-                  </p>
+                  <p className="muted"><LocalizedMessage id="ui.reservesUnavailableHorizonCouldNotLoadThisPool" /></p>
                 ) : (
                   <div className="metadata-grid">
                     {row.reserves.map((reserve) => (
@@ -312,7 +284,7 @@ export default function AssetsView({
         )}
 
         <div className="section">
-          <h3 className="subhead">Claimable balances you can claim</h3>
+          <h3 className="subhead"><LocalizedMessage id="ui.claimableBalancesYouCanClaim" /></h3>
           {claimableToClaim.length > 0 ? (
             <ul className="balance-list">
               {claimableToClaim.map((balance) => (
@@ -322,14 +294,13 @@ export default function AssetsView({
                       {balance.amount} {balance.asset}
                     </strong>
                     {balance.claimStatus === "not-yet" ? (
-                      <span className="muted">
-                        Not yet claimable — opens{" "}
-                        {new Date(balance.claimOpensAt).toLocaleString()}
+                      <span className="muted"><LocalizedMessage id="ui.notYetClaimableOpens" />{" "}
+                        {dateTime(balance.claimOpensAt)}
                       </span>
                     ) : balance.claimStatus === "claimable" ? (
-                      <span className="muted">Claimable now</span>
+                      <span className="muted"><LocalizedMessage id="ui.claimableNow" /></span>
                     ) : (
-                      <span className="muted">Claim status unknown</span>
+                      <span className="muted"><LocalizedMessage id="ui.claimStatusUnknown" /></span>
                     )}
                   </div>
                   {balance.claimStatus === "claimable" && (
@@ -340,20 +311,20 @@ export default function AssetsView({
                       disabled={loading === `claimable-${balance.id}`}
                     >
                       {loading === `claimable-${balance.id}`
-                        ? "Claiming…"
-                        : "Claim"}
+                        ? <LocalizedMessage id="ui.claiming" />
+                        : <LocalizedMessage id="ui.claim" />}
                     </button>
                   )}
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="muted">No claimable balances you can claim.</p>
+            <p className="muted"><LocalizedMessage id="ui.noClaimableBalancesYouCanClaim" /></p>
           )}
         </div>
 
         <div className="section">
-          <h3 className="subhead">Claimable balances you created</h3>
+          <h3 className="subhead"><LocalizedMessage id="ui.claimableBalancesYouCreated" /></h3>
           {claimableBalances.length > 0 ? (
             <ul className="balance-list">
               {claimableBalances.map((balance) => (
@@ -365,7 +336,7 @@ export default function AssetsView({
                     <span className="muted balance-row__issuer">
                       {balance.issuer
                         ? shortenAddress(balance.issuer)
-                        : "Native asset"}
+                        : <LocalizedMessage id="ui.nativeAsset" />}
                     </span>
                   </div>
                   {balance.clawbackEnabled && balance.issuer === publicKey && (
@@ -376,25 +347,21 @@ export default function AssetsView({
                       disabled={loading === `clawback-${balance.id}`}
                     >
                       {loading === `clawback-${balance.id}`
-                        ? "Clawing back…"
-                        : "Claw back"}
+                        ? <LocalizedMessage id="ui.clawingBack" />
+                        : <LocalizedMessage id="ui.clawBack" />}
                     </button>
                   )}
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="muted">
-              No claimable balances created by this account.
-            </p>
+            <p className="muted"><LocalizedMessage id="ui.noClaimableBalancesCreatedByThisAccount" /></p>
           )}
         </div>
 
         <form onSubmit={handleTrust} className="form">
-          <h3 className="subhead">Add trustline</h3>
-          <label className="label" htmlFor="trust-asset-code">
-            Asset code
-          </label>
+          <h3 className="subhead"><LocalizedMessage id="ui.addTrustline" /></h3>
+          <label className="label" htmlFor="trust-asset-code"><LocalizedMessage id="ui.assetCode" /></label>
           <input
             id="trust-asset-code"
             className="input"
@@ -405,13 +372,11 @@ export default function AssetsView({
                 code: e.target.value,
               })
             }
-            placeholder="USDC"
+            placeholder={localizedText("ui.usdc")}
             maxLength={12}
             required
           />
-          <label className="label" htmlFor="trust-issuer">
-            Issuer
-          </label>
+          <label className="label" htmlFor="trust-issuer"><LocalizedMessage id="navigation.issuer" /></label>
           <input
             id="trust-issuer"
             className="input"
@@ -425,9 +390,7 @@ export default function AssetsView({
             placeholder="G…"
             required
           />
-          <label className="label" htmlFor="trust-limit">
-            Limit
-          </label>
+          <label className="label" htmlFor="trust-limit"><LocalizedMessage id="ui.limit2" /></label>
           <input
             id="trust-limit"
             className="input"
@@ -443,30 +406,25 @@ export default function AssetsView({
             }
           />
           <div className="info-box" aria-live="polite">
-            <span className="eyebrow">Trustline reserve check</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.trustlineReserveCheck" /></span>
             {baseReserveInStroops == null ? (
               <p className="muted">
                 {reserveError ||
                   "Load the latest ledger before checking this trustline."}
               </p>
             ) : !accountDetails || trustlineMinimum == null ? (
-              <p className="muted">
-                Connect and load the source account, including its subentry
-                count, to check its reserve.
-              </p>
+              <p className="muted"><LocalizedMessage id="ui.connectAndLoadTheSourceAccountIncludingItsSubentryCountTo" /></p>
             ) : trustlineCheckError ? (
               <p className="muted">{trustlineCheckError}</p>
             ) : (
               <>
-                <span>
-                  Extra reserve:{" "}
+                <span><LocalizedMessage id="ui.extraReserve" />{" "}
                   {trustlineAlreadyExists
                     ? "0.0000000"
                     : formatStroops(baseReserveInStroops)}{" "}
                   XLM
                 </span>
-                <span>
-                  Required after trustline and fee:{" "}
+                <span><LocalizedMessage id="ui.requiredAfterTrustlineAndFee" />{" "}
                   {formatStroops(
                     trustlineMinimum + BigInt(TRANSACTION_FEE_STROOPS),
                   )}{" "}
@@ -474,8 +432,8 @@ export default function AssetsView({
                 </span>
                 <strong>
                   {trustlineAffordable
-                    ? "Source can cover the reserve and fee."
-                    : "Source balance is below the required reserve and fee."}
+                    ? <LocalizedMessage id="ui.sourceCanCoverTheReserveAndFee" />
+                    : <LocalizedMessage id="ui.sourceBalanceIsBelowTheRequiredReserveAndFee" />}
                 </strong>
               </>
             )}
@@ -493,10 +451,9 @@ export default function AssetsView({
           >
             {loading === "trust" ? (
               <>
-                <Spinner /> Signing…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="ui.signing" /></>
             ) : (
-              "Sign changeTrust"
+              <LocalizedMessage id="ui.signChangeTrust" />
             )}
           </button>
         </form>

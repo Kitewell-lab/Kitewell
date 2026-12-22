@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   downloadAccountSnapshot,
   mergeAccountWithFreighter,
@@ -14,13 +15,13 @@ export async function handleDownloadAccountSnapshot({
   setLoading,
   showToast,
 }) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading("snapshot");
   try {
     await downloadAccountSnapshot(publicKey);
-    showToast("Account snapshot downloaded.");
+    showToast(messageRef("activity.accountSnapshotDownloaded"));
   } catch (e) {
-    showToast(e.message || "Could not download account snapshot.", "error");
+    showToast((e.message ? e : messageRef("activity.couldNotDownloadAccountSnapshot")), "error");
   } finally {
     setLoading("");
   }
@@ -40,7 +41,7 @@ export async function handleMergeAccount(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading("merge");
   try {
     const result = await mergeAccountWithFreighter(
@@ -49,7 +50,7 @@ export async function handleMergeAccount(
       mergeForm.retypeDestination,
     );
     showToast(
-      `Account merge submitted · ${result.hash.slice(0, 12)}…`,
+      messageRef("activity.accountMergeSubmittedValue1", { value1: String(result.hash.slice(0, 12)) }),
       "success",
       explorerTxUrl(result.hash),
     );
@@ -62,7 +63,7 @@ export async function handleMergeAccount(
       retypeDestination: "",
     });
   } catch (err) {
-    showToast(err.message || "Account merge failed.", "error");
+    showToast((err.message ? err : messageRef("activity.accountMergeFailed")), "error");
   } finally {
     setLoading("");
   }
@@ -114,7 +115,7 @@ export async function handleConnect({
     setSimulatedRegisterKey(null);
     setPendingTransactions([]);
     setPendingError(null);
-    showToast("Freighter connected.");
+    showToast(messageRef("activity.freighterConnected"));
     try {
       const next = await getAccountBalances(address);
       setBalances(next);
@@ -127,7 +128,7 @@ export async function handleConnect({
       setAccountDetails(null);
     }
   } catch (e) {
-    showToast(e.message || "Failed to connect Freighter.", "error");
+    showToast((e.message ? e : messageRef("activity.failedToConnectFreighter")), "error");
   } finally {
     setLoading("");
   }
@@ -184,14 +185,12 @@ export function handleDisconnect({
   setSelectedSigners([]);
   setIssuerConfig(null);
   setIssuedTrustlines([]);
-  showToast("Disconnected.");
+  showToast(messageRef("activity.disconnected"));
 }
 export async function copyDataValue({ showToast }, value) {
   const result = await copyToClipboardResult(formatDataValue(value));
   showToast(
-    result.ok
-      ? "Data value copied."
-      : "Could not copy — select the value manually.",
+    (result.ok ? messageRef("activity.dataValueCopied") : messageRef("activity.couldNotCopySelectTheValueManually")),
     result.ok ? "success" : "error",
   );
 }

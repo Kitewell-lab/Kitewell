@@ -1,3 +1,4 @@
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { tradeExplorerLink } from "./stellar";
 
 /**
@@ -11,7 +12,7 @@ export function TradeSettlement({ trade, network }) {
 
   return (
     <div className="tx-item__addr muted">
-      <span>{ledger ? `Ledger ${ledger}` : "Ledger unknown"}</span>
+      <span>{ledger ? <LocalizedMessage id="ui.ledgerLedger" params={{ ledger: String(ledger) }} /> : <LocalizedMessage id="ui.ledgerUnknown" />}</span>
       {" · "}
       {href ? (
         <a
@@ -20,11 +21,10 @@ export function TradeSettlement({ trade, network }) {
           target="_blank"
           rel="noopener noreferrer"
           title={trade.transaction_hash}
-        >
-          Transaction {trade.transaction_hash.slice(0, 8)}…
+        ><LocalizedMessage id="ui.transaction" />{" "}{trade.transaction_hash.slice(0, 8)}…
         </a>
       ) : (
-        <span>Transaction unknown</span>
+        <span><LocalizedMessage id="ui.transactionUnknown" /></span>
       )}
     </div>
   );

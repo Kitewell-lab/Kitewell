@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import { getFeeStats, saveFeeSetting } from "../../appSupport.jsx";
 export async function loadFeeStats({
   setFeeStats,
@@ -18,7 +19,7 @@ export async function loadFeeStats({
 export function applyFeePreset({ feeStats, setFeeSetting, showToast }, source) {
   const stroops = feeStats?.[source];
   if (!stroops) {
-    return showToast("Load fee stats before choosing a percentile.", "error");
+    return showToast(messageRef("activity.loadFeeStatsBeforeChoosingAPercentile"), "error");
   }
   try {
     setFeeSetting(
@@ -27,9 +28,9 @@ export function applyFeePreset({ feeStats, setFeeSetting, showToast }, source) {
         stroops,
       }),
     );
-    showToast(`Fee set to ${stroops} stroops per operation.`);
+    showToast(messageRef("activity.feeSetToStroopsStroopsPerOperation", { stroops: String(stroops) }));
   } catch (err) {
-    showToast(err.message || "Could not save the fee.", "error");
+    showToast((err.message ? err : messageRef("activity.couldNotSaveTheFee")), "error");
   }
 }
 export function handleCustomFee(
@@ -43,8 +44,8 @@ export function handleCustomFee(
       stroops: customFee,
     });
     setFeeSetting(saved);
-    showToast(`Fee set to ${saved.stroops} stroops per operation.`);
+    showToast(messageRef("activity.feeSetToStroopsStroopsPerOperation", { stroops: String(saved.stroops) }));
   } catch (err) {
-    showToast(err.message || "Could not save the fee.", "error");
+    showToast((err.message ? err : messageRef("activity.couldNotSaveTheFee")), "error");
   }
 }

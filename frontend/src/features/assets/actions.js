@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   clawbackClaimableBalanceWithFreighter,
   getSponsoredClaimableBalances,
@@ -12,16 +13,16 @@ export async function handleClawbackClaimable(
   { publicKey, setClaimableBalances, setLoading, showToast, trackFailedSubmit },
   balance,
 ) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading(`clawback-${balance.id}`);
   try {
     await clawbackClaimableBalanceWithFreighter(publicKey, balance.id);
     const next = await getSponsoredClaimableBalances(publicKey).catch(() => []);
     setClaimableBalances(next);
-    showToast(`${balance.code} claimable balance clawed back.`);
+    showToast(messageRef("activity.codeClaimableBalanceClawedBack", { code: String(balance.code) }));
   } catch (err) {
     trackFailedSubmit("clawbackClaimableBalance", err);
-    showToast(err.message || "Clawback failed.", "error");
+    showToast(err?.message ? err : messageRef("activity.clawbackFailed"), "error");
   } finally {
     setLoading("");
   }
@@ -37,7 +38,7 @@ export async function handleClaimClaimable(
   },
   balance,
 ) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading(`claimable-${balance.id}`);
   try {
     const result = await claimClaimableBalanceWithFreighter(
@@ -56,12 +57,12 @@ export async function handleClaimClaimable(
       /* balances refresh separately */
     }
     showToast(
-      `Claimable balance claimed · ${result.hash.slice(0, 12)}…`,
+      messageRef("activity.claimableBalanceClaimedValue1", { value1: String(result.hash.slice(0, 12)) }),
       "success",
       explorerTxUrl(result.hash),
     );
   } catch (err) {
-    showToast(err.message || "Could not claim balance.", "error");
+    showToast(err?.message ? err : messageRef("activity.claimFailed"), "error");
   } finally {
     setLoading("");
   }
@@ -83,9 +84,9 @@ export async function handleTrust(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (!trustForm.issuer) {
-    return showToast("Issuer is required.", "error");
+    return showToast(messageRef("activity.issuerRequired"), "error");
   }
   let code;
   try {
@@ -111,7 +112,7 @@ export async function handleTrust(
       issuer: "",
       limit: "1000000",
     });
-    showToast(`Trustline for ${code} submitted.`);
+    showToast(messageRef("activity.trustlineForCodeSubmitted", { code: String(code) }));
     startTxWatch(result.hash);
   } catch (err) {
     await handleSubmitFailure(err, err.message || "Change trust failed.");
@@ -134,19 +135,19 @@ export async function handleChangeLimit(
   },
   asset,
 ) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   const newLimit = limitChangeForm[asset.key];
   if (!newLimit || newLimit.trim() === "") {
-    return showToast("Enter a new limit.", "error");
+    return showToast(messageRef("activity.chooseNewLimit"), "error");
   }
   const limitNum = parseFloat(newLimit);
   if (Number.isNaN(limitNum) || limitNum < 0) {
-    return showToast("Limit must be a non-negative number.", "error");
+    return showToast(messageRef("activity.negativeLimit"), "error");
   }
   const balance = parseFloat(asset.balance);
   if (limitNum < balance) {
     return showToast(
-      `Limit (${newLimit}) cannot be below current balance (${asset.balance}).`,
+      messageRef("activity.limitNewLimitCannotBeBelowCurrentBalanceBalance", { newLimit: String(newLimit), balance: String(asset.balance) }),
       "error",
     );
   }
@@ -164,13 +165,13 @@ export async function handleChangeLimit(
       ...limitChangeForm,
       [asset.key]: "",
     });
-    showToast(`${asset.code} trustline limit updated to ${newLimit}.`);
+    showToast(messageRef("activity.codeTrustlineLimitUpdatedToNewLimit", { code: String(asset.code), newLimit: String(newLimit) }));
     trackSubmission(result.hash, "changeLimit");
     startTxWatch(result.hash);
   } catch (err) {
     trackFailedSubmit("changeTrust", err);
     showToast(
-      err.message || `Could not change ${asset.code} trustline limit.`,
+      (err.message ? err : messageRef("activity.couldNotChangeCodeTrustlineLimit", { code: String(asset.code) })),
       "error",
     );
   } finally {
@@ -190,10 +191,10 @@ export async function handleRemoveTrust(
   },
   asset,
 ) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   if (parseFloat(asset.balance) > 0) {
     return showToast(
-      `${asset.code} still holds a balance. Move it to 0 before removing the trustline.`,
+      messageRef("activity.codeStillHoldsABalanceMoveItTo0BeforeRemoving", { code: String(asset.code) }),
       "error",
     );
   }
@@ -208,7 +209,7 @@ export async function handleRemoveTrust(
     );
     const next = await getAccountBalances(publicKey);
     setBalances(next);
-    showToast(`${asset.code} trustline removed.`);
+    showToast(messageRef("activity.codeTrustlineRemoved", { code: String(asset.code) }));
     trackSubmission(result.hash, "removeTrust");
     startTxWatch(result.hash);
   } catch (err) {
@@ -231,7 +232,7 @@ export async function handleRevokeSponsorship(
   },
   asset,
 ) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading(`revoke-${asset.key}`);
   try {
     await revokeTrustlineSponsorshipWithFreighter(
@@ -241,20 +242,20 @@ export async function handleRevokeSponsorship(
       asset.holder,
     );
     setSponsoredTrustlineRefresh((refresh) => refresh + 1);
-    showToast(`${asset.code} sponsorship revoked.`);
+    showToast(messageRef("activity.codeSponsorshipRevoked", { code: String(asset.code) }));
     try {
       const next = await getAccountBalances(publicKey);
       setBalances(next);
     } catch (refreshError) {
       showToast(
-        `Sponsorship was revoked, but balances could not be refreshed: ${refreshError.message || "unknown error"}`,
+        messageRef("activity.sponsorshipWasRevokedButBalancesCouldNotBeRefreshedValue1", { value1: String(refreshError.message || "unknown error") }),
         "error",
       );
     }
   } catch (err) {
     trackFailedSubmit("revokeSponsorship", err);
     showToast(
-      err.message || `Could not revoke the ${asset.code} sponsorship.`,
+      (err.message ? err : messageRef("activity.couldNotRevokeTheCodeSponsorship", { code: String(asset.code) })),
       "error",
     );
   } finally {

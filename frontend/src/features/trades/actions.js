@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 export async function handleTrades({
   loadTrades,
   publicKey,
@@ -6,14 +7,14 @@ export async function handleTrades({
   setTradesNextCursor,
   showToast,
 }) {
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading("trades");
   try {
     await loadTrades();
   } catch (err) {
     setTrades([]);
     setTradesNextCursor(null);
-    showToast(err.message || "Could not load trades.", "error");
+    showToast((err.message ? err : messageRef("activity.couldNotLoadTrades")), "error");
   } finally {
     setLoading("");
   }
@@ -30,7 +31,7 @@ export async function handleLoadMoreTrades({
   try {
     await loadTrades(tradesNextCursor);
   } catch (err) {
-    showToast(err.message || "Could not load more trades.", "error");
+    showToast((err.message ? err : messageRef("activity.couldNotLoadMoreTrades")), "error");
   } finally {
     setLoading("");
   }

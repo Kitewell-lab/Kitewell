@@ -1,9 +1,10 @@
+import { AppError } from "./i18n/core.js";
 const STROOPS_PER_XLM = 10_000_000n;
 
 function integerValue(value, label) {
   const text = String(value ?? "").trim();
   if (!/^\d+$/.test(text)) {
-    throw new Error(`${label} must be a non-negative integer.`);
+    throw new AppError("LABEL_MUST_BE_A_NON_NEGATIVE_INTEGER", { label: String(label) });
   }
   return BigInt(text);
 }
@@ -11,7 +12,7 @@ function integerValue(value, label) {
 export function parseXlmToStroops(value, label = "Amount") {
   const text = String(value ?? "").trim();
   if (!/^\d+(\.\d{1,7})?$/.test(text)) {
-    throw new Error(`${label} must be a non-negative number with up to 7 decimals.`);
+    throw new AppError("LABEL_MUST_BE_A_NON_NEGATIVE_NUMBER_WITH_UP_TO_7", { label: String(label) });
   }
 
   const [whole, fraction = ""] = text.split(".");

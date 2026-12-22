@@ -1,3 +1,5 @@
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
+import { AppError } from "./i18n/core.js";
 import { persistentStore } from "./persistentStore.js";
 import { createSubmitGuard } from "./submitGuard.js";
 import { loadFeeSetting, saveFeeSetting } from "./feeSetting.js";
@@ -219,11 +221,11 @@ const MEMO_FIELDS = {
 function validatePositivePrice(value, label) {
   const text = String(value ?? "").trim();
   if (!/^\d+(?:\.\d+)?$/.test(text)) {
-    throw new Error(`${label} must be a positive decimal.`);
+    throw new AppError("LABEL_MUST_BE_A_POSITIVE_DECIMAL", { label: String(label) });
   }
   const price = Number(text);
   if (!Number.isFinite(price) || price <= 0) {
-    throw new Error(`${label} must be greater than zero.`);
+    throw new AppError("LABEL_MUST_BE_GREATER_THAN_ZERO", { label: String(label) });
   }
   return text;
 }
@@ -233,25 +235,23 @@ function DecodedEnvelope({ decoded }) {
   return (
     <div className="inspect-result">
       <div className="info-box">
-        <span className="eyebrow">Decoded on</span>
+        <span className="eyebrow"><LocalizedMessage id="ui.decodedOn" /></span>
         <code>{networkLabel || "Selected network"}</code>
       </div>
       {decoded.isFeeBump && (
         <div className="info-box">
-          <span className="eyebrow">Fee-bump · fee source</span>
+          <span className="eyebrow"><LocalizedMessage id="ui.feeBumpFeeSource" /></span>
           <code>{decoded.feeSource}</code>
           <p
             className="muted"
             style={{
               marginTop: 6,
             }}
-          >
-            Outer fee: {decoded.fee} stroops
-          </p>
+          ><LocalizedMessage id="ui.outerFee" />{" "}{decoded.fee}{" "}<LocalizedMessage id="ui.stroops" /></p>
         </div>
       )}
       <div className="subhead">
-        {decoded.isFeeBump ? "Inner transaction" : "Transaction"}
+        {decoded.isFeeBump ? <LocalizedMessage id="ui.innerTransaction" /> : <LocalizedMessage id="ui.transaction" />}
       </div>
       <TransactionDetails transaction={transaction} />
     </div>
@@ -269,31 +269,30 @@ function TransactionDetails({ transaction }) {
       <div className="info-box">
         <div className="metadata-grid">
           <div>
-            <span className="metadata-label">Source</span>
+            <span className="metadata-label"><LocalizedMessage id="ui.source" /></span>
             <span className="metadata-value">{transaction.source}</span>
           </div>
           <div>
-            <span className="metadata-label">Fee</span>
-            <span className="metadata-value">{transaction.fee} stroops</span>
+            <span className="metadata-label"><LocalizedMessage id="ui.fee" /></span>
+            <span className="metadata-value">{transaction.fee}{" "}<LocalizedMessage id="ui.stroops" /></span>
           </div>
           <div>
-            <span className="metadata-label">Sequence</span>
+            <span className="metadata-label"><LocalizedMessage id="ui.sequence2" /></span>
             <span className="metadata-value">{transaction.sequence}</span>
           </div>
           <div>
-            <span className="metadata-label">Memo</span>
+            <span className="metadata-label"><LocalizedMessage id="ui.memo" /></span>
             <span className="metadata-value">{memo}</span>
           </div>
           <div>
-            <span className="metadata-label">Time bounds</span>
+            <span className="metadata-label"><LocalizedMessage id="ui.timeBounds" /></span>
             <span className="metadata-value">{timeBounds}</span>
           </div>
         </div>
       </div>
       {transaction.operations.map((operation) => (
         <div className="info-box" key={operation.index}>
-          <span className="eyebrow">
-            Operation {operation.index + 1} · {operation.type}
+          <span className="eyebrow"><LocalizedMessage id="ui.operation" />{" "}{operation.index + 1} · {operation.type}
           </span>
           <div className="metadata-grid">
             {operation.fields.map((field) => (

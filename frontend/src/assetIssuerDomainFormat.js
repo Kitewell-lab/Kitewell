@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 /**
  * Asset issuer display formatter.
  *
@@ -70,7 +71,7 @@ function normalizeLength(value, name, fallback) {
   if (value === undefined) return fallback;
 
   if (!Number.isInteger(value) || value < 0) {
-    throw new Error(`${name} must be a non-negative integer.`);
+    throw new AppError("NAME_MUST_BE_A_NON_NEGATIVE_INTEGER", { name: String(name) });
   }
 
   return value;
@@ -99,7 +100,7 @@ function resolveLengths(options = {}) {
   );
 
   if (prefixLength + suffixLength === 0) {
-    throw new Error("prefixLength and suffixLength cannot both be 0.");
+    throw new AppError("PREFIXLENGTH_AND_SUFFIXLENGTH_CANNOT_BOTH_BE_0");
   }
 
   return { prefixLength, suffixLength };
@@ -116,7 +117,7 @@ function resolveLengths(options = {}) {
  */
 function normalizeAssetCode(code) {
   if (code === undefined || code === null) {
-    throw new Error("Asset code is required.");
+    throw new AppError("ASSET_CODE_IS_REQUIRED");
   }
 
   if (typeof code !== "string") {
@@ -125,14 +126,12 @@ function normalizeAssetCode(code) {
 
   const trimmed = code.trim();
   if (!trimmed) {
-    throw new Error("Asset code is required.");
+    throw new AppError("ASSET_CODE_IS_REQUIRED");
   }
 
   const upper = trimmed.toUpperCase();
   if (!ASSET_CODE.test(upper)) {
-    throw new Error(
-      `Asset code must be 1–${MAX_ASSET_CODE_LENGTH} alphanumeric characters (A–Z, 0–9).`
-    );
+    throw new AppError("ASSET_CODE_MUST_BE_1_MAX_ASSET_CODE_LENGTH_ALPHANUMERIC_CHARACTERS", { MAX_ASSET_CODE_LENGTH: String(MAX_ASSET_CODE_LENGTH) });
   }
 
   return upper;
@@ -150,7 +149,7 @@ function normalizeAssetCode(code) {
  */
 function normalizeIssuer(issuer) {
   if (issuer === undefined || issuer === null) {
-    throw new Error("Asset issuer is required.");
+    throw new AppError("ASSET_ISSUER_IS_REQUIRED");
   }
 
   if (typeof issuer !== "string") {
@@ -159,11 +158,11 @@ function normalizeIssuer(issuer) {
 
   const trimmed = issuer.trim();
   if (!trimmed) {
-    throw new Error("Asset issuer is required.");
+    throw new AppError("ASSET_ISSUER_IS_REQUIRED");
   }
 
   if (!STELLAR_PUBLIC_KEY.test(trimmed)) {
-    throw new Error("Asset issuer must be a valid Stellar public key (G…).");
+    throw new AppError("ASSET_ISSUER_MUST_BE_A_VALID_STELLAR_PUBLIC_KEY_G");
   }
 
   return trimmed;
@@ -189,25 +188,23 @@ function normalizeDomain(domain) {
   if (!value) return null;
 
   if (value.length > MAX_DOMAIN_LENGTH) {
-    throw new Error(
-      `Asset home domain cannot exceed ${MAX_DOMAIN_LENGTH} characters.`
-    );
+    throw new AppError("ASSET_HOME_DOMAIN_CANNOT_EXCEED_MAX_DOMAIN_LENGTH_CHARACTERS", { MAX_DOMAIN_LENGTH: String(MAX_DOMAIN_LENGTH) });
   }
 
   const labels = value.split(".");
   if (labels.length < 2) {
-    throw new Error("Asset home domain must include a top-level domain.");
+    throw new AppError("ASSET_HOME_DOMAIN_MUST_INCLUDE_A_TOP_LEVEL_DOMAIN");
   }
 
   for (const label of labels) {
     if (!DOMAIN_LABEL.test(label)) {
-      throw new Error("Asset home domain contains an invalid label.");
+      throw new AppError("ASSET_HOME_DOMAIN_CONTAINS_AN_INVALID_LABEL");
     }
   }
 
   const tld = labels[labels.length - 1];
   if (!/[a-z]/.test(tld)) {
-    throw new Error("Asset home domain must end with a valid top-level domain.");
+    throw new AppError("ASSET_HOME_DOMAIN_MUST_END_WITH_A_VALID_TOP_LEVEL_DOMAIN");
   }
 
   return value;

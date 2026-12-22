@@ -1,3 +1,4 @@
+import { messageRef } from "../../i18n/core.js";
 import {
   sendSacTransferWithFreighter,
   explorerTxUrl,
@@ -19,11 +20,11 @@ export async function handleSacTransfer(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   const asset = balances.find((b) => b.key === sacForm.assetKey && !b.isNative);
-  if (!asset) return showToast("Choose a credit asset you hold.", "error");
+  if (!asset) return showToast(messageRef("activity.chooseACreditAssetYouHold"), "error");
   if (!sacForm.destination || !sacForm.amount) {
-    return showToast("Destination and amount are required.", "error");
+    return showToast(messageRef("activity.destinationAndAmountAreRequired"), "error");
   }
   setLoading("sac");
   try {
@@ -39,7 +40,7 @@ export async function handleSacTransfer(
       availableBalance: asset.balance,
     });
     showToast(
-      `SAC transfer submitted · ${result.hash.slice(0, 12)}…`,
+      messageRef("activity.sacTransferSubmittedValue1", { value1: String(result.hash.slice(0, 12)) }),
       "success",
       explorerTxUrl(result.hash),
     );
@@ -67,7 +68,7 @@ export function handleInspectInnerEnvelope({
     setFeeBumpResult(null);
   } catch (err) {
     setInnerEnvelopeInfo(null);
-    showToast(err.message || "Invalid inner envelope.", "error");
+    showToast((err.message ? err : messageRef("activity.invalidInnerEnvelope")), "error");
   }
 }
 export async function handleFeeBump(
@@ -82,7 +83,7 @@ export async function handleFeeBump(
   e,
 ) {
   e.preventDefault();
-  if (!publicKey) return showToast("Connect Freighter first.", "error");
+  if (!publicKey) return showToast(messageRef("shell.connectFirst"), "error");
   setLoading("fee-bump");
   try {
     const result = await feeBumpInnerEnvelopeWithFreighter(
@@ -92,7 +93,7 @@ export async function handleFeeBump(
     );
     setFeeBumpResult(result);
     showToast(
-      `Fee-bump submitted · ${result.hash.slice(0, 12)}…`,
+      messageRef("activity.feeBumpSubmittedValue1", { value1: String(result.hash.slice(0, 12)) }),
       "success",
       explorerTxUrl(result.hash),
     );

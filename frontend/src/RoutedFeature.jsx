@@ -1,3 +1,4 @@
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { lazy, memo, Suspense, useLayoutEffect, useMemo, useRef } from "react";
 import { FeatureBoundary } from "./FeatureBoundary.jsx";
 
@@ -415,9 +416,7 @@ export function RoutedFeature({ tab, model }) {
     <FeatureBoundary key={tab}>
       <Suspense
         fallback={
-          <p className="muted" role="status">
-            Loading section…
-          </p>
+          <p className="muted" role="status"><LocalizedMessage id="ui.loadingSection" /></p>
         }
       >
         <Feature {...props} />

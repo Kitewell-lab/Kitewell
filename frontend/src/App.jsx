@@ -1,3 +1,6 @@
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
+import { useLocale } from "./i18n/localeContext.js";
+import { LOCALES, messageRef } from "./i18n/core.js";
 import {
   KitewellMark,
   Spinner,
@@ -21,6 +24,8 @@ export default function App() {
   );
 }
 function AppShell() {
+  const { locale, setLocale, t, display, amount } = useLocale();
+  const translateTab = (label) => t(`navigation.${tabSlug(label)}`);
   const model = useKitewellModel();
   const {
     activateTab,
@@ -58,7 +63,7 @@ function AppShell() {
           aria-live={toast.type === "error" ? "assertive" : "polite"}
           aria-atomic="true"
         >
-          <span>{toast.message}</span>
+          <span>{display(toast.message)}</span>
           {toast.explorerUrl && (
             <a
               className="toast__link"
@@ -66,7 +71,7 @@ function AppShell() {
               target="_blank"
               rel="noreferrer"
             >
-              View on explorer ↗
+              {t("shell.viewExplorer")}
             </a>
           )}
         </div>
@@ -78,18 +83,24 @@ function AppShell() {
           <div className="header__titles">
             <span className="header__name">Kitewell</span>
             <span className="header__tag">
-              Stellar {activeNetwork.label} lab
+              {t("shell.labNetwork", { network: activeNetwork.label })}
             </span>
           </div>
         </div>
+        <label className="locale-setting">
+          <span className="eyebrow">{t("shell.language")}</span>
+          <select className="input input--compact" value={locale} onChange={(event) => setLocale(event.target.value)}>
+            {Object.entries(LOCALES).map(([id, { name }]) => <option key={id} value={id} lang={id}>{name}</option>)}
+          </select>
+        </label>
         <div className="network">
-          <span className="eyebrow">Network</span>
+          <span className="eyebrow">{t("shell.network")}</span>
           <select
             id="network-select"
             className="input input--compact"
             value={networkId}
             onChange={(e) => handleNetworkChange(e.target.value)}
-            aria-label="Stellar network"
+            aria-label={t("shell.stellarNetwork")}
           >
             {getAvailableNetworks().map((network) => (
               <option key={network.id} value={network.id}>
@@ -98,12 +109,12 @@ function AppShell() {
             ))}
           </select>
           <details className="network__custom">
-            <summary>Custom network</summary>
+            <summary>{t("shell.customNetwork")}</summary>
             <form className="form" onSubmit={handleSaveCustomNetwork}>
               <input
                 className="input input--compact"
-                aria-label="Custom network name"
-                placeholder="Network name"
+                aria-label={t("shell.customNetworkName")}
+                placeholder={t("shell.networkName")}
                 value={customNetworkForm.name}
                 onChange={(event) =>
                   setCustomNetworkForm((current) => ({
@@ -115,7 +126,7 @@ function AppShell() {
               />
               <input
                 className="input input--compact"
-                aria-label="Custom Horizon URL"
+                aria-label={t("shell.customHorizonUrl")}
                 placeholder="https://horizon.example"
                 value={customNetworkForm.horizonUrl}
                 onChange={(event) =>
@@ -128,7 +139,7 @@ function AppShell() {
               />
               <input
                 className="input input--compact"
-                aria-label="Custom RPC URL"
+                aria-label={t("shell.customRpcUrl")}
                 placeholder="https://rpc.example"
                 value={customNetworkForm.rpcUrl}
                 onChange={(event) =>
@@ -141,8 +152,8 @@ function AppShell() {
               />
               <input
                 className="input input--compact"
-                aria-label="Custom network passphrase"
-                placeholder="Network passphrase"
+                aria-label={t("shell.customNetworkPassphrase")}
+                placeholder={t("shell.networkPassphrase")}
                 value={customNetworkForm.passphrase}
                 onChange={(event) =>
                   setCustomNetworkForm((current) => ({
@@ -159,8 +170,8 @@ function AppShell() {
                   disabled={customNetworkChecking}
                 >
                   {customNetworkChecking
-                    ? "Checking Horizon…"
-                    : "Save custom network"}
+                    ? t("shell.checkingHorizon")
+                    : t("shell.saveCustomNetwork")}
                 </button>
                 {getAvailableNetworks().some(
                   (network) => network.id === "CUSTOM",
@@ -170,7 +181,7 @@ function AppShell() {
                     type="button"
                     onClick={handleRemoveCustomNetwork}
                   >
-                    Remove
+                    {t("shell.remove")}
                   </button>
                 )}
               </div>
@@ -185,27 +196,25 @@ function AppShell() {
             <>
               <div className="hero-card__status">
                 <span className="status-dot" />
-                Connected via Freighter
+                {t("shell.connected")}
               </div>
               {horizonNotice && (
                 <p className="muted" role="status">
-                  {horizonNotice}
+                  {display(horizonNotice)}
                 </p>
               )}
               <div className="hero-card__balance">
-                <span className="eyebrow">XLM balance</span>
+                <span className="eyebrow">{t("shell.xlmBalance")}</span>
                 <span className="hero-card__amount">
                   {xlmBalance !== null
-                    ? `${parseFloat(xlmBalance).toLocaleString(undefined, {
-                        maximumFractionDigits: 7,
-                      })} XLM`
+                    ? <bdi dir="ltr">{amount(xlmBalance)} XLM</bdi>
                     : "—"}
                   <button
                     className="icon-btn"
                     onClick={refreshBalances}
                     disabled={loading === "balance"}
-                    title="Refresh balances"
-                    aria-label="Refresh balances"
+                    title={t("shell.refreshBalances")}
+                    aria-label={t("shell.refreshBalances")}
                     type="button"
                   >
                     {loading === "balance" ? <Spinner size={14} /> : "↻"}
@@ -213,17 +222,17 @@ function AppShell() {
                 </span>
               </div>
               <div className="hero-card__key">
-                <span className="eyebrow">Public key</span>
+                <span className="eyebrow">{t("shell.publicKey")}</span>
                 <code>{shortenAddress(publicKey)}</code>
                 <button
                   className="icon-btn"
                   type="button"
                   onClick={() => {
                     navigator.clipboard.writeText(publicKey);
-                    showToast("Address copied.");
+                    showToast(messageRef("shell.addressCopied"));
                   }}
-                  title="Copy public key"
-                  aria-label="Copy public key"
+                  title={t("shell.copyPublicKey")}
+                  aria-label={t("shell.copyPublicKey")}
                 >
                   ⎘
                 </button>
@@ -233,7 +242,7 @@ function AppShell() {
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Explorer ↗
+                  {t("shell.explorer")}
                 </a>
               </div>
               {qrCodeDataUrl && (
@@ -241,10 +250,10 @@ function AppShell() {
                   <img
                     className="qr-code-panel__image"
                     src={qrCodeDataUrl}
-                    alt="QR code for the connected public address"
+                    alt={t("shell.accountQr")}
                   />
                   <p className="muted qr-code-panel__hint">
-                    Scan to copy the connected public address.
+                    {t("shell.scanToCopy")}
                   </p>
                 </div>
               )}
@@ -255,10 +264,7 @@ function AppShell() {
                     .slice(0, 6)
                     .map((b) => (
                       <span key={b.key} className="chip">
-                        {parseFloat(b.balance).toLocaleString(undefined, {
-                          maximumFractionDigits: 4,
-                        })}{" "}
-                        {b.code}
+                        <bdi dir="ltr">{amount(b.balance)} {b.code}</bdi>
                       </span>
                     ))}
                 </div>
@@ -266,9 +272,9 @@ function AppShell() {
             </>
           ) : (
             <div className="hero-card__empty">
-              <p className="hero-card__lead">No wallet connected</p>
+              <p className="hero-card__lead">{t("shell.walletDisconnected")}</p>
               <p className="muted">
-                Connect Freighter to fund, trust assets, and send Testnet XLM.
+                {t("shell.walletHelp")}
               </p>
             </div>
           )}
@@ -286,10 +292,10 @@ function AppShell() {
               })
             }
           >
-            Export submitted transactions
+            {t("shell.exportSubmitted")}
           </button>
         )}
-        <nav className="tabs" aria-label="Lab sections" role="tablist">
+        <nav className="tabs" aria-label={t("shell.labSections")} role="tablist">
           {TABS.map((t, index) => {
             const isActive = activeTab === t;
             const tabId = `tab-${tabSlug(t)}`;
@@ -309,7 +315,7 @@ function AppShell() {
                 onClick={() => activateTab(t)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
               >
-                {t}
+                {translateTab(t)}
               </button>
             );
           })}
@@ -327,14 +333,12 @@ function AppShell() {
       </main>
 
       <footer className="footer">
-        <strong>Kitewell</strong> · Stellar {activeNetwork.label} · Freighter ·{" "}
+        <strong>Kitewell</strong>{" "}<LocalizedMessage id="ui.stellar" />{" "}{activeNetwork.label}{" "}<LocalizedMessage id="ui.freighter" />{" "}
         <a
           href="https://github.com/Kitewell-lab/Kitewell"
           target="_blank"
           rel="noreferrer"
-        >
-          GitHub
-        </a>
+        ><LocalizedMessage id="ui.github" /></a>
       </footer>
     </div>
   );

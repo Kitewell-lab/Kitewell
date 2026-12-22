@@ -1,3 +1,5 @@
+import { useLocale } from "./i18n/localeContext.js";
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { useEffect, useRef, useState } from "react";
 import { getTransactionByHash, explorerTxUrl } from "./stellar";
 
@@ -19,29 +21,27 @@ export function TransactionHashDetails({ transaction, operations }) {
   return (
     <div className="section" aria-live="polite">
       <div className="info-box">
-        <span className="eyebrow">Transaction</span>
+        <span className="eyebrow"><LocalizedMessage id="ui.transaction" /></span>
         <div className="metadata-grid">
           <div>
-            <span className="metadata-label">Hash</span>
+            <span className="metadata-label"><LocalizedMessage id="ui.hash" /></span>
             <span className="metadata-value">{transaction.hash}</span>
           </div>
           <div>
-            <span className="metadata-label">Result</span>
-            <span className="metadata-value">{transaction.successful ? "Success" : "Failed"}</span>
+            <span className="metadata-label"><LocalizedMessage id="ui.result" /></span>
+            <span className="metadata-value">{transaction.successful ? <LocalizedMessage id="ui.success" /> : <LocalizedMessage id="ui.failed" />}</span>
           </div>
           <div>
-            <span className="metadata-label">Fee charged</span>
-            <span className="metadata-value">{transaction.fee_charged} stroops</span>
+            <span className="metadata-label"><LocalizedMessage id="ui.feeCharged" /></span>
+            <span className="metadata-value">{transaction.fee_charged}{" "}<LocalizedMessage id="ui.stroops" /></span>
           </div>
         </div>
-        <a href={explorerTxUrl(transaction.hash)} target="_blank" rel="noreferrer">
-          View on StellarExpert ↗
-        </a>
+        <a href={explorerTxUrl(transaction.hash)} target="_blank" rel="noreferrer"><LocalizedMessage id="ui.viewOnStellarExpert" /></a>
       </div>
-      <h3>Operations</h3>
+      <h3><LocalizedMessage id="ui.operations" /></h3>
       {operations.map((operation, index) => (
         <div className="info-box" key={operation.id ?? index}>
-          <span className="eyebrow">Operation {index + 1} · {operation.type}</span>
+          <span className="eyebrow"><LocalizedMessage id="ui.operation" />{" "}{index + 1} · {operation.type}</span>
           <div className="metadata-grid">
             {OPERATION_FIELDS.filter(([key]) => operation[key] != null).map(([key, label]) => (
               <div key={key}>
@@ -66,6 +66,7 @@ export function TransactionHashOutcome({ result, error }) {
 }
 
 export default function TransactionHashLookup() {
+  const { t: localizedText } = useLocale();
   const [hash, setHash] = useState("");
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -94,21 +95,21 @@ export default function TransactionHashLookup() {
 
   return (
     <div className="section">
-      <h3>Load a transaction by hash</h3>
-      <p className="muted">Read one transaction from Horizon on the selected network. No wallet or signing is needed.</p>
+      <h3><LocalizedMessage id="ui.loadATransactionByHash" /></h3>
+      <p className="muted"><LocalizedMessage id="ui.readOneTransactionFromHorizonOnTheSelectedNetworkNoWallet" /></p>
       <form className="form" onSubmit={load}>
-        <label className="label" htmlFor="lookup-transaction-hash">Transaction hash</label>
+        <label className="label" htmlFor="lookup-transaction-hash"><LocalizedMessage id="ui.transactionHash" /></label>
         <input
           id="lookup-transaction-hash"
           className="input"
           type="text"
           value={hash}
           onChange={(event) => setHash(event.target.value)}
-          placeholder="64 hexadecimal characters"
+          placeholder={localizedText("ui.64HexadecimalCharacters")}
           spellCheck={false}
         />
         <button className="btn btn--primary" type="submit" disabled={loading}>
-          {loading ? "Loading…" : "Load transaction"}
+          {loading ? <LocalizedMessage id="activity.loading" /> : <LocalizedMessage id="ui.loadTransaction" />}
         </button>
       </form>
       <TransactionHashOutcome result={result} error={error} />

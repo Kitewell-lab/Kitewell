@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { useEffect, useEffectEvent } from "react";
 import {
   Spinner,
@@ -24,6 +26,7 @@ export default function WalletView({
   setMergeForm,
   sponsorshipsError,
 }) {
+  const { t: localizedText } = useLocale();
   const enter = useEffectEvent(() => {
     if (publicKey) refreshBalances();
   });
@@ -33,30 +36,23 @@ export default function WalletView({
   return (
     <>
       <div className="section">
-        <h2>Connect wallet</h2>
+        <h2><LocalizedMessage id="ui.connectWallet" /></h2>
         {freighterInstalled === false && (
           <div className="info-box info-box--warning">
-            <span className="eyebrow">Freighter not detected</span>
-            <p className="muted">
-              Install the{" "}
+            <span className="eyebrow"><LocalizedMessage id="ui.freighterNotDetected" /></span>
+            <p className="muted"><LocalizedMessage id="ui.installThe" />{" "}
               <a
                 href="https://www.freighter.app/"
                 target="_blank"
                 rel="noreferrer"
-              >
-                Freighter extension
-              </a>{" "}
-              and switch it to <strong>Testnet</strong>.
+              ><LocalizedMessage id="ui.freighterExtension" /></a>{" "}<LocalizedMessage id="ui.andSwitchItTo" />{" "}<strong><LocalizedMessage id="ui.testnet" /></strong>.
             </p>
           </div>
         )}
         {requireWallet ? (
           <>
-            <p className="muted">
-              Kitewell requests access with Freighter&apos;s{" "}
-              <code>setAllowed</code> / <code>getAddress</code> APIs. Keys never
-              leave the extension.
-            </p>
+            <p className="muted"><LocalizedMessage id="ui.kitewellRequestsAccessWithFreighterS" />{" "}
+              <code><LocalizedMessage id="ui.setallowed" /></code> / <code><LocalizedMessage id="ui.getaddress" /></code>{" "}<LocalizedMessage id="ui.apisKeysNeverLeaveTheExtension" /></p>
             <button
               className="btn btn--primary"
               type="button"
@@ -65,52 +61,49 @@ export default function WalletView({
             >
               {loading === "connect" ? (
                 <>
-                  <Spinner /> Connecting…
-                </>
+                  <Spinner />{" "}<LocalizedMessage id="ui.connecting" /></>
               ) : (
-                "Connect Freighter"
+                <LocalizedMessage id="ui.connectFreighter" />
               )}
             </button>
           </>
         ) : (
           <>
             <div className="info-box">
-              <span className="eyebrow">Connected address</span>
+              <span className="eyebrow"><LocalizedMessage id="ui.connectedAddress" /></span>
               <code>{publicKey}</code>
             </div>
             {accountDetails && (
               <div className="info-box">
-                <span className="eyebrow">Account metadata</span>
+                <span className="eyebrow"><LocalizedMessage id="ui.accountMetadata" /></span>
                 <div className="metadata-grid">
                   <div>
-                    <span className="metadata-label">Sequence</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.sequence2" /></span>
                     <span className="metadata-value">
                       {accountDetails.sequence}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">Subentries</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.subentries" /></span>
                     <span className="metadata-value">
                       {accountDetails.subentryCount}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">Last modified ledger</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.lastModifiedLedger" /></span>
                     <span className="metadata-value">
                       {accountDetails.ledgerStatus?.lastModifiedLedger ??
                         "Unknown"}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">
-                      Latest Horizon ledger
-                    </span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.latestHorizonLedger" /></span>
                     <span className="metadata-value">
                       {accountDetails.ledgerStatus?.latestLedger ?? "Unknown"}
                     </span>
                   </div>
                   <div>
-                    <span className="metadata-label">Thresholds</span>
+                    <span className="metadata-label"><LocalizedMessage id="ui.thresholds" /></span>
                     <span className="metadata-value">
                       {accountDetails.thresholds?.low_threshold ?? "—"},{" "}
                       {accountDetails.thresholds?.med_threshold ?? "—"},{" "}
@@ -124,7 +117,7 @@ export default function WalletView({
                     marginTop: 12,
                   }}
                 >
-                  <span className="metadata-label">Data entries</span>
+                  <span className="metadata-label"><LocalizedMessage id="ui.dataEntries" /></span>
                   {accountDetails.dataEntries?.length > 0 ? (
                     accountDetails.dataEntries.map((entry) => {
                       const isBinary = isBinaryDataValue(entry.value);
@@ -146,9 +139,7 @@ export default function WalletView({
                             }}
                           >
                             {isBinary && (
-                              <span className="data-entry-binary">
-                                Binary (hex)
-                              </span>
+                              <span className="data-entry-binary"><LocalizedMessage id="ui.binaryHex" /></span>
                             )}
                             {text}
                             {text && (
@@ -156,9 +147,7 @@ export default function WalletView({
                                 type="button"
                                 className="btn btn--ghost btn--sm"
                                 onClick={() => copyDataValue(entry.value)}
-                              >
-                                Copy
-                              </button>
+                              ><LocalizedMessage id="ui.copy" /></button>
                             )}
                           </span>
                         </div>
@@ -170,9 +159,7 @@ export default function WalletView({
                       style={{
                         width: "60%",
                       }}
-                    >
-                      No data entries
-                    </span>
+                    ><LocalizedMessage id="ui.noDataEntries" /></span>
                   )}
                 </div>
                 <p
@@ -194,9 +181,7 @@ export default function WalletView({
                     marginTop: 8,
                     display: "inline-block",
                   }}
-                >
-                  StellarExpert ↗
-                </a>
+                ><LocalizedMessage id="ui.stellarexpert" /></a>
               </div>
             )}
             <div className="section__row">
@@ -204,22 +189,19 @@ export default function WalletView({
                 className="btn btn--secondary"
                 type="button"
                 onClick={handleDisconnect}
-              >
-                Disconnect
-              </button>
+              ><LocalizedMessage id="ui.disconnect" /></button>
               <button
                 className="btn btn--secondary"
                 type="button"
                 onClick={handleDownloadAccountSnapshot}
                 disabled={loading === "snapshot"}
-                title="Download a JSON snapshot of this account"
+                title={localizedText("ui.downloadAJSONSnapshotOfThisAccount")}
               >
                 {loading === "snapshot" ? (
                   <>
-                    <Spinner /> Exporting…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.exporting" /></>
                 ) : (
-                  "Download account JSON"
+                  <LocalizedMessage id="ui.downloadAccountJSON" />
                 )}
               </button>
             </div>
@@ -230,15 +212,11 @@ export default function WalletView({
                 marginTop: 16,
               }}
             >
-              <h3 className="subhead">Merge account</h3>
-              <p className="muted">
-                Send all XLM to another account and close this one. The account
-                can only be merged once it has no trustlines, offers, data
-                entries, or created claimable balances.
-              </p>
+              <h3 className="subhead"><LocalizedMessage id="ui.mergeAccount" /></h3>
+              <p className="muted"><LocalizedMessage id="ui.sendAllXLMToAnotherAccountAndCloseThisOneThe" /></p>
               {mergeBlockers.length > 0 && (
                 <div className="info-box info-box--warning" role="alert">
-                  <span className="eyebrow">Merge blocked</span>
+                  <span className="eyebrow"><LocalizedMessage id="ui.mergeBlocked" /></span>
                   <ul>
                     {mergeBlockers.map((blocker) => (
                       <li key={blocker}>{blocker}</li>
@@ -246,9 +224,7 @@ export default function WalletView({
                   </ul>
                 </div>
               )}
-              <label className="label" htmlFor="merge-destination">
-                Destination public key
-              </label>
+              <label className="label" htmlFor="merge-destination"><LocalizedMessage id="ui.destinationPublicKey" /></label>
               <input
                 id="merge-destination"
                 className="input"
@@ -262,9 +238,7 @@ export default function WalletView({
                 placeholder="G..."
                 required
               />
-              <label className="label" htmlFor="merge-retype">
-                Retype destination public key
-              </label>
+              <label className="label" htmlFor="merge-retype"><LocalizedMessage id="ui.retypeDestinationPublicKey" /></label>
               <input
                 id="merge-retype"
                 className="input"
@@ -285,22 +259,21 @@ export default function WalletView({
               >
                 {loading === "merge" ? (
                   <>
-                    <Spinner /> Merging…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.merging" /></>
                 ) : (
-                  "Merge account"
+                  <LocalizedMessage id="ui.mergeAccount" />
                 )}
               </button>
             </form>
 
             <div className="info-box">
-              <span className="eyebrow">Sponsorships given</span>
+              <span className="eyebrow"><LocalizedMessage id="ui.sponsorshipsGiven" /></span>
               {sponsorshipsError ? (
                 <p className="muted">{sponsorshipsError}</p>
               ) : outgoingSponsorships === null ? (
-                <p className="muted">Reading sponsorships…</p>
+                <p className="muted"><LocalizedMessage id="ui.readingSponsorships" /></p>
               ) : outgoingSponsorships.length === 0 ? (
-                <p className="muted">No outgoing sponsorships.</p>
+                <p className="muted"><LocalizedMessage id="ui.noOutgoingSponsorships" /></p>
               ) : (
                 <ul className="balance-list">
                   {outgoingSponsorships.map((sponsorship) => (
@@ -326,22 +299,19 @@ export default function WalletView({
                 className="btn btn--secondary"
                 type="button"
                 onClick={handleDisconnect}
-              >
-                Disconnect
-              </button>
+              ><LocalizedMessage id="ui.disconnect" /></button>
               <button
                 className="btn btn--secondary"
                 type="button"
                 onClick={handleDownloadAccountSnapshot}
                 disabled={loading === "snapshot"}
-                title="Download a JSON snapshot of this account"
+                title={localizedText("ui.downloadAJSONSnapshotOfThisAccount")}
               >
                 {loading === "snapshot" ? (
                   <>
-                    <Spinner /> Exporting…
-                  </>
+                    <Spinner />{" "}<LocalizedMessage id="ui.exporting" /></>
                 ) : (
-                  "Download account JSON"
+                  <LocalizedMessage id="ui.downloadAccountJSON" />
                 )}
               </button>
             </div>

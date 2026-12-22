@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import { buildAsset } from "./stellar";
 import { getActiveNetwork } from "./network";
 
@@ -74,7 +75,7 @@ async function requestPaths(path, params, horizonUrl) {
   const response = await fetch(`${base}${path}?${query}`);
 
   if (!response.ok) {
-    throw new Error(`Horizon path lookup failed (HTTP ${response.status}).`);
+    throw new AppError("HORIZON_PATH_LOOKUP_FAILED_HTTP_STATUS", { status: String(response.status) });
   }
 
   const body = await response.json();
@@ -174,5 +175,5 @@ export async function fetchPathQuote({
       horizonUrl,
     });
   }
-  throw new Error(`Unsupported path payment mode: ${mode}`);
+  throw new AppError("UNSUPPORTED_PATH_PAYMENT_MODE_MODE", { mode: String(mode) });
 }

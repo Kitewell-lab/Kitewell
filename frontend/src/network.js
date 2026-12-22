@@ -1,3 +1,4 @@
+import { AppError } from "./i18n/core.js";
 import { persistentStore } from "./persistentStore.js";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { fetchHorizonRoot } from "./api";
@@ -119,10 +120,10 @@ function normalizeHttpsUrl(value, field) {
   try {
     url = new URL(String(value || "").trim());
   } catch {
-    throw new Error(`${field} must be a valid HTTPS URL.`);
+    throw new AppError("FIELD_MUST_BE_A_VALID_HTTPS_URL", { field: String(field) });
   }
   if (url.protocol !== "https:") {
-    throw new Error(`${field} must use HTTPS.`);
+    throw new AppError("FIELD_MUST_USE_HTTPS", { field: String(field) });
   }
   return url.toString().replace(/\/$/, "");
 }
@@ -187,7 +188,7 @@ export function isSupportedNetwork(id) {
 /** Switch the active network and persist the preference (best-effort). */
 export function setActiveNetwork(id) {
   if (!isSupportedNetwork(id)) {
-    throw new Error(`Unsupported network: ${id}`);
+    throw new AppError("UNSUPPORTED_NETWORK_ID", { id: String(id) });
   }
 
   activeNetworkId = id;
@@ -200,8 +201,8 @@ export function setActiveNetwork(id) {
 function buildCustomNetwork({ name, horizonUrl, rpcUrl, passphrase }) {
   const label = String(name || "").trim();
   const normalizedPassphrase = String(passphrase || "").trim();
-  if (!label) throw new Error("Custom network name is required.");
-  if (!normalizedPassphrase) throw new Error("Network passphrase is required.");
+  if (!label) throw new AppError("CUSTOM_NETWORK_NAME_IS_REQUIRED");
+  if (!normalizedPassphrase) throw new AppError("NETWORK_PASSPHRASE_IS_REQUIRED");
 
   return {
     id: "CUSTOM",

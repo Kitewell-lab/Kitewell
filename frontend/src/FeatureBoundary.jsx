@@ -1,3 +1,4 @@
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { Component } from "react";
 
 export class FeatureBoundary extends Component {
@@ -11,15 +12,13 @@ export class FeatureBoundary extends Component {
     if (this.state.failed) {
       return (
         <div className="section" role="alert">
-          <h2>This section could not load</h2>
-          <p className="muted">Choose another section or retry.</p>
+          <h2><LocalizedMessage id="ui.thisSectionCouldNotLoad" /></h2>
+          <p className="muted"><LocalizedMessage id="ui.chooseAnotherSectionOrRetry" /></p>
           <button
             className="btn btn--secondary"
             type="button"
             onClick={() => this.setState({ failed: false })}
-          >
-            Retry
-          </button>
+          ><LocalizedMessage id="ui.retry" /></button>
         </div>
       );
     }

@@ -1,3 +1,4 @@
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { Spinner, explorerAccountUrl } from "../../appSupport.jsx";
 export default function FundView({
   activeNetwork,
@@ -15,30 +16,24 @@ export default function FundView({
   return (
     <>
       <div className="section">
-        <h2>Fund with Friendbot</h2>
-        <p className="muted">
-          Activate the account and receive free test XLM. Only available on
-          Testnet.
-        </p>
+        <h2><LocalizedMessage id="ui.fundWithFriendbot" /></h2>
+        <p className="muted"><LocalizedMessage id="ui.activateTheAccountAndReceiveFreeTestXLMOnlyAvailableOn" /></p>
         {!friendbotAvailable && (
           <div className="info-box info-box--warning">
-            <span className="eyebrow">Friendbot unavailable</span>
-            <p className="muted">
-              Friendbot is disabled on {activeNetwork.label}. Switch to Testnet
-              to fund an account here, or fund it through a{" "}
-              {activeNetwork.label} faucet.
-            </p>
+            <span className="eyebrow"><LocalizedMessage id="ui.friendbotUnavailable" /></span>
+            <p className="muted"><LocalizedMessage id="ui.friendbotIsDisabledOn" />{" "}{activeNetwork.label}<LocalizedMessage id="ui.switchToTestnetToFundAnAccountHereOrFundIt" />{" "}
+              {activeNetwork.label}{" "}<LocalizedMessage id="ui.faucet" /></p>
           </div>
         )}
         {publicKey && (
           <div className="info-box">
-            <span className="eyebrow">Funding address</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.fundingAddress" /></span>
             <code>{publicKey}</code>
           </div>
         )}
         {friendbotResult && (
           <div className="info-box" role="status">
-            <span className="eyebrow">Friendbot funding</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.friendbotFunding" /></span>
             <p className="muted">{friendbotResult.message}</p>
             {friendbotResult.hash && (
               <a
@@ -59,21 +54,15 @@ export default function FundView({
         >
           {loading === "fund" ? (
             <>
-              <Spinner /> Funding…
-            </>
+              <Spinner />{" "}<LocalizedMessage id="ui.funding" /></>
           ) : (
-            "Request Friendbot XLM"
+            <LocalizedMessage id="ui.requestFriendbotXLM" />
           )}
         </button>
         <form className="form" onSubmit={handleCreateAccount}>
-          <h3 className="subhead">Create account from this wallet</h3>
-          <p className="muted">
-            Create and fund a new Stellar account using XLM from the connected
-            wallet.
-          </p>
-          <label className="label" htmlFor="create-account-key">
-            New account public key
-          </label>
+          <h3 className="subhead"><LocalizedMessage id="ui.createAccountFromThisWallet" /></h3>
+          <p className="muted"><LocalizedMessage id="ui.createAndFundANewStellarAccountUsingXLMFromThe" /></p>
+          <label className="label" htmlFor="create-account-key"><LocalizedMessage id="ui.newAccountPublicKey" /></label>
           <input
             id="create-account-key"
             className="input"
@@ -87,9 +76,7 @@ export default function FundView({
             placeholder="G..."
             required
           />
-          <label className="label" htmlFor="create-account-balance">
-            Starting XLM balance
-          </label>
+          <label className="label" htmlFor="create-account-balance"><LocalizedMessage id="ui.startingXLMBalance" /></label>
           <input
             id="create-account-balance"
             className="input"
@@ -112,25 +99,22 @@ export default function FundView({
           >
             {loading === "create-account" ? (
               <>
-                <Spinner /> Creating…
-              </>
+                <Spinner />{" "}<LocalizedMessage id="ui.creating" /></>
             ) : (
-              "Create and fund account"
+              <LocalizedMessage id="ui.createAndFundAccount" />
             )}
           </button>
         </form>
         {createAccountResult && (
           <div className="info-box">
-            <span className="eyebrow">Funding submitted</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.fundingSubmitted" /></span>
             <code>{createAccountResult.hash}</code>
             <a
               className="text-link"
               href={explorerAccountUrl(createAccountResult.destination)}
               target="_blank"
               rel="noreferrer"
-            >
-              View new account on StellarExpert ↗
-            </a>
+            ><LocalizedMessage id="ui.viewNewAccountOnStellarExpert" /></a>
           </div>
         )}
       </div>

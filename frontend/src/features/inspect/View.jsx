@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/localeContext.js";
+import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
 import { DecodedEnvelope, TransactionHashLookup } from "../../appSupport.jsx";
 export default function InspectView({
   activeNetwork,
@@ -8,26 +10,22 @@ export default function InspectView({
   networkId,
   setInspectForm,
 }) {
+  const { t: localizedText } = useLocale();
   return (
     <>
       <div className="section">
         <div className="section__row">
-          <h2>Inspect transaction</h2>
+          <h2><LocalizedMessage id="ui.inspectTransaction" /></h2>
         </div>
-        <p className="muted">
-          Paste a base64 transaction envelope to read it before signing. It is
-          decoded locally on {activeNetwork.label}; nothing is submitted.
-        </p>
+        <p className="muted"><LocalizedMessage id="ui.pasteABase64TransactionEnvelopeToReadItBeforeSigningIt" />{" "}{activeNetwork.label}<LocalizedMessage id="ui.nothingIsSubmitted" /></p>
         <form className="form" onSubmit={handleInspect}>
-          <label className="label" htmlFor="inspect-xdr">
-            Transaction envelope (base64 XDR)
-          </label>
+          <label className="label" htmlFor="inspect-xdr"><LocalizedMessage id="ui.transactionEnvelopeBase64XDR" /></label>
           <textarea
             id="inspect-xdr"
             className="input"
             rows={5}
             spellCheck={false}
-            placeholder="AAAAAgAAAAA..."
+            placeholder={localizedText("ui.aaaaagaaaaa")}
             value={inspectForm.xdr}
             onChange={(e) =>
               setInspectForm({
@@ -36,22 +34,17 @@ export default function InspectView({
               })
             }
           />
-          <button className="btn btn--primary" type="submit">
-            Decode
-          </button>
+          <button className="btn btn--primary" type="submit"><LocalizedMessage id="navigation.decode" /></button>
         </form>
         {inspectError && (
           <div className="info-box info-box--warning" role="alert">
-            <span className="eyebrow">Could not decode</span>
+            <span className="eyebrow"><LocalizedMessage id="ui.couldNotDecode" /></span>
             <p className="muted">{inspectError}</p>
           </div>
         )}
         {inspectResult && <DecodedEnvelope decoded={inspectResult} />}
         {!inspectResult && !inspectError && (
-          <p className="muted">
-            The source, fee, sequence, memo, time bounds, and one block per
-            operation will appear here.
-          </p>
+          <p className="muted"><LocalizedMessage id="ui.theSourceFeeSequenceMemoTimeBoundsAndOneBlockPer" /></p>
         )}
         <TransactionHashLookup key={networkId} />
       </div>
