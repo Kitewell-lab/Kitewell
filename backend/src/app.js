@@ -92,7 +92,7 @@ export function createApp({ horizon, rpc, env = process.env } = {}) {
         network === NETWORK
           ? HORIZON_URL
           : resolveRequestNetwork(network).horizonUrl;
-      serversByNetwork.set(network, new StellarSdk.Horizon.Server(url));
+      serversByNetwork.set(network, new StellarSdk.Horizon.Server(url, { allowHttp: network === "LOCAL" }));
     }
     return serversByNetwork.get(network);
   }
@@ -106,7 +106,7 @@ export function createApp({ horizon, rpc, env = process.env } = {}) {
     const requested = req.query.network ?? req.get("x-kitewell-network");
     let config;
     try {
-      config = resolveRequestNetwork(requested);
+      config = resolveRequestNetwork(requested ?? (NETWORK === "LOCAL" ? NETWORK : undefined), { local: NETWORK === "LOCAL" });
     } catch (err) {
       res.status(400).json({ error: err.message });
       return null;

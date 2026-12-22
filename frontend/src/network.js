@@ -28,6 +28,22 @@ export const NETWORKS = {
   },
 };
 
+
+/** Configure the loopback endpoints published by a local developer ledger. */
+export function configureLocalNetwork({ horizonUrl, rpcUrl, friendbotUrl } = {}) {
+  const endpoints = [horizonUrl, rpcUrl, friendbotUrl].map((value) => new URL(value));
+  if (endpoints.some(({ protocol, hostname }) => protocol !== "http:" ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(hostname))) {
+    throw new Error("Local Stellar endpoints must use loopback HTTP.");
+  }
+  NETWORKS.LOCAL = {
+    id: "LOCAL", label: "Local", passphrase: StellarSdk.Networks.STANDALONE,
+    horizonUrl: endpoints[0].href, rpcUrl: endpoints[1].href,
+    friendbotUrl: endpoints[2].href, explorerBase: endpoints[0].origin,
+  };
+  return NETWORKS.LOCAL;
+}
+
 export const RPC_HEALTH_TIMEOUT_MS = 3000;
 
 export function buildRpcServerUrl(horizonUrl) {

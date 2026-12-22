@@ -4,7 +4,7 @@ const READ_SOURCE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
 /** A read-only Soroban transport. The server is injectable for offline tests. */
 export function createSorobanRpcClient({ rpcUrl, passphrase, server } = {}) {
-  const rpc = server || new StellarSdk.rpc.Server(rpcUrl);
+  const rpc = server || new StellarSdk.rpc.Server(rpcUrl, { allowHttp: passphrase === StellarSdk.Networks.STANDALONE });
 
   async function simulateRead(contractId, method, args = []) {
     const contract = new StellarSdk.Contract(contractId);
