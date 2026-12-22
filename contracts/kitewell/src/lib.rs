@@ -1,7 +1,7 @@
 #![no_std]
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, symbol_short, Address, Env, String,
-    Symbol, Vec,
+    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, Address,
+    Env, String, Symbol, Vec,
 };
 
 const LAB: Symbol = symbol_short!("KITEWELL");
@@ -28,9 +28,193 @@ fn index_position(index: &Vec<Address>, address: &Address) -> Option<u32> {
     }
     None
 }
+
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const PENDING_ADMIN: Symbol = symbol_short!("PENDING");
 const PAUSED: Symbol = symbol_short!("PAUSED");
+const PAUSE: Symbol = symbol_short!("PAUSE");
+const PAUSER: Symbol = symbol_short!("PAUSER");
+const UNPAUSER: Symbol = symbol_short!("UNPAUSE");
+
+/// Pause `register` only. `unregister` stays open.
+pub const SCOPE_REGISTER: u32 = 1;
+/// Pause `rename` only.
+pub const SCOPE_RENAME: u32 = 2;
+/// Pause `unregister` only.
+pub const SCOPE_UNREGISTER: u32 = 4;
+/// Pause every non-admin write (`register`, `rename`, `unregister`).
+pub const SCOPE_ALL: u32 = 8;
+
+/// Compact instance-storage pause record. Expiry `0` means no ledger expiry.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PauseState {
+    pub scopes: u32,
+    pub until_register: u32,
+    pub until_rename: u32,
+    pub until_unregister: u32,
+    pub until_all: u32,
+}
+
+impl PauseState {
+    fn empty() -> Self {
+        Self {
+            scopes: 0,
+            until_register: 0,
+            until_rename: 0,
+            until_unregister: 0,
+            until_all: 0,
+        }
+    }
+
+    fn legacy_all() -> Self {
+        Self {
+            scopes: SCOPE_ALL,
+            until_register: 0,
+            until_rename: 0,
+            until_unregister: 0,
+            until_all: 0,
+        }
+    }
+}
+
+const KNOWN_SCOPES: u32 = SCOPE_REGISTER | SCOPE_RENAME | SCOPE_UNREGISTER | SCOPE_ALL;
+
+fn until_of(state: &PauseState, scope: u32) -> u32 {
+    match scope {
+        SCOPE_REGISTER => state.until_register,
+        SCOPE_RENAME => state.until_rename,
+        SCOPE_UNREGISTER => state.until_unregister,
+        _ => state.until_all,
+    }
+}
+
+fn set_until(state: &mut PauseState, scope: u32, until: u32) {
+    match scope {
+        SCOPE_REGISTER => state.until_register = until,
+        SCOPE_RENAME => state.until_rename = until,
+        SCOPE_UNREGISTER => state.until_unregister = until,
+        _ => state.until_all = until,
+    }
+}
+
+/// A scope is live when its bit is set and the expiry ledger has not arrived.
+/// `until == 0` means the pause has no ledger expiry. `sequence >= until`
+/// treats a same-ledger or past expiry as already inactive.
+fn scope_bit_active(env: &Env, state: &PauseState, scope: u32) -> bool {
+    if state.scopes & scope == 0 {
+        return false;
+    }
+    let until = until_of(state, scope);
+    until == 0 || env.ledger().sequence() < until
+}
+
+fn scope_active(env: &Env, state: &PauseState, scope: u32) -> bool {
+    scope_bit_active(env, state, scope) || scope_bit_active(env, state, SCOPE_ALL)
+}
+
+fn active_scopes(env: &Env, state: &PauseState) -> u32 {
+    let mut live = 0;
+    for scope in [SCOPE_REGISTER, SCOPE_RENAME, SCOPE_UNREGISTER, SCOPE_ALL] {
+        if scope_bit_active(env, state, scope) {
+            live |= scope;
+        }
+    }
+    live
+}
+
+fn live_until(env: &Env, until: u32, scopes: u32, scope: u32) -> u32 {
+    let probe = PauseState {
+        scopes,
+        until_register: until,
+        until_rename: until,
+        until_unregister: until,
+        until_all: until,
+    };
+    if scope_bit_active(env, &probe, scope) {
+        until
+    } else {
+        0
+    }
+}
+
+fn read_pause_record(env: &Env) -> PauseState {
+    if let Some(state) = env.storage().instance().get(&PAUSE) {
+        return state;
+    }
+    let legacy: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
+    if legacy {
+        PauseState::legacy_all()
+    } else {
+        PauseState::empty()
+    }
+}
+
+fn write_pause_record(env: &Env, state: &PauseState) {
+    env.storage().instance().set(&PAUSE, state);
+    let blocked = scope_active(env, state, SCOPE_REGISTER);
+    env.storage().instance().set(&PAUSED, &blocked);
+}
+
+fn apply_scopes(state: &mut PauseState, scopes: u32, until_ledger: u32, enable: bool) {
+    let scopes = scopes & KNOWN_SCOPES;
+    for scope in [SCOPE_REGISTER, SCOPE_RENAME, SCOPE_UNREGISTER, SCOPE_ALL] {
+        if scopes & scope == 0 {
+            continue;
+        }
+        if enable {
+            state.scopes |= scope;
+            set_until(state, scope, until_ledger);
+        } else {
+            state.scopes &= !scope;
+            set_until(state, scope, 0);
+        }
+    }
+}
+
+fn require_admin(env: &Env, caller: &Address) -> Result<(), Error> {
+    let stored: Address = env
+        .storage()
+        .instance()
+        .get(&ADMIN)
+        .ok_or(Error::NotAdmin)?;
+    if caller != &stored {
+        return Err(Error::NotAdmin);
+    }
+    Ok(())
+}
+
+fn require_pauser(env: &Env, caller: &Address) -> Result<(), Error> {
+    let admin: Address = env
+        .storage()
+        .instance()
+        .get(&ADMIN)
+        .ok_or(Error::NotAdmin)?;
+    if caller == &admin {
+        return Ok(());
+    }
+    let pauser: Option<Address> = env.storage().instance().get(&PAUSER);
+    if pauser.as_ref() == Some(caller) {
+        return Ok(());
+    }
+    Err(Error::NotAdmin)
+}
+
+fn require_unpauser(env: &Env, caller: &Address) -> Result<(), Error> {
+    let admin: Address = env
+        .storage()
+        .instance()
+        .get(&ADMIN)
+        .ok_or(Error::NotAdmin)?;
+    if caller == &admin {
+        return Ok(());
+    }
+    let unpauser: Option<Address> = env.storage().instance().get(&UNPAUSER);
+    if unpauser.as_ref() == Some(caller) {
+        return Ok(());
+    }
+    Err(Error::NotAdmin)
+}
 
 /// Contract errors.
 ///
@@ -71,6 +255,15 @@ pub struct Register {
 #[contractevent(topics = ["paused"], data_format = "single-value")]
 pub struct Paused {
     pub paused: bool,
+}
+
+/// Emitted by `set_pause` / `clear_pause` with the scopes written and expiry.
+///
+/// Topics: `("pause",)`, data: `(scopes, until_ledger)`.
+#[contractevent(topics = ["pause"], data_format = "vec")]
+pub struct PauseChanged {
+    pub scopes: u32,
+    pub until_ledger: u32,
 }
 
 #[contract]
@@ -141,33 +334,123 @@ impl Kitewell {
         env.storage().instance().get(&PENDING_ADMIN)
     }
 
-    /// Admin-only pause / unpause toggle.
+    /// Compatibility toggle: pause or unpause every non-admin write.
     ///
-    /// On success it publishes the `paused` event: topic `("paused",)`, data
-    /// the new `paused` flag. A rejected caller publishes nothing.
+    /// On success it publishes the legacy `paused` event. A rejected caller
+    /// publishes nothing.
     pub fn set_paused(env: Env, admin: Address, paused: bool) -> Result<(), Error> {
         admin.require_auth();
-        let stored: Address = env
-            .storage()
-            .instance()
-            .get(&ADMIN)
-            .ok_or(Error::NotAdmin)?;
-        if admin != stored {
-            return Err(Error::NotAdmin);
+        require_admin(&env, &admin)?;
+
+        let mut state = read_pause_record(&env);
+        if paused {
+            apply_scopes(&mut state, SCOPE_ALL, 0, true);
+        } else {
+            apply_scopes(
+                &mut state,
+                SCOPE_ALL | SCOPE_REGISTER | SCOPE_RENAME | SCOPE_UNREGISTER,
+                0,
+                false,
+            );
         }
-        env.storage().instance().set(&PAUSED, &paused);
+        write_pause_record(&env, &state);
 
-        // Off-chain observers (indexers, the Lab tab) follow pause changes
-        // through this event. Published after the write and after every check,
-        // so a rejected caller announces nothing.
+        // Legacy observers still follow the single `paused` flag. The scoped
+        // event is published by `set_pause` / `clear_pause` only, so existing
+        // event assertions for this entry point stay exact.
         Paused { paused }.publish(&env);
-
         Ok(())
     }
 
+    /// Grant pause and unpause rights independently of the admin key.
+    ///
+    /// Until roles from #718 land, this is the registry's narrow grant:
+    /// `pauser` may call `set_pause`, `unpauser` may call `clear_pause`, and
+    /// the admin may always do both.
+    pub fn set_pause_roles(
+        env: Env,
+        admin: Address,
+        pauser: Address,
+        unpauser: Address,
+    ) -> Result<(), Error> {
+        admin.require_auth();
+        require_admin(&env, &admin)?;
+        env.storage().instance().set(&PAUSER, &pauser);
+        env.storage().instance().set(&UNPAUSER, &unpauser);
+        Ok(())
+    }
+
+    /// Set pause scopes with an optional expiry ledger (`0` = no expiry).
+    ///
+    /// An expiry in the past is stored and immediately treated as inactive.
+    /// Authority: admin or the granted pauser.
+    pub fn set_pause(
+        env: Env,
+        caller: Address,
+        scopes: u32,
+        until_ledger: u32,
+    ) -> Result<(), Error> {
+        caller.require_auth();
+        require_pauser(&env, &caller)?;
+
+        let mut state = read_pause_record(&env);
+        apply_scopes(&mut state, scopes, until_ledger, true);
+        write_pause_record(&env, &state);
+
+        let registration_blocked = scope_active(&env, &state, SCOPE_REGISTER);
+        Paused {
+            paused: registration_blocked,
+        }
+        .publish(&env);
+        PauseChanged {
+            scopes,
+            until_ledger,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Clear the listed pause scopes. Admin or the granted unpauser.
+    pub fn clear_pause(env: Env, caller: Address, scopes: u32) -> Result<(), Error> {
+        caller.require_auth();
+        require_unpauser(&env, &caller)?;
+
+        let mut state = read_pause_record(&env);
+        apply_scopes(&mut state, scopes, 0, false);
+        write_pause_record(&env, &state);
+
+        let registration_blocked = scope_active(&env, &state, SCOPE_REGISTER);
+        Paused {
+            paused: registration_blocked,
+        }
+        .publish(&env);
+        PauseChanged {
+            scopes: active_scopes(&env, &state),
+            until_ledger: 0,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Active scopes and their expiries after dropping anything past its ledger.
+    pub fn pause_state(env: Env) -> PauseState {
+        let raw = read_pause_record(&env);
+        PauseState {
+            scopes: active_scopes(&env, &raw),
+            until_register: live_until(&env, raw.until_register, raw.scopes, SCOPE_REGISTER),
+            until_rename: live_until(&env, raw.until_rename, raw.scopes, SCOPE_RENAME),
+            until_unregister: live_until(&env, raw.until_unregister, raw.scopes, SCOPE_UNREGISTER),
+            until_all: live_until(&env, raw.until_all, raw.scopes, SCOPE_ALL),
+        }
+    }
+
     /// Whether registration is currently paused.
+    ///
+    /// Compatibility read: true when the register scope or the global scope
+    /// is active, including a legacy single-flag pause.
     pub fn paused(env: Env) -> bool {
-        env.storage().instance().get(&PAUSED).unwrap_or(false)
+        let state = read_pause_record(&env);
+        scope_active(&env, &state, SCOPE_REGISTER)
     }
 
     /// Returns the lab name. Useful as a smoke-test invoke.
@@ -223,8 +506,8 @@ impl Kitewell {
             return Err(Error::EmptyName);
         }
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        let pause = read_pause_record(&env);
+        if scope_active(&env, &pause, SCOPE_REGISTER) {
             return Err(Error::Paused);
         }
 
@@ -275,8 +558,8 @@ impl Kitewell {
             return Err(Error::EmptyName);
         }
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        let pause = read_pause_record(&env);
+        if scope_active(&env, &pause, SCOPE_RENAME) {
             return Err(Error::Paused);
         }
 
@@ -301,8 +584,8 @@ impl Kitewell {
     pub fn unregister(env: Env, caller: Address) -> Result<(), Error> {
         caller.require_auth();
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        let pause = read_pause_record(&env);
+        if scope_active(&env, &pause, SCOPE_UNREGISTER) {
             return Err(Error::Paused);
         }
 

@@ -37,6 +37,7 @@ import {
 import { pageBuilderAddresses } from "./builderDirectory";
 import { getFeePerOperation } from "./feeSetting";
 import { createKitewellClient } from "./kitewellClient";
+import { decodePauseState } from "./pauseScopes";
 import {
   formatStroops,
   minimumBalanceInStroops,
@@ -2318,6 +2319,14 @@ async function dryRunPaymentTransaction(transaction) {
   }
 }
 
+function nativeOrValue(value) {
+  if (value == null) return null;
+  if (typeof value === "object" && typeof value.switch === "function") {
+    return StellarSdk.scValToNative(value);
+  }
+  return value;
+}
+
 function eventContractId(event) {
   const id = event?.contractId;
   if (!id) return null;
@@ -2374,6 +2383,16 @@ export function mapKitewellEvents(rawEvents = [], contractId) {
       }
       if (kind === "paused") {
         return { ...common, type: "paused", functionName: "set_paused", paused: Boolean(value) };
+      }
+      if (kind === "pause") {
+        const [scopes, untilLedger] = Array.isArray(value) ? value : [value, 0];
+        return {
+          ...common,
+          type: "pause",
+          functionName: "set_pause",
+          scopes: Number(scopes) || 0,
+          untilLedger: Number(untilLedger) || 0,
+        };
       }
       // Unknown event type: keep with raw topics
       return {
@@ -2941,6 +2960,83 @@ export function compareWasmHashes(localHash, onChainHash) {
       ? "The installed code is this lab's wasm."
       : "The installed code differs from this lab's wasm.",
   };
+}
+
+export async function readPauseState(contractId) {
+  if (!StellarSdk.StrKey.isValidContract(contractId)) {
+    throw new Error(
+      "Contract ID must be a valid Soroban contract strkey (C…)."
+    );
+  }
+  const contract = new StellarSdk.Contract(contractId);
+  const source = new StellarSdk.Account(ZERO_ADDRESS, "0");
+  const tx = buildContractTx(contract, "pause_state", [], source, 30);
+  try {
+    const sim = await sorobanRpc.simulateTransaction(tx);
+    if (sim.error) {
+      if (sim.error.includes("MissingValue") || /pause_state/i.test(sim.error)) {
+        const paused = await readPausedState(contractId);
+        return {
+          scopes: paused ? 8 : 0,
+          untilRegister: 0,
+          untilRename: 0,
+          untilUnregister: 0,
+          untilAll: 0,
+        };
+      }
+      throw new Error(`pause_state() simulation failed: ${sim.error}`);
+    }
+    const raw = sim.result?.retval ? StellarSdk.scValToNative(sim.result.retval) : null;
+    return decodePauseState(raw);
+  } catch (err) {
+    if (err.message && (err.message.includes("MissingValue") || /pause_state/i.test(err.message))) {
+      const paused = await readPausedState(contractId);
+      return {
+        scopes: paused ? 8 : 0,
+        untilRegister: 0,
+        untilRename: 0,
+        untilUnregister: 0,
+        untilAll: 0,
+      };
+    }
+    throw err;
+  }
+}
+
+export async function setPauseWithFreighter(
+  publicKey,
+  contractId,
+  scopes,
+  untilLedger = 0,
+  expectedPassphrase = currentPassphrase()
+) {
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+  await assertFreighterNetwork(expectedPassphrase);
+  return kitewellClient(contractId).setPause(
+    publicKey,
+    Number(scopes) || 0,
+    Number(untilLedger) || 0,
+    freighterSigner(publicKey)
+  );
+}
+
+export async function clearPauseWithFreighter(
+  publicKey,
+  contractId,
+  scopes,
+  expectedPassphrase = currentPassphrase()
+) {
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+  await assertFreighterNetwork(expectedPassphrase);
+  return kitewellClient(contractId).clearPause(
+    publicKey,
+    Number(scopes) || 0,
+    freighterSigner(publicKey)
+  );
 }
 
 export async function readPausedState(contractId) {

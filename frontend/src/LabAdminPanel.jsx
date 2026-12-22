@@ -7,6 +7,10 @@ export default function LabAdminPanel({
   onAcceptAdmin,
   loading,
   Spinner,
+  pauseForm,
+  setPauseForm,
+  onSetPause,
+  onClearPause,
 }) {
   if (!adminState) return null;
 
@@ -65,6 +69,70 @@ export default function LabAdminPanel({
               "Propose admin"
             )}
           </button>
+        </form>
+      )}
+      {isAdmin && pauseForm && (
+        <form onSubmit={onSetPause} style={{ marginTop: 16 }}>
+          <span className="metadata-label">Pause scopes</span>
+          {[
+            ["register", "Pause register"],
+            ["rename", "Pause rename"],
+            ["unregister", "Pause unregister"],
+            ["all", "Pause all builder writes"],
+          ].map(([key, label]) => (
+            <label key={key} className="label" style={{ display: "block", marginTop: 6 }}>
+              <input
+                type="checkbox"
+                checked={Boolean(pauseForm[key])}
+                onChange={(event) =>
+                  setPauseForm({ ...pauseForm, [key]: event.target.checked })
+                }
+              />{" "}
+              {label}
+            </label>
+          ))}
+          <label className="label" htmlFor="pause-until-ledger" style={{ marginTop: 8 }}>
+            Expiry ledger (optional)
+          </label>
+          <input
+            id="pause-until-ledger"
+            className="input"
+            inputMode="numeric"
+            placeholder="Ledger number, or leave blank"
+            value={pauseForm.untilLedger}
+            onChange={(event) =>
+              setPauseForm({ ...pauseForm, untilLedger: event.target.value })
+            }
+          />
+          <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+            <button
+              className="btn btn--primary"
+              type="submit"
+              disabled={loading === "set-pause"}
+            >
+              {loading === "set-pause" ? (
+                <>
+                  <Spinner /> Pausing…
+                </>
+              ) : (
+                "Pause selected scopes"
+              )}
+            </button>
+            <button
+              className="btn btn--secondary"
+              type="button"
+              onClick={onClearPause}
+              disabled={loading === "clear-pause"}
+            >
+              {loading === "clear-pause" ? (
+                <>
+                  <Spinner /> Unpausing…
+                </>
+              ) : (
+                "Unpause selected scopes"
+              )}
+            </button>
+          </div>
         </form>
       )}
       {publicKey && publicKey === adminState.pendingAdmin && (
