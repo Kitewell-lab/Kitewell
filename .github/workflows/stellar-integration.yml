@@ -1,0 +1,54 @@
+name: Local Stellar integration
+
+on:
+  pull_request:
+    paths:
+      - 'contracts/**'
+      - 'backend/**'
+      - 'frontend/src/**'
+      - 'frontend/integration/**'
+      - 'frontend/vitest.integration.config.js'
+      - 'scripts/run-integration.sh'
+      - '.github/workflows/stellar-integration.yml'
+      - 'package*.json'
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts
+      - name: Install Stellar CLI 27.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v27.0.0 -R stellar/stellar-cli \
+            --pattern stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP"
+          bin="$(find "$RUNNER_TEMP" -type f -name stellar -perm /111 -print -quit)"
+          test -n "$bin"
+          echo "$(dirname "$bin")" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npm run test:integration
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: kitewell-quickstart-logs
+          path: kitewell-quickstart.log
+          if-no-files-found: ignore

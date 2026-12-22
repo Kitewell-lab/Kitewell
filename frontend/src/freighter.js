@@ -11,7 +11,6 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { findNetworkByPassphrase, getActiveNetwork } from "./network";
 import {
-  decodeBuilderName,
   describeBuilderLookup,
   normalizeBuilderAddress,
 } from "./builderLookup";
@@ -28,7 +27,7 @@ import {
   resolveFederationAddress,
   getAccountAssetBalance,
 } from "./stellar";
-import { getTransactionFailure, parseHorizonError } from "./horizonErrorParse";
+import { getTransactionFailure } from "./horizonErrorParse";
 import { formatTrustlineLimit } from "./trustlineLimitFormat";
 import {
   parseSimulationAuthorizationAddresses,
@@ -43,7 +42,6 @@ import {
   remainsAboveMinimum,
 } from "./accountReserve";
 import {
-  HORIZON_FAILURE_CODE,
   freighterCancelledError,
   horizonFailureError,
 } from "./submitFailure";
@@ -56,7 +54,8 @@ export {
 } from "./submitFailure";
 
 function getServer() {
-  return new StellarSdk.Horizon.Server(getActiveNetwork().horizonUrl);
+  const { id, horizonUrl } = getActiveNetwork();
+  return new StellarSdk.Horizon.Server(horizonUrl, { allowHttp: id === "LOCAL" });
 }
 
 function currentPassphrase() {
@@ -81,7 +80,7 @@ function getActiveRpcServer() {
   const rpcUrl = getActiveNetwork().rpcUrl || SOROBAN_RPC_URL;
   if (!activeRpcServer || activeRpcUrl !== rpcUrl) {
     activeRpcUrl = rpcUrl;
-    activeRpcServer = new StellarSdk.rpc.Server(rpcUrl);
+    activeRpcServer = new StellarSdk.rpc.Server(rpcUrl, { allowHttp: getActiveNetwork().id === "LOCAL" });
   }
   return activeRpcServer;
 }
@@ -99,10 +98,6 @@ const sorobanRpc = new Proxy({}, {
 /** One event replay read returns at most this many events. */
 export const MAX_KITEWELL_EVENTS = 200;
 
-/** Read-only invokes need a funded-looking source; the zero address works. */
-const ZERO_ADDRESS =
-  "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
-
 const POLL_ATTEMPTS = 15;
 const POLL_INTERVAL_MS = 2000;
 
@@ -110,28 +105,12 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function scOptionToNative(scVal) {
-  if (!scVal) return null;
-  const native = StellarSdk.scValToNative(scVal);
-  // Option<T> arrives as an empty vec (None) or a one-element vec (Some).
-  return Array.isArray(native) ? (native.length > 0 ? native[0] : null) : native;
-}
-
-function buildContractTx(contract, method, args, sourceAccount, timeout = 60) {
-  return new StellarSdk.TransactionBuilder(sourceAccount, {
-    fee: StellarSdk.BASE_FEE,
-    networkPassphrase: currentPassphrase(),
-  })
-    .addOperation(contract.call(method, ...args))
-    .setTimeout(timeout)
-    .build();
-}
-
 /** Build a spec-driven client for the active network's contract calls. */
 function kitewellClient(contractId) {
   return createKitewellClient({
     contractId,
     networkPassphrase: currentPassphrase(),
+    server: sorobanRpc,
   });
 }
 
@@ -362,17 +341,8 @@ export async function initializeKitewellContract(publicKey, contractId) {
     );
   }
 
-  const contract = new StellarSdk.Contract(contractId);
-  const sourceAccount = await sorobanRpc.getAccount(publicKey);
-  const transaction = buildContractTx(
-    contract,
-    "init",
-    [StellarSdk.nativeToScVal(publicKey, { type: "address" })],
-    sourceAccount
-  );
-
-  const submitted = await prepareSignSubmit(transaction, publicKey, "Contract init");
-  return { hash: submitted.hash, confirmed: Boolean(submitted.status) };
+  const { hash, confirmed } = await kitewellClient(contractId).init(publicKey, freighterSigner(publicKey));
+  return { hash, confirmed };
 }
 
 /** Install and initialize the registry in one Freighter-signed flow. */
@@ -425,30 +395,14 @@ export async function readAdminState(contractId) {
     );
   }
 
-  const contract = new StellarSdk.Contract(contractId);
-  const source = new StellarSdk.Account(ZERO_ADDRESS, "0");
-
-  const simulate = async (method) => {
-    const tx = buildContractTx(contract, method, [], source, 30);
-    const sim = await sorobanRpc.simulateTransaction(tx);
-    if (sim.error) {
-      throw new Error(`${method}() simulation failed: ${sim.error}`);
-    }
-    return sim.result?.retval ?? null;
-  };
-
-  // Always read admin
-  const admin = await simulate("get_admin").then(scOptionToNative);
-  
-  // Try to read pending admin, but it may not exist on older contracts
+  const client = kitewellClient(contractId);
+  const admin = await client.getAdmin();
   let pendingAdmin = null;
   try {
-    pendingAdmin = await simulate("get_pending_admin").then(scOptionToNative);
+    pendingAdmin = await client.getPendingAdmin();
   } catch {
-    // get_pending_admin doesn't exist on this contract version, that's ok
-    // (it's new in PR #553 and may not be deployed yet)
+    // Deployed registries from before admin transfers do not expose this method.
   }
-
   return { admin, pendingAdmin };
 }
 
@@ -485,44 +439,14 @@ export async function listKitewellBuilders(
     throw new Error("Builder page size must be between 1 and 49.");
   }
 
-  const contract = new StellarSdk.Contract(contractId);
-  const source = new StellarSdk.Account(ZERO_ADDRESS, "0");
-
-  const simulate = async (method, ...args) => {
-    const tx = buildContractTx(contract, method, args, source, 30);
-    const sim = await sorobanRpc.simulateTransaction(tx);
-    if (sim.error) {
-      throw new Error(`${method}() simulation failed: ${sim.error}`);
-    }
-    return sim.result?.retval ?? null;
-  };
-
-  const retval = await simulate(
-    "list_builders",
-    StellarSdk.nativeToScVal(pageStart, { type: "u32" }),
-    StellarSdk.nativeToScVal(pageLimit + 1, { type: "u32" })
-  );
-  const addresses = retval ? StellarSdk.scValToNative(retval) : [];
-  const page = pageBuilderAddresses(addresses || [], pageStart, pageLimit);
-
-  // The index only stores addresses; the nickname still comes from
-  // get_builder so the list and the single-builder lookup never disagree.
-  const rows = await Promise.all(
-    page.rows.map(async (address) => {
-      const name = await simulate(
-        "get_builder",
-        StellarSdk.nativeToScVal(address, { type: "address" })
-      ).then(scOptionToNative);
-      return { address, name };
-    })
-  );
-
-  return {
-    start: pageStart,
-    limit: pageLimit,
-    rows,
-    nextStart: page.nextStart,
-  };
+  const client = kitewellClient(contractId);
+  const addresses = await client.listBuilders(pageStart, pageLimit + 1);
+  const page = pageBuilderAddresses(addresses ?? [], pageStart, pageLimit);
+  const rows = await Promise.all(page.rows.map(async (address) => ({
+    address,
+    name: await client.getBuilder(address),
+  })));
+  return { start: pageStart, limit: pageLimit, rows, nextStart: page.nextStart };
 }
 
 /**
@@ -543,24 +467,7 @@ export async function readKitewellBuilder(contractId, address) {
     );
   }
 
-  const contract = new StellarSdk.Contract(contractId);
-  const source = new StellarSdk.Account(ZERO_ADDRESS, "0");
-  const transaction = buildContractTx(
-    contract,
-    "get_builder",
-    [StellarSdk.nativeToScVal(normalized, { type: "address" })],
-    source,
-    30
-  );
-  const simulation = await sorobanRpc.simulateTransaction(transaction);
-  if (simulation.error) {
-    throw new Error(`get_builder() simulation failed: ${simulation.error}`);
-  }
-
-  return describeBuilderLookup(
-    normalized,
-    decodeBuilderName(simulation.result?.retval ?? null)
-  );
+  return describeBuilderLookup(normalized, await kitewellClient(contractId).getBuilder(normalized));
 }
 
 /**
@@ -590,42 +497,10 @@ export async function proposeAdminWithFreighter(
     throw new Error("New admin address must be a valid Stellar public key (G…).");
   }
 
-  const contract = new StellarSdk.Contract(contractId);
-  const sourceAccount = await sorobanRpc.getAccount(publicKey);
-  const transaction = buildContractTx(
-    contract,
-    "propose_admin",
-    [
-      StellarSdk.nativeToScVal(publicKey, { type: "address" }),
-      StellarSdk.nativeToScVal(newAdminAddress, { type: "address" }),
-    ],
-    sourceAccount
+  const { hash, confirmed } = await kitewellClient(contractId).proposeAdmin(
+    publicKey, newAdminAddress, freighterSigner(publicKey),
   );
-
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
-  const sendResult = await sorobanRpc.sendTransaction(signedTx);
-
-  if (sendResult.status === "ERROR") {
-    throw new Error(
-      `Propose admin rejected by the network. Tx hash: ${sendResult.hash}`
-    );
-  }
-
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-    const status = await sorobanRpc.getTransaction(sendResult.hash);
-    if (status.status === "SUCCESS") {
-      return { hash: sendResult.hash, confirmed: true };
-    }
-    if (status.status === "FAILED") {
-      throw new Error(
-        `Propose admin failed on-chain. Tx hash: ${sendResult.hash}`
-      );
-    }
-    await sleep(POLL_INTERVAL_MS);
-  }
-
-  return { hash: sendResult.hash, confirmed: false };
+  return { hash, confirmed };
 }
 
 /**
@@ -654,17 +529,8 @@ export async function simulateRegisterBuilder(publicKey, contractId, name) {
     );
   }
 
-  const contract = new StellarSdk.Contract(contractId);
   const sourceAccount = await sorobanRpc.getAccount(publicKey);
-  const transaction = buildContractTx(
-    contract,
-    "register",
-    [
-      StellarSdk.nativeToScVal(publicKey, { type: "address" }),
-      StellarSdk.nativeToScVal(trimmed, { type: "string" }),
-    ],
-    sourceAccount
-  );
+  const transaction = kitewellClient(contractId).buildTransaction("register", [publicKey, trimmed], sourceAccount);
 
   // Simulation only: the user still has to press Sign to submit.
   const simulation = await sorobanRpc.simulateTransaction(transaction);
@@ -700,13 +566,8 @@ export async function acceptAdminWithFreighter(publicKey, contractId) {
     throw new Error("Pending admin address is invalid.");
   }
 
-  await assertFreighterNetwork(expectedPassphrase);
-
-  return kitewellClient(contractId).register(
-    publicKey,
-    trimmed,
-    freighterSigner(publicKey)
-  );
+  const { hash, confirmed } = await kitewellClient(contractId).acceptAdmin(publicKey, freighterSigner(publicKey));
+  return { hash, confirmed };
 }
 
 /** Rename the connected builder's own check-in. */
@@ -731,40 +592,7 @@ export async function renameBuilderWithFreighter(
     );
   }
 
-  const contract = new StellarSdk.Contract(contractId);
-  const sourceAccount = await sorobanRpc.getAccount(publicKey);
-  const transaction = buildContractTx(
-    contract,
-    "accept_admin",
-    [StellarSdk.nativeToScVal(publicKey, { type: "address" })],
-    sourceAccount
-  );
-
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
-  const sendResult = await sorobanRpc.sendTransaction(signedTx);
-
-  if (sendResult.status === "ERROR") {
-    throw new Error(
-      `Accept admin rejected by the network. Tx hash: ${sendResult.hash}`
-    );
-  }
-
-  // Poll for confirmation
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-    const status = await sorobanRpc.getTransaction(sendResult.hash);
-    if (status.status === "SUCCESS") {
-      return { hash: sendResult.hash, confirmed: true };
-    }
-    if (status.status === "FAILED") {
-      throw new Error(
-        `Accept admin failed on-chain. Tx hash: ${sendResult.hash}`
-      );
-    }
-    await sleep(POLL_INTERVAL_MS);
-  }
-
-  return { hash: sendResult.hash, confirmed: false };
+  return kitewellClient(contractId).rename(publicKey, trimmed, freighterSigner(publicKey));
 }
 
 /** Restore an archived contract instance from the Soroban ledger. */
@@ -1315,10 +1143,7 @@ export function getFailedOperationIndex(error) {
  * can point the user at the failing step rather than the whole transaction.
  */
 export async function submitComposedOperations(publicKey, entries) {
-  const transaction = buildComposedTransaction(
-    new StellarSdk.Account(publicKey, "0"),
-    entries
-  );
+  assertComposedEntries(entries);
 
   const sourceAccount = await getServer().loadAccount(publicKey);
   const built = new StellarSdk.TransactionBuilder(sourceAccount, {
@@ -2318,6 +2143,10 @@ async function dryRunPaymentTransaction(transaction) {
   }
 }
 
+function nativeOrValue(value) {
+  return typeof value?.switch === "function" ? StellarSdk.scValToNative(value) : value;
+}
+
 function eventContractId(event) {
   const id = event?.contractId;
   if (!id) return null;
@@ -2655,7 +2484,7 @@ export async function preparePaymentWithFreighter(
   const paymentAsset = resolvePaymentAsset(asset);
   const server = getServer();
   const sourceAccount = await server.loadAccount(publicKey);
-  const fee = await getPaymentFee(server);
+  const fee = selectedFeePerOperation();
   const txBuilder = new StellarSdk.TransactionBuilder(sourceAccount, {
     fee: fee.toString(),
     networkPassphrase: currentPassphrase(),
@@ -2949,23 +2778,11 @@ export async function readPausedState(contractId) {
       "Contract ID must be a valid Soroban contract strkey (C…)."
     );
   }
-  const contract = new StellarSdk.Contract(contractId);
-  const source = new StellarSdk.Account(ZERO_ADDRESS, "0");
-  const tx = buildContractTx(contract, "paused", [], source, 30);
   try {
-    const sim = await sorobanRpc.simulateTransaction(tx);
-    if (sim.error) {
-      if (sim.error.includes("MissingValue")) {
-        return false;
-      }
-      throw new Error(`paused() simulation failed: ${sim.error}`);
-    }
-    return sim.result?.retval ? Boolean(StellarSdk.scValToNative(sim.result.retval)) : false;
-  } catch (err) {
-    if (err.message && err.message.includes("MissingValue")) {
-      return false;
-    }
-    throw err;
+    return await kitewellClient(contractId).paused();
+  } catch (error) {
+    if (error?.message?.includes("MissingValue")) return false;
+    throw error;
   }
 }
 

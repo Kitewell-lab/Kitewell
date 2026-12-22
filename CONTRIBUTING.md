@@ -66,3 +66,16 @@ Full maintainer guide: https://docs.drips.network/wave/maintainers/participating
 ## Code of conduct
 
 See [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
+
+## Local Stellar integration
+
+Install Docker with the daemon running, Node 22, Stellar CLI 27.0.0 and
+Rust with the `wasm32v1-none` target. Run `npm ci` then
+`npm run test:integration`. The script starts a pinned, disposable
+Stellar Quickstart container on a free loopback port. It builds the
+registry, waits for local Horizon, RPC and Friendbot, and stops the
+container when the suite finishes. The suite uses disposable local
+accounts and real signatures in place of the browser extension.
+
+The suite runs on relevant pull requests and nightly. Failed runs save
+`kitewell-quickstart.log` locally or as a CI artifact.
