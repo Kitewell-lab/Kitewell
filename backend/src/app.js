@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import { readFileSync } from "node:fs";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { mapBalances } from "./mapBalances.js";
 import { createRateLimiter } from "./rateLimit.js";
@@ -21,6 +22,8 @@ import { mapTransactionFee } from "./transactionFee.js";
  *   defaults to `process.env`.
  * @returns {import("express").Express} The configured app (not listening).
  */
+const document = JSON.parse(readFileSync(new URL("../../docs/openapi.json", import.meta.url), "utf8"));
+
 export function createApp({ horizon, env = process.env } = {}) {
   const {
     network: NETWORK,
@@ -116,6 +119,8 @@ export function createApp({ horizon, env = process.env } = {}) {
   app.use(express.json());
   app.use(requestLogger);
   app.use("/api", rateLimit);
+
+  app.get("/openapi.json", (_req, res) => res.json(document));
 
   app.get("/health", (_req, res) => {
     res.json({

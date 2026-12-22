@@ -1,0 +1,675 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Kitewell Backend API",
+    "version": "0.1.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8787"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Read service liveness",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/network": {
+      "get": {
+        "operationId": "network",
+        "summary": "Read the configured network and registry status",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Network"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/account/{address}": {
+      "get": {
+        "operationId": "account",
+        "summary": "Read a Stellar account and its balances",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Stellar public key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Overrides the x-kitewell-network header. Defaults to Testnet.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "TESTNET",
+                "FUTURENET"
+              ]
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid address or network",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Account not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Horizon unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payments/{address}": {
+      "get": {
+        "operationId": "payments",
+        "summary": "Read a backward-paged list of Stellar payments",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Stellar public key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Overrides the x-kitewell-network header. Defaults to Testnet.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "TESTNET",
+                "FUTURENET"
+              ]
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum page size of 50, default 15.",
+            "schema": {
+              "type": "integer",
+              "default": 15,
+              "maximum": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Previous page cursor.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payments"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid address, network or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Horizon unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "openapi",
+        "summary": "Download the machine-readable API specification",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenApi"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "required": [
+          "ok",
+          "service",
+          "network",
+          "horizon"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "service": {
+            "const": "kitewell-backend"
+          },
+          "network": {
+            "type": "string"
+          },
+          "horizon": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Network": {
+        "type": "object",
+        "required": [
+          "network",
+          "horizonUrl",
+          "friendbotUrl",
+          "explorerBase",
+          "sorobanRpcUrl",
+          "passphrase",
+          "contract"
+        ],
+        "properties": {
+          "network": {
+            "type": "string"
+          },
+          "horizonUrl": {
+            "type": "string"
+          },
+          "friendbotUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "explorerBase": {
+            "type": "string"
+          },
+          "sorobanRpcUrl": {
+            "type": "string"
+          },
+          "passphrase": {
+            "type": "string"
+          },
+          "contract": {
+            "type": "object",
+            "required": [
+              "kitewell",
+              "status"
+            ],
+            "properties": {
+              "kitewell": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "configured",
+                  "not_deployed"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "Balance": {
+        "type": "object",
+        "required": [
+          "key",
+          "code",
+          "issuer",
+          "balance",
+          "limit",
+          "isNative"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "balance": {
+            "type": "string"
+          },
+          "limit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isNative": {
+            "type": "boolean"
+          },
+          "sponsor": {
+            "type": "string"
+          },
+          "isPoolShare": {
+            "type": "boolean"
+          },
+          "poolId": {
+            "type": "string"
+          },
+          "isAuthorized": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "isAuthorizedToMaintainLiabilities": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "clawbackEnabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Account": {
+        "type": "object",
+        "required": [
+          "id",
+          "sequence",
+          "subentryCount",
+          "lastModifiedLedger",
+          "thresholds",
+          "balances",
+          "signers",
+          "dataEntries",
+          "explorerUrl"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "string"
+          },
+          "subentryCount": {
+            "type": "integer"
+          },
+          "lastModifiedLedger": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "thresholds": {
+            "type": "object",
+            "required": [
+              "low_threshold",
+              "med_threshold",
+              "high_threshold"
+            ],
+            "properties": {
+              "low_threshold": {
+                "type": "integer"
+              },
+              "med_threshold": {
+                "type": "integer"
+              },
+              "high_threshold": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "balances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Balance"
+            }
+          },
+          "signers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "weight",
+                "key",
+                "type"
+              ],
+              "properties": {
+                "weight": {
+                  "type": "integer"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "sponsor": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "dataEntries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "value"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "explorerUrl": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Payment": {
+        "type": "object",
+        "required": [
+          "id",
+          "from",
+          "to",
+          "amount",
+          "asset_type",
+          "asset_code",
+          "transaction_hash",
+          "created_at",
+          "explorerUrl",
+          "fee_charged",
+          "operation_count",
+          "fee_bumped"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "asset_type": {
+            "type": "string"
+          },
+          "asset_code": {
+            "type": "string"
+          },
+          "transaction_hash": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "explorerUrl": {
+            "type": "string"
+          },
+          "fee_charged": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fee_bumped": {
+            "type": "boolean"
+          },
+          "memo_type": {
+            "type": "string"
+          },
+          "memo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memo_bytes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Payments": {
+        "type": "object",
+        "required": [
+          "records",
+          "nextCursor"
+        ],
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RateLimited": {
+        "type": "object",
+        "required": [
+          "error",
+          "retryAfterMs"
+        ],
+        "properties": {
+          "error": {
+            "const": "Too many requests"
+          },
+          "retryAfterMs": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpenApi": {
+        "type": "object",
+        "required": [
+          "openapi",
+          "info",
+          "paths",
+          "components"
+        ],
+        "properties": {
+          "openapi": {
+            "type": "string"
+          },
+          "info": {
+            "type": "object"
+          },
+          "paths": {
+            "type": "object"
+          },
+          "components": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  }
+}

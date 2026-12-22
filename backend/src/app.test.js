@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 import { createApp } from "./app.js";
+import { assertOpenApiResponse } from "./openapi-validation.js";
 
 const VALID_ADDRESS = StellarSdk.Keypair.random().publicKey();
 const INVALID_ADDRESS = "not-a-valid-stellar-key";
@@ -100,7 +101,9 @@ async function startApp(app) {
   return {
     async get(path) {
       const res = await fetch(`http://127.0.0.1:${port}${path}`);
-      return { status: res.status, body: await res.json() };
+      const body = await res.json();
+      assertOpenApiResponse(path, res.status, body);
+      return { status: res.status, body };
     },
     close: () => new Promise((resolve) => server.close(resolve)),
   };
@@ -369,8 +372,6 @@ test("GET /api/payments/:address filters out non-payment records", async (t) => 
       fee_charged: null,
       operation_count: null,
       fee_bumped: false,
-      source_account: null,
-      fee_account: null,
       explorerUrl: "https://explorer.test.invalid/tx/hash-native",
     },
   ]);

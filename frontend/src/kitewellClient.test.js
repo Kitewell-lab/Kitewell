@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { Keypair, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -8,6 +9,8 @@ import {
   SOROBAN_RPC_URL,
   ZERO_ADDRESS,
   createKitewellClient,
+  decodeKitewellResult,
+  encodeKitewellArgs,
   describeContractError,
 } from "./kitewellClient";
 
@@ -48,6 +51,8 @@ function contractMethods() {
 describe("generated Kitewell client", () => {
   it("declares every method the client uses in the contract spec", () => {
     const contract = contractMethods();
+
+    expect(Object.keys(KITEWELL_CONTRACT_SPEC.methods).sort()).toEqual([...contract.keys()].sort());
 
     for (const [name, spec] of Object.entries(KITEWELL_CONTRACT_SPEC.methods)) {
       expect(contract.has(name), `contract is missing ${name}`).toBe(true);
@@ -90,6 +95,21 @@ describe("generated Kitewell client", () => {
     for (const method of ["register", "unregister", "setPaused", "readState"]) {
       expect(typeof client[method]).toBe("function");
     }
+  });
+
+  it("round trips the registry argument and result types from its binding", () => {
+    const account = Keypair.random().publicKey();
+    const [address, name] = encodeKitewellArgs("rename", [account, "Kite"]);
+    expect(decodeKitewellResult("get_admin", address)).toBe(account);
+    expect(decodeKitewellResult("get_builder", name)).toBe("Kite");
+    expect(decodeKitewellResult("get_admin", xdr.ScVal.scvVoid())).toBeNull();
+    expect(decodeKitewellResult("rename", xdr.ScVal.scvVoid())).toBeNull();
+    const [start, limit] = encodeKitewellArgs("list_builders", [0, 25]);
+    expect(decodeKitewellResult("builder_count", limit)).toBe(25);
+    expect(start.u32()).toBe(0);
+    expect(decodeKitewellResult("list_builders", xdr.ScVal.scvVec([address]))).toEqual([account]);
+    expect(decodeKitewellResult("paused", encodeKitewellArgs("set_paused", [account, true])[1])).toBe(true);
+    expect(KITEWELL_CONTRACT_SPEC.events.map((event) => event.name).sort()).toEqual(["Paused", "Register"]);
   });
 
   it("rejects a non-contract id before any RPC call", () => {

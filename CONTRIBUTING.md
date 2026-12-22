@@ -66,3 +66,14 @@ Full maintainer guide: https://docs.drips.network/wave/maintainers/participating
 ## Code of conduct
 
 See [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
+
+## Regenerating interfaces
+
+Run `npm run generate:contract` after changing the Soroban interface. Use
+Stellar CLI 27.0.0 and install the Rust `wasm32v1-none` target. The command
+builds the registry and reads its complete interface from the compiled Wasm.
+
+Edit `docs/openapi.json` for HTTP changes and run `npm run generate:api`.
+This refreshes the Markdown reference, frontend paths and response types.
+The backend serves the source at `/openapi.json` and its tests validate
+success and error responses against the documented schemas.

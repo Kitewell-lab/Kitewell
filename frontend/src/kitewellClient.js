@@ -1,18 +1,9 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
-/**
- * Generated client for `contracts/kitewell`.
- *
- * `KITEWELL_CONTRACT_SPEC` mirrors the contract's public interface — method
- * names, argument types, and result types — as produced by the Stellar CLI's
- * bindings generator for the contract spec. It is the single place the Lab
- * learns how to call the contract, so the hand-written invoke in the UI cannot
- * drift from the deployed contract unnoticed.
- *
- * The Rust contract remains the source of truth: `kitewellClient.test.js`
- * parses `contracts/kitewell/src/lib.rs` and fails when a contract method that
- * this client declares (or the Lab needs) has moved, changed arity, or gone.
- */
+import { contractInterface, contractSpecEntries } from "./generated/kitewellContract.js";
+
+const binding = new StellarSdk.contract.Spec(contractSpecEntries);
+export const KITEWELL_CONTRACT_SPEC = Object.freeze(contractInterface);
 
 /** Public Stellar RPC endpoint for Soroban reads + invokes. */
 export const SOROBAN_RPC_URL = "https://soroban-testnet.stellar.org";
@@ -24,38 +15,21 @@ export const ZERO_ADDRESS =
 const POLL_ATTEMPTS = 15;
 const POLL_INTERVAL_MS = 2000;
 
-/**
- * Contract spec subset used by the frontend.
- *
- * `args` are Soroban types from the contract's `#[contractimpl]` signatures and
- * `result` is the declared return type. `read: true` methods are simulated
- * only; the rest are signed invokes.
- */
-export const KITEWELL_CONTRACT_SPEC = Object.freeze({
-  contract: "kitewell",
-  methods: Object.freeze({
-    lab_name: { args: [], result: "string", read: true },
-    builder_count: { args: [], result: "u32", read: true },
-    get_builder: { args: ["address"], result: "Option<string>", read: true },
-    get_admin: { args: [], result: "Option<address>", read: true },
-    register: { args: ["address", "string"], result: "Result<(), Error>", read: false },
-    unregister: { args: ["address"], result: "Result<(), Error>", read: false },
-    set_paused: { args: ["address", "bool"], result: "Result<(), Error>", read: false },
-  }),
+const ERROR_TEXT = Object.freeze({
+  EmptyName: "Enter a builder name to register.",
+  AlreadyInit: "This contract has already been initialised.",
+  NotAdmin: "Only the lab admin can do that. The transaction was not submitted.",
+  Paused: "Registration is paused by the lab admin. Unpause it to register.",
+  NoPendingAdmin: "There is no pending admin to accept.",
+  NotRegistered: "This builder is not registered, so there is nothing to remove.",
 });
 
-/**
- * Plain-language versions of the contract's `Error` enum
- * (`contracts/kitewell/src/lib.rs`).
- */
-export const CONTRACT_ERROR_MESSAGES = Object.freeze({
-  1: "Enter a builder name to register.",
-  2: "This contract has already been initialised.",
-  3: "Only the lab admin can do that. The transaction was not submitted.",
-  4: "Registration is paused by the lab admin. Unpause it to register.",
-  5: "There is no pending admin to accept.",
-  6: "This builder is not registered, so there is nothing to remove.",
-});
+export const CONTRACT_ERROR_MESSAGES = Object.freeze(Object.fromEntries(
+  Object.entries(contractInterface.errors).map(([name, code]) => {
+    if (!Object.hasOwn(ERROR_TEXT, name)) throw new Error(`Missing message for contract error ${name}`);
+    return [code, ERROR_TEXT[name]];
+  }),
+));
 
 /**
  * Turn a Soroban host error into a user-facing sentence.
@@ -78,36 +52,31 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Encode a native JS value as the ScVal the contract signature expects. */
-function toScVal(type, value) {
-  if (type === "address") {
-    return StellarSdk.nativeToScVal(value, { type: "address" });
+export function encodeKitewellArgs(method, args) {
+  const inputs = binding.getFunc(method).inputs();
+  if (inputs.length !== args.length) {
+    throw new Error(`${method} expects ${inputs.length} arguments, received ${args.length}.`);
   }
-  if (type === "bool") {
-    return StellarSdk.nativeToScVal(Boolean(value), { type: "bool" });
-  }
-  if (type === "string") {
-    return StellarSdk.nativeToScVal(value, { type: "string" });
-  }
-  return StellarSdk.nativeToScVal(value);
+  return binding.funcArgsToScVals(method, Object.fromEntries(
+    inputs.map((input, index) => [input.name().toString(), args[index]]),
+  ));
 }
 
-/** Decode a contract return value, unwrapping Soroban `Option<T>`. */
-function fromScVal(result, scVal) {
+export function decodeKitewellResult(method, scVal) {
+  const spec = KITEWELL_CONTRACT_SPEC.methods[method];
+  if (!spec) throw new Error(`Unknown Kitewell contract method: ${method}`);
   if (!scVal) {
-    if (result === "u32") return 0;
-    if (result === "bool") return false;
+    if (spec.result === "u32") return 0;
+    if (spec.result === "bool") return false;
     return null;
   }
-
-  const native = StellarSdk.scValToNative(scVal);
-  if (result.startsWith("Option<")) {
-    // Option<T> arrives as an empty vec (None) or a one-element vec (Some).
-    return Array.isArray(native) ? (native.length > 0 ? native[0] : null) : native;
-  }
-  if (result === "u32") return Number(native);
-  if (result === "bool") return Boolean(native);
-  return native;
+  // Earlier mock ledgers and callers used a zero/one-element vector for Option.
+  const encoded = spec.result?.option && scVal.switch().name === "scvVec"
+    ? scVal.vec()?.[0] ?? StellarSdk.xdr.ScVal.scvVoid()
+    : scVal;
+  const value = binding.funcResToNative(method, encoded);
+  if (spec.result?.result) return value.unwrap() ?? null;
+  return value ?? null;
 }
 
 function assertContractId(contractId) {
@@ -135,13 +104,13 @@ export function createKitewellClient({
   assertContractId(contractId);
 
   const contract = new StellarSdk.Contract(contractId);
-  const rpc = server || new StellarSdk.rpc.Server(rpcUrl);
+  const endpoint = new URL(rpcUrl);
+  const allowHttp = endpoint.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
+  const rpc = server || new StellarSdk.rpc.Server(rpcUrl, { allowHttp });
 
   function buildTransaction(method, args, sourceAccount, timeout = 60) {
-    const spec = KITEWELL_CONTRACT_SPEC.methods[method];
-    if (!spec) throw new Error(`Unknown Kitewell contract method: ${method}`);
-
-    const scArgs = args.map((value, index) => toScVal(spec.args[index], value));
+    const scArgs = encodeKitewellArgs(method, args);
 
     return new StellarSdk.TransactionBuilder(sourceAccount, {
       fee: StellarSdk.BASE_FEE,
@@ -166,7 +135,7 @@ export function createKitewellClient({
       throw new Error(`${method}() simulation failed: ${simulation.error}`);
     }
 
-    return fromScVal(spec.result, simulation.result?.retval ?? null);
+    return decodeKitewellResult(method, simulation.result?.retval ?? null);
   }
 
   /**
@@ -200,12 +169,17 @@ export function createKitewellClient({
       throw new Error(describeContractError(err), { cause: err });
     }
 
+    const label = {
+      init: "Contract init",
+      propose_admin: "Propose admin",
+      accept_admin: "Accept admin",
+    }[method] ?? "Contract invoke";
     const signed = await signer(prepared.toXDR());
     const sendResult = await rpc.sendTransaction(signed);
 
     if (sendResult.status === "ERROR") {
       throw new Error(
-        `Contract invoke rejected by the network. Tx hash: ${sendResult.hash}`
+        `${label} rejected by the network. Tx hash: ${sendResult.hash}`
       );
     }
 
@@ -215,15 +189,13 @@ export function createKitewellClient({
       if (status.status === "SUCCESS") {
         return {
           hash: sendResult.hash,
-          returnValue: status.returnValue
-            ? StellarSdk.scValToNative(status.returnValue)
-            : null,
+          returnValue: decodeKitewellResult(method, status.returnValue),
           confirmed: true,
         };
       }
       if (status.status === "FAILED") {
         throw new Error(
-          `Contract invoke failed on-chain. Tx hash: ${sendResult.hash}`
+          `${label} failed on-chain. Tx hash: ${sendResult.hash}`
         );
       }
       await sleep(POLL_INTERVAL_MS);
@@ -233,37 +205,29 @@ export function createKitewellClient({
     return { hash: sendResult.hash, returnValue: null, confirmed: false };
   }
 
+  const methods = Object.fromEntries(
+    Object.entries(contractInterface.methods).map(([method, spec]) => {
+      const name = method.replace(/_([a-z])/g, (_match, letter) => letter.toUpperCase());
+      return [name, spec.read
+        ? (...args) => read(method, args)
+        : (publicKey, ...args) => {
+            const signer = args.pop();
+            return invoke(publicKey, method, [publicKey, ...args], signer);
+          }];
+    }),
+  );
+
   return {
     contractId,
     spec: KITEWELL_CONTRACT_SPEC,
-
-    labName: () => read("lab_name"),
-    builderCount: () => read("builder_count"),
-    getBuilder: (address) => read("get_builder", [address]),
-    getAdmin: () => read("get_admin"),
-
-    /**
-     * Read every value the Lab tab renders in one parallel round.
-     *
-     * @param {string|null} viewerAddress Address whose registration to show.
-     */
+    buildTransaction,
+    ...methods,
     async readState(viewerAddress) {
       const viewer = viewerAddress || ZERO_ADDRESS;
       const [labName, builderCount, builder, admin] = await Promise.all([
-        read("lab_name"),
-        read("builder_count"),
-        read("get_builder", [viewer]),
-        read("get_admin"),
+        methods.labName(), methods.builderCount(), methods.getBuilder(viewer), methods.getAdmin(),
       ]);
-
       return { labName, builderCount, builder, paused: false, admin };
     },
-
-    register: (publicKey, name, signer) =>
-      invoke(publicKey, "register", [publicKey, name], signer),
-    unregister: (publicKey, signer) =>
-      invoke(publicKey, "unregister", [publicKey], signer),
-    setPaused: (admin, paused, signer) =>
-      invoke(admin, "set_paused", [admin, paused], signer),
   };
 }

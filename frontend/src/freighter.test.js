@@ -75,6 +75,8 @@ const {
   SOROBAN_RPC_URL,
   readKitewellState,
   registerBuilderWithFreighter,
+  setPausedWithFreighter,
+  unregisterBuilderWithFreighter,
   normalizeHashMemo,
   isTxBadSeqFailure,
   buildSacTransferTransaction,
@@ -267,21 +269,18 @@ describe("readKitewellState", () => {
 
   it("falls back to the zero address when no viewer is passed", async () => {
     sorobanServerMock.simulateTransaction.mockImplementation(async (tx) => {
-      const method = tx.operations[0].func.value().functionName();
-      if (method === "get_builder") {
-        const caller = tx.operations[0].func.value().args()[0];
-        return simOk(caller);
+      const invocation = tx.operations[0].func.value();
+      switch (invocation.functionName().toString()) {
+        case "get_builder":
+          expect(StellarSdk.scValToNative(invocation.args()[0])).toBe(USER);
+          return simOk(StellarSdk.xdr.ScVal.scvVoid());
+        case "builder_count": return simOk(StellarSdk.xdr.ScVal.scvU32(0));
+        case "get_admin": return simOk(StellarSdk.xdr.ScVal.scvVoid());
+        default: return simOk(StellarSdk.nativeToScVal("Kitewell", { type: "string" }));
       }
-      if (method === "paused") return simOk(StellarSdk.nativeToScVal(false, { type: "bool" }));
-      if (method === "get_admin") return simOk(StellarSdk.xdr.ScVal.scvVec([]));
-      return simOk(StellarSdk.nativeToScVal("Kitewell", { type: "string" }));
     });
-
     const state = await readKitewellState(CONTRACT_ID, null);
-
-    expect(state.builder).toBe(
-      "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
-    );
+    expect(state.builder).toBeNull();
   });
 
   it("throws a method-tagged error when a simulation fails", async () => {

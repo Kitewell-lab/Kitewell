@@ -1,0 +1,43 @@
+name: API and contract interfaces
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  generated-interfaces:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: contracts
+      - name: Install Stellar CLI 27.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v27.0.0 -R stellar/stellar-cli --pattern stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP"
+          bin="$(find "$RUNNER_TEMP" -type f -name stellar -perm /111 -print -quit)"
+          test -n "$bin"
+          echo "$(dirname "$bin")" >> "$GITHUB_PATH"
+      - run: npm ci
+      - name: Check generated OpenAPI documentation and frontend types
+        run: node scripts/generate-api-reference.mjs --check
+      - name: Verify live backend responses against OpenAPI
+        run: npm test -w backend
+      - name: Build and verify the generated contract binding
+        run: |
+          stellar contract build --manifest-path contracts/kitewell/Cargo.toml --locked
+          node scripts/generate-contract-client.mjs --check
