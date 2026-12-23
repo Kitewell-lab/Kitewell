@@ -51,6 +51,7 @@ vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
 
 const StellarSdk = await import("@stellar/stellar-sdk");
 const { restoreContractWithFreighter, readKitewellState } = await import("./freighter");
+const { footprintOfTransaction } = await import("./restorePreamble");
 
 const TEST_PUBLIC_KEY = StellarSdk.Keypair.random().publicKey();
 const TEST_CONTRACT_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
@@ -96,6 +97,33 @@ describe("restoreContractWithFreighter", () => {
     expect(result.confirmed).toBe(true);
     expect(mockPrepareTransaction).toHaveBeenCalled();
     expect(mockSendTransaction).toHaveBeenCalled();
+  });
+
+  it("restores every key it is given, not just the instance", async () => {
+    mockPrepareTransaction.mockImplementation((tx) => Promise.resolve(tx));
+    mockSendTransaction.mockResolvedValue({ status: "PENDING", hash: "h-multi" });
+    mockGetTransaction.mockResolvedValue({ status: "SUCCESS" });
+
+    const codeKey = StellarSdk.xdr.LedgerKey.contractCode(
+      new StellarSdk.xdr.LedgerKeyContractCode({ hash: Buffer.alloc(32, 3) })
+    );
+    const entryKey = StellarSdk.xdr.LedgerKey.contractData(
+      new StellarSdk.xdr.LedgerKeyContractData({
+        contract: new StellarSdk.Address(TEST_CONTRACT_ID).toScAddress(),
+        key: StellarSdk.xdr.ScVal.scvSymbol("builder"),
+        durability: StellarSdk.xdr.ContractDataDurability.persistent(),
+      })
+    );
+
+    const result = await restoreContractWithFreighter(
+      TEST_PUBLIC_KEY,
+      TEST_CONTRACT_ID,
+      [codeKey, entryKey]
+    );
+
+    expect(result.confirmed).toBe(true);
+    const built = mockPrepareTransaction.mock.calls[0][0];
+    expect(footprintOfTransaction(built).readWrite).toHaveLength(2);
   });
 
   it("rejects when contract id is missing", async () => {
@@ -186,17 +214,58 @@ describe("restoreContractWithFreighter", () => {
 });
 
 describe("readKitewellState with archived contract", () => {
-  it("detects when contract is archived", async () => {
+  /** Build the restore preamble the RPC returns for archived entries. */
+  function preambleFor(keys) {
+    const data = new StellarSdk.SorobanDataBuilder()
+      .setReadWrite(keys)
+      .setResourceFee("1234")
+      .build();
+    return { transactionData: data.toXDR("base64"), minResourceFee: "1234" };
+  }
+
+  function builderEntryKey() {
+    return StellarSdk.xdr.LedgerKey.contractData(
+      new StellarSdk.xdr.LedgerKeyContractData({
+        contract: new StellarSdk.Address(TEST_CONTRACT_ID).toScAddress(),
+        key: StellarSdk.xdr.ScVal.scvSymbol("builder"),
+        durability: StellarSdk.xdr.ContractDataDurability.persistent(),
+      })
+    );
+  }
+
+  it("detects an archived instance from the simulation's restore preamble", async () => {
+    const instanceKey = StellarSdk.xdr.LedgerKey.contractData(
+      new StellarSdk.xdr.LedgerKeyContractData({
+        contract: new StellarSdk.Address(TEST_CONTRACT_ID).toScAddress(),
+        key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: StellarSdk.xdr.ContractDataDurability.persistent(),
+      })
+    );
+
     mockSimulateTransaction.mockResolvedValue({
-      error: "Contract instance entry is archived and needs to be restored",
+      restorePreamble: preambleFor([instanceKey]),
     });
 
     const result = await readKitewellState(TEST_CONTRACT_ID, TEST_PUBLIC_KEY);
 
     expect(result.archived).toBe(true);
+    expect(result.archivedKind).toBe("instance");
     expect(result.labName).toBe(null);
     expect(result.builderCount).toBe(0);
     expect(result.builder).toBe(null);
+    expect(result.restoreSummary).toMatch(/Restoring 1 archived entry/);
+  });
+
+  it("names a builder entry that archived on its own", async () => {
+    mockSimulateTransaction.mockResolvedValue({
+      restorePreamble: preambleFor([builderEntryKey()]),
+    });
+
+    const result = await readKitewellState(TEST_CONTRACT_ID, TEST_PUBLIC_KEY);
+
+    expect(result.archived).toBe(true);
+    expect(result.archivedKind).toBe("entry");
+    expect(result.archivedKinds).toEqual(["entry"]);
   });
 
   it("returns live state when contract is not archived", async () => {
@@ -213,17 +282,7 @@ describe("readKitewellState with archived contract", () => {
     expect(result.labName).toBe("Kitewell Lab");
   });
 
-  it("detects archived state with case-insensitive match", async () => {
-    mockSimulateTransaction.mockResolvedValue({
-      error: "Entry Archived - restore required",
-    });
-
-    const result = await readKitewellState(TEST_CONTRACT_ID, TEST_PUBLIC_KEY);
-
-    expect(result.archived).toBe(true);
-  });
-
-  it("throws for non-archived errors", async () => {
+  it("throws for a simulation failure that is not an archive", async () => {
     mockSimulateTransaction.mockResolvedValue({
       error: "Network connection failed",
     });
