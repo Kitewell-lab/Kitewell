@@ -817,6 +817,103 @@ body {
   border-top: 1px solid var(--line);
 }
 
+/* Verified home-domain badge, hover/focus tooltip, and self-builder guide */
+.domain-badge-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.domain-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  cursor: help;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.domain-badge--verified {
+  color: var(--success);
+  border-color: rgba(62, 207, 142, 0.4);
+  background: rgba(62, 207, 142, 0.12);
+}
+.domain-badge--warning {
+  color: var(--ember);
+  border-color: rgba(255, 138, 61, 0.4);
+  background: rgba(255, 138, 61, 0.12);
+}
+.domain-badge--muted,
+.domain-badge--neutral {
+  color: var(--muted);
+  border-color: rgba(139, 147, 167, 0.35);
+  background: rgba(139, 147, 167, 0.08);
+}
+
+.domain-badge__tooltip {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  width: min(290px, 75vw);
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--ink-2);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.domain-badge-wrap:hover .domain-badge__tooltip,
+.domain-badge-wrap:focus-within .domain-badge__tooltip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.builder-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.verify-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.verify-guide__steps {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.verify-guide__code {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ink);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  overflow-x: auto;
+}
+
 @media (max-width: 480px) {
   .ledger-status__values {
     grid-template-columns: 1fr;

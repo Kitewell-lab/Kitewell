@@ -145,7 +145,15 @@ import {
 } from "./accountReserve";
 import { validatePaymentAmount } from "./validatePaymentAmount";
 import { filterTransactionHistory } from "./txHistoryFilter";
-import { fetchHealth, fetchNetworkInfo, fetchLatestHorizonLedger } from "./api";
+import {
+  fetchHealth,
+  fetchNetworkInfo,
+  fetchLatestHorizonLedger,
+  fetchBuildersPageViaApi,
+  fetchBuilderVerificationViaApi,
+  fetchBuilderVerificationsBatchViaApi,
+} from "./api";
+import { HomeDomainBadge, BuilderVerificationGuide } from "./HomeDomainBadge.jsx";
 import {
   describeEndSponsorship,
   endSponsorshipWithFreighter,
@@ -424,7 +432,11 @@ export default function App() {
   const [sponsorshipsError, setSponsorshipsError] = useState(null);
   const [builderAddress, setBuilderAddress] = useState("");
   const [builderLookupResult, setBuilderLookupResult] = useState(null);
+  const [builderLookupVerification, setBuilderLookupVerification] = useState(null);
   const [builderLookupError, setBuilderLookupError] = useState(null);
+  const [builderVerifications, setBuilderVerifications] = useState({});
+  const [selfVerification, setSelfVerification] = useState(null);
+  const [verifyingAddress, setVerifyingAddress] = useState(null);
   const [adminState, setAdminState] = useState(null);
   const [proposeAdminForm, setProposeAdminForm] = useState({ address: "" });
   const [registerForm, setRegisterForm] = useState({ name: "" });
@@ -2580,10 +2592,74 @@ export default function App() {
     }
   }, [labInfo, publicKey, sessionContractId]);
 
+  const handleRecheckBuilderVerification = useCallback(
+    async (address, { refresh = true } = {}) => {
+      if (!address) return null;
+      setVerifyingAddress(address);
+      try {
+        const result = await fetchBuilderVerificationViaApi(address, networkId, {
+          refresh,
+        });
+        setBuilderVerifications((prev) => ({ ...prev, [address]: result }));
+        if (address === publicKey) {
+          setSelfVerification(result);
+        }
+        if (builderLookupResult?.address === address) {
+          setBuilderLookupVerification(result);
+        }
+        if (refresh) {
+          showToast(
+            result.status === "verified" && result.displayDomain
+              ? `Verified home domain: ${result.displayDomain}`
+              : result.reason || "Home-domain verification updated.",
+            result.status === "verified" ? "success" : "info"
+          );
+        }
+        return result;
+      } catch (err) {
+        if (refresh) {
+          showToast(
+            err.message || "Could not check home-domain verification.",
+            "error"
+          );
+        }
+        return null;
+      } finally {
+        setVerifyingAddress(null);
+      }
+    },
+    [builderLookupResult?.address, networkId, publicKey]
+  );
+
+  useEffect(() => {
+    setBuilderVerifications({});
+    setBuilderLookupVerification(null);
+    setSelfVerification(null);
+  }, [networkId]);
+
+  useEffect(() => {
+    if (!publicKey || !labState?.builder) {
+      setSelfVerification(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchBuilderVerificationViaApi(publicKey, networkId)
+      .then((result) => {
+        if (cancelled) return;
+        setSelfVerification(result);
+        setBuilderVerifications((prev) => ({ ...prev, [publicKey]: result }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [publicKey, labState?.builder, networkId]);
+
   const handleBuilderLookup = async (e) => {
     e.preventDefault();
     const contractId = labInfo?.network?.contract?.kitewell;
     setBuilderLookupResult(null);
+    setBuilderLookupVerification(null);
     setBuilderLookupError(null);
     if (!contractId) {
       setBuilderLookupError(
@@ -2593,9 +2669,21 @@ export default function App() {
     }
     setLoading("builder-lookup");
     try {
-      setBuilderLookupResult(
-        await readKitewellBuilder(contractId, builderAddress)
-      );
+      const result = await readKitewellBuilder(contractId, builderAddress);
+      setBuilderLookupResult(result);
+      try {
+        const verification = await fetchBuilderVerificationViaApi(
+          result.address,
+          networkId
+        );
+        setBuilderLookupVerification(verification);
+        setBuilderVerifications((prev) => ({
+          ...prev,
+          [result.address]: verification,
+        }));
+      } catch {
+        /* verification is display-only and non-fatal */
+      }
     } catch (err) {
       setBuilderLookupError(err.message || "Builder lookup failed.");
     } finally {
@@ -2936,7 +3024,55 @@ export default function App() {
       setLoading("builders");
       setBuilderListError(null);
       try {
-        const page = await listKitewellBuilders(contractId, { start });
+        let page = null;
+        const backendContract = labInfo?.network?.contract?.kitewell;
+        if (backendContract && backendContract === contractId) {
+          try {
+            page = await fetchBuildersPageViaApi({
+              start,
+              limit: 10,
+              network: networkId,
+              includeVerification: true,
+            });
+          } catch {
+            page = null;
+          }
+        }
+
+        if (!page) {
+          page = await listKitewellBuilders(contractId, { start });
+          if (page.rows.length > 0) {
+            try {
+              const batch = await fetchBuilderVerificationsBatchViaApi(
+                page.rows.map((row) => row.address),
+                networkId
+              );
+              page = {
+                ...page,
+                rows: page.rows.map((row) => ({
+                  ...row,
+                  verification: batch.results?.[row.address] ?? null,
+                })),
+              };
+            } catch {
+              /* verification is display-only and non-fatal */
+            }
+          }
+        }
+
+        const verificationEntries = {};
+        for (const row of page.rows) {
+          if (row.verification) {
+            verificationEntries[row.address] = row.verification;
+          }
+        }
+        if (Object.keys(verificationEntries).length > 0) {
+          setBuilderVerifications((prev) => ({ ...prev, ...verificationEntries }));
+          if (publicKey && verificationEntries[publicKey]) {
+            setSelfVerification(verificationEntries[publicKey]);
+          }
+        }
+
         setBuilderList((previous) =>
           appendBuilderPage(previous, { ...page, start }, contractId)
         );
@@ -2949,7 +3085,7 @@ export default function App() {
         setLoading("");
       }
     },
-    [configuredContractId]
+    [configuredContractId, labInfo?.network?.contract?.kitewell, networkId, publicKey]
   );
 
   // Issue #572: the draft is the unsigned three-op envelope that only the new
@@ -6285,16 +6421,40 @@ export default function App() {
                       )}
                       {builderList.rows.length > 0 ? (
                         <ul className="balance-list">
-                          {builderList.rows.map((row) => (
-                            <li key={row.address} className="balance-row">
-                              <div>
-                                <strong>{row.name ?? "—"}</strong>
-                                <span className="muted balance-row__issuer">
-                                  {shortenAddress(row.address)}
-                                </span>
-                              </div>
-                            </li>
-                          ))}
+                          {builderList.rows.map((row) => {
+                            const verification =
+                              builderVerifications[row.address] ?? row.verification ?? null;
+                            const isOwnEntry = Boolean(publicKey && row.address === publicKey);
+                            return (
+                              <li key={row.address} className="balance-row">
+                                <div>
+                                  <div className="builder-row__head">
+                                    <strong>{row.name ?? "—"}</strong>
+                                    <HomeDomainBadge verification={verification} />
+                                  </div>
+                                  <span className="muted balance-row__issuer">
+                                    {shortenAddress(row.address)}
+                                  </span>
+                                </div>
+                                {isOwnEntry && (
+                                  <button
+                                    type="button"
+                                    className="btn btn--secondary btn--sm"
+                                    onClick={() =>
+                                      handleRecheckBuilderVerification(row.address, {
+                                        refresh: true,
+                                      })
+                                    }
+                                    disabled={verifyingAddress === row.address}
+                                  >
+                                    {verifyingAddress === row.address
+                                      ? "Checking…"
+                                      : "Check again"}
+                                  </button>
+                                )}
+                              </li>
+                            );
+                          })}
                         </ul>
                       ) : (
                         <p className="muted">
@@ -6359,13 +6519,50 @@ export default function App() {
                   )}
                   {builderLookupResult && (
                     <div className="info-box">
-                      <span className="eyebrow">Builder</span>
+                      <div className="builder-row__head">
+                        <span className="eyebrow">Builder</span>
+                        <HomeDomainBadge
+                          verification={
+                            builderVerifications[builderLookupResult.address] ??
+                            builderLookupVerification
+                          }
+                        />
+                      </div>
                       {builderLookupResult.registered ? (
                         <code>{builderLookupResult.name}</code>
                       ) : (
                         <span className="muted">Not registered</span>
                       )}
+                      {publicKey && builderLookupResult.address === publicKey && (
+                        <div style={{ marginTop: 10 }}>
+                          <BuilderVerificationGuide
+                            address={publicKey}
+                            verification={
+                              builderVerifications[publicKey] ??
+                              builderLookupVerification ??
+                              selfVerification
+                            }
+                            checking={verifyingAddress === publicKey}
+                            onCheckAgain={() =>
+                              handleRecheckBuilderVerification(publicKey, {
+                                refresh: true,
+                              })
+                            }
+                          />
+                        </div>
+                      )}
                     </div>
+                  )}
+
+                  {publicKey && labState?.builder && (
+                    <BuilderVerificationGuide
+                      address={publicKey}
+                      verification={builderVerifications[publicKey] ?? selfVerification}
+                      checking={verifyingAddress === publicKey}
+                      onCheckAgain={() =>
+                        handleRecheckBuilderVerification(publicKey, { refresh: true })
+                      }
+                    />
                   )}
 
                   <form className="form" onSubmit={handleRegister}>

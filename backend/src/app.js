@@ -7,8 +7,20 @@ import { resolveNetwork, resolveRequestNetwork } from "./networkConfig.js";
 import { mapTransactionFee } from "./transactionFee.js";
 import { createStreamGateway } from "./streamGateway.js";
 import { contractStatus, createSorobanRpcClient } from "./sorobanRpc.js";
+import { createHomeDomainVerifier } from "./homeDomainVerify.js";
 
 const BUILDER_PAGE_MAX = 50;
+
+function truthyQueryFlag(value) {
+  return value === "1" || value === "true";
+}
+
+function isValidBuilderAddress(address) {
+  return (
+    StellarSdk.StrKey.isValidEd25519PublicKey(address) ||
+    StellarSdk.StrKey.isValidContract(address)
+  );
+}
 
 function pageNumber(value, fallback, label, min) {
   if (value === undefined) return fallback;
@@ -44,7 +56,16 @@ function readValue(result) {
  * @param {object} [options.streamLimits] Override stream limits for tests.
  * @returns {import("express").Express} The configured app (not listening).
  */
-export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}) {
+export function createApp({
+  horizon,
+  rpc,
+  env = process.env,
+  streamLimits,
+  tomlFetch,
+  homeDomainCacheTtls,
+  homeDomainNow,
+  homeDomainVerifier: injectedVerifier,
+} = {}) {
   const {
     network: NETWORK,
     passphrase: NETWORK_PASSPHRASE,
@@ -124,6 +145,16 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
       sorobanRpcUrl: isConfigured ? SOROBAN_RPC_URL : config.sorobanRpcUrl,
     };
   }
+
+  const homeDomainVerifier =
+    injectedVerifier ||
+    createHomeDomainVerifier({
+      serverFor,
+      fetchFn: tomlFetch,
+      successTtlMs: homeDomainCacheTtls?.successTtlMs,
+      failureTtlMs: homeDomainCacheTtls?.failureTtlMs,
+      now: homeDomainNow,
+    });
 
   const app = express();
   const readCache = new Map();
@@ -278,6 +309,8 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     } catch (error) {
       return res.status(400).json({ error: error.message });
     }
+    const includeVerification = truthyQueryFlag(req.query.includeVerification);
+    const refreshVerification = truthyQueryFlag(req.query.refresh);
     const client = rpcFor(network.network);
     try {
       // The contract itself enforces a 50-address cap. Count determines whether
@@ -291,6 +324,16 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
         address,
         name: readValue(await client.simulateRead(KITEWELL_CONTRACT_ID, "get_builder", [address])),
       })));
+      if (includeVerification && rows.length > 0) {
+        const verifications = await homeDomainVerifier.verifyMany(
+          rows.map((row) => row.address),
+          network.network,
+          { refresh: refreshVerification }
+        );
+        for (let i = 0; i < rows.length; i += 1) {
+          rows[i].verification = verifications[i];
+        }
+      }
       const next = start + rows.length;
       res.json({ start, limit, rows, nextStart: next < readValue(count) ? next : null });
     } catch (error) {
@@ -298,17 +341,62 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     }
   });
 
+  app.get("/api/registry/verifications", async (req, res) => {
+    const network = requestNetwork(req, res);
+    if (!network) return;
+    const raw = String(req.query.addresses ?? "").trim();
+    if (!raw) {
+      return res.json({ network: network.network, rows: [], results: {} });
+    }
+    const addresses = raw
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (addresses.length > BUILDER_PAGE_MAX) {
+      return res.status(400).json({ error: `At most ${BUILDER_PAGE_MAX} addresses may be verified per call` });
+    }
+    for (const addr of addresses) {
+      if (!isValidBuilderAddress(addr)) {
+        return res.status(400).json({ error: "Invalid Stellar builder address" });
+      }
+    }
+    const refresh = truthyQueryFlag(req.query.refresh);
+    const rows = await homeDomainVerifier.verifyMany(addresses, network.network, { refresh });
+    const results = Object.fromEntries(rows.map((row) => [row.address, row]));
+    res.json({ network: network.network, rows, results });
+  });
+
+  app.get("/api/registry/builders/:address/verification", async (req, res) => {
+    const network = requestNetwork(req, res);
+    if (!network) return;
+    const { address } = req.params;
+    if (!isValidBuilderAddress(address)) {
+      return res.status(400).json({ error: "Invalid Stellar builder address" });
+    }
+    const refresh = truthyQueryFlag(req.query.refresh);
+    const verification = await homeDomainVerifier.verify(address, network.network, { refresh });
+    res.json(verification);
+  });
+
   app.get("/api/registry/builders/:address", async (req, res) => {
     const network = registryRequest(req, res);
     if (!network) return;
     const { address } = req.params;
-    if (!StellarSdk.StrKey.isValidEd25519PublicKey(address)) {
+    if (!isValidBuilderAddress(address)) {
       return res.status(400).json({ error: "Invalid Stellar public key" });
     }
+    const includeVerification = truthyQueryFlag(req.query.includeVerification);
+    const refreshVerification = truthyQueryFlag(req.query.refresh);
     try {
       const name = readValue(await rpcFor(network.network)
         .simulateRead(KITEWELL_CONTRACT_ID, "get_builder", [address]));
       if (name === null) return res.status(404).json({ error: "Builder not found" });
+      if (includeVerification) {
+        const verification = await homeDomainVerifier.verify(address, network.network, {
+          refresh: refreshVerification,
+        });
+        return res.json({ address, name, verification });
+      }
       res.json({ address, name });
     } catch (error) {
       registryFailure(res, error);

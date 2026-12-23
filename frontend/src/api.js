@@ -106,6 +106,69 @@ export async function fetchPaymentsViaApi(publicKey, limit = 15, cursor, network
   return { records: data.records || [], nextCursor: data.nextCursor ?? null };
 }
 
+/**
+ * Fetch one page of registered builders from the backend, optionally including
+ * cached two-way home-domain verification status in a single call.
+ */
+export async function fetchBuildersPageViaApi({
+  start = 0,
+  limit = 10,
+  network,
+  includeVerification = true,
+  refresh = false,
+} = {}) {
+  const params = new URLSearchParams({
+    start: String(start),
+    limit: String(limit),
+  });
+  if (network != null) params.set("network", network);
+  if (includeVerification) params.set("includeVerification", "1");
+  if (refresh) params.set("refresh", "1");
+
+  const res = await fetch(`${API_BASE}/api/registry/builders?${params.toString()}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Builders fetch failed");
+  return data;
+}
+
+/** Fetch home-domain verification status for a single builder address. */
+export async function fetchBuilderVerificationViaApi(
+  address,
+  network,
+  { refresh = false } = {}
+) {
+  const params = new URLSearchParams();
+  if (network != null) params.set("network", network);
+  if (refresh) params.set("refresh", "1");
+
+  const query = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(
+    `${API_BASE}/api/registry/builders/${encodeURIComponent(address)}/verification${query}`
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Builder verification failed");
+  return data;
+}
+
+/** Fetch home-domain verification statuses for a page of builder addresses in one call. */
+export async function fetchBuilderVerificationsBatchViaApi(
+  addresses,
+  network,
+  { refresh = false } = {}
+) {
+  const list = Array.isArray(addresses) ? addresses.filter(Boolean) : [];
+  if (list.length === 0) return { network, rows: [], results: {} };
+
+  const params = new URLSearchParams({ addresses: list.join(",") });
+  if (network != null) params.set("network", network);
+  if (refresh) params.set("refresh", "1");
+
+  const res = await fetch(`${API_BASE}/api/registry/verifications?${params.toString()}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Builder verifications fetch failed");
+  return data;
+}
+
 /** How long the custom network form waits for a Horizon root before refusing. */
 export const HORIZON_ROOT_TIMEOUT_MS = 5000;
 
