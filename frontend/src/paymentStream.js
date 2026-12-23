@@ -4,6 +4,8 @@ import { mapTransactionFee, mapTransactionSources } from "./historyFee";
 import { paymentMemoFields } from "./paymentMemo";
 import { API_BASE } from "./config";
 import { createStreamManager } from "./streamManager";
+import { createTraceparent } from "./tracing";
+import { tracedFetch } from "./api";
 
 /**
  * Stream payments for the connected account while the history tab is open.
@@ -74,13 +76,16 @@ export function gatewayPaymentsStreamUrl(publicKey, networkId, { cursor } = {}) 
   url.searchParams.set("network", networkId);
   url.searchParams.set("types", "payments");
   if (cursor) url.searchParams.set("cursor", cursor);
+  // Browser EventSource cannot send custom headers, so the W3C traceparent
+  // travels as a query parameter; the backend accepts it there for streams.
+  url.searchParams.set("traceparent", createTraceparent().header);
   return url.toString();
 }
 
 async function backendReachable() {
   try {
-    const response = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(1500) });
-    return response.ok;
+    const { res } = await tracedFetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(1500) });
+    return res.ok;
   } catch { return false; }
 }
 

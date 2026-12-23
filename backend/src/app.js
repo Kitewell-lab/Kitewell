@@ -7,6 +7,12 @@ import { resolveNetwork, resolveRequestNetwork } from "./networkConfig.js";
 import { mapTransactionFee, mapTransactionSources } from "./transactionFee.js";
 import { createStreamGateway } from "./streamGateway.js";
 import { contractStatus, createSorobanRpcClient } from "./sorobanRpc.js";
+import {
+  createTracer,
+  hostOf,
+  tracingMiddleware,
+  TRACEPARENT_HEADER,
+} from "./tracing.js";
 
 const BUILDER_PAGE_MAX = 50;
 
@@ -44,7 +50,14 @@ function readValue(result) {
  * @param {object} [options.streamLimits] Override stream limits for tests.
  * @returns {import("express").Express} The configured app (not listening).
  */
-export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}) {
+export function createApp({ horizon, rpc, env = process.env, streamLimits, tracer, exporter, samplingRatio } = {}) {
+  const activeTracer =
+    tracer ??
+    createTracer({
+      exporter,
+      samplingRatio,
+      env,
+    });
   const {
     network: NETWORK,
     passphrase: NETWORK_PASSPHRASE,
@@ -79,6 +92,68 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
       }));
     }
     return rpcByNetwork.get(network);
+  }
+
+  /** Trace-aware Soroban RPC client for one request: every read is a short
+   * client span with the target host, operation, duration and outcome. */
+  function tracedRpcFor(req, network) {
+    const base = rpcFor(network);
+    const targetHost = hostOf(
+      network === NETWORK ? SOROBAN_RPC_URL : resolveRequestNetwork(network).sorobanRpcUrl,
+    );
+    const parent = req?.trace ?? null;
+    const wrap = (name, attributes, run) =>
+      parent
+        ? activeTracer.withSpan(parent, name, "CLIENT", attributes, run)
+        : run();
+    return {
+      simulateRead: (contractId, method, args) =>
+        wrap(
+          `soroban.rpc.simulateRead ${method}`,
+          {
+            "server.address": targetHost,
+            "rpc.system": "soroban",
+            "rpc.service": contractId,
+            "rpc.method": method,
+          },
+          () => base.simulateRead(contractId, method, args),
+        ),
+      getLedgerEntries: (...keys) =>
+        wrap(
+          "soroban.rpc.getLedgerEntries",
+          { "server.address": targetHost, "rpc.system": "soroban", "rpc.method": "getLedgerEntries" },
+          () => base.getLedgerEntries(...keys),
+        ),
+      getLatestLedger: () =>
+        wrap(
+          "soroban.rpc.getLatestLedger",
+          { "server.address": targetHost, "rpc.system": "soroban", "rpc.method": "getLatestLedger" },
+          () => base.getLatestLedger(),
+        ),
+      getEvents: (request) =>
+        wrap(
+          "soroban.rpc.getEvents",
+          { "server.address": targetHost, "rpc.system": "soroban", "rpc.method": "getEvents" },
+          () => base.getEvents(request),
+        ),
+    };
+  }
+
+  function horizonHostFor(network) {
+    return hostOf(network === NETWORK ? HORIZON_URL : resolveRequestNetwork(network).horizonUrl);
+  }
+
+  function traceHorizon(req, name, network, operation, run) {
+    const parent = req?.trace ?? null;
+    const attributes = {
+      "server.address": horizonHostFor(network),
+      "http.method": "GET",
+      "horizon.operation": operation,
+      ...(req?.params?.address ? { "stellar.account": req.params.address } : {}),
+    };
+    return parent
+      ? activeTracer.withSpan(parent, name, "CLIENT", attributes, run)
+      : run();
   }
 
   function serverFor(network) {
@@ -145,6 +220,8 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   const gateway = createStreamGateway({
     serverFor,
     limits: streamLimits,
+    tracer: activeTracer,
+    targetHostFor: horizonHostFor,
     invalidate(network, account) {
       const owner = accountKey(network, account);
       if (!cacheVersion.has(owner) && cacheVersion.size >= 5000) {
@@ -157,24 +234,9 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   });
   app.locals.closeStreams = gateway.shutdown;
 
-  /** One JSON log line per request: method, path, status, ms */
-  function requestLogger(req, res, next) {
-    const start = process.hrtime.bigint();
-    res.on("finish", () => {
-      const ms =
-        Math.round((Number(process.hrtime.bigint() - start) / 1e6) * 10) / 10;
-      console.log(
-        JSON.stringify({
-          ts: new Date().toISOString(),
-          method: req.method,
-          path: req.originalUrl,
-          status: res.statusCode,
-          ms,
-        }),
-      );
-    });
-    next();
-  }
+  /** Issue #861: W3C trace context + one trace-aware JSON log line per
+   * request. Replaces the old inline requestLogger. */
+  const requestLogger = tracingMiddleware({ tracer: activeTracer });
 
   /** Fixed-window per-IP rate limiter (own bucket map per app) */
   const rateLimit = createRateLimiter({
@@ -182,7 +244,18 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     max: RATE_LIMIT_MAX,
   });
 
-  app.use(cors({ origin: true }));
+  app.use(cors({
+    origin: true,
+    allowedHeaders: [
+      "Content-Type",
+      TRACEPARENT_HEADER,
+      "tracestate",
+      "x-kitewell-network",
+      "Last-Event-ID",
+      "X-Request-Id",
+    ],
+    exposedHeaders: [TRACEPARENT_HEADER, "X-Request-Id"],
+  }));
   app.use(express.json());
   app.use(requestLogger);
   app.use("/api", rateLimit);
@@ -200,7 +273,7 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     let status = KITEWELL_CONTRACT_ID ? "configured" : "not_deployed";
     if (KITEWELL_CONTRACT_ID) {
       try {
-        status = await contractStatus(rpcFor(NETWORK), KITEWELL_CONTRACT_ID);
+        status = await contractStatus(tracedRpcFor(_req, NETWORK), KITEWELL_CONTRACT_ID);
       } catch {
         // Keep network configuration available during RPC outages.
       }
@@ -242,7 +315,7 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   app.get("/api/registry", async (req, res) => {
     const network = registryRequest(req, res);
     if (!network) return;
-    const client = rpcFor(network.network);
+    const client = tracedRpcFor(req, network.network);
     try {
       const [labName, builderCount, paused, admin, pendingAdmin] = await Promise.all([
         client.simulateRead(KITEWELL_CONTRACT_ID, "lab_name"),
@@ -278,7 +351,7 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     } catch (error) {
       return res.status(400).json({ error: error.message });
     }
-    const client = rpcFor(network.network);
+    const client = tracedRpcFor(req, network.network);
     try {
       // The contract itself enforces a 50-address cap. Count determines whether
       // another page exists even when this request uses the full cap.
@@ -306,7 +379,7 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
       return res.status(400).json({ error: "Invalid Stellar public key" });
     }
     try {
-      const name = readValue(await rpcFor(network.network)
+      const name = readValue(await tracedRpcFor(req, network.network)
         .simulateRead(KITEWELL_CONTRACT_ID, "get_builder", [address]));
       if (name === null) return res.status(404).json({ error: "Builder not found" });
       res.json({ address, name });
@@ -330,7 +403,9 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     if (hit) return res.json(hit);
 
     try {
-      const account = await serverFor(network.network).loadAccount(address);
+      const account = await traceHorizon(req, "horizon.loadAccount", network.network, "loadAccount", () =>
+        serverFor(network.network).loadAccount(address),
+      );
       const balances = mapBalances(account.balances);
 
       res.json(save(key, {
@@ -390,7 +465,9 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
       // Paging backwards from the caller's cursor; omit it for the first page.
       if (cursor) request = request.cursor(cursor);
 
-      const payments = await request.call();
+      const payments = await traceHorizon(req, "horizon.payments", network.network, "payments", () =>
+        request.call(),
+      );
 
       const records = payments.records
         .filter((p) => p.type === "payment")

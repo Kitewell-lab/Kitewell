@@ -102,6 +102,29 @@ body {
 .toast__link:hover {
   text-decoration: none;
 }
+.toast__trace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+.toast__trace code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+.toast__copy {
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.toast__copy:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
 .toast--success {
   background: var(--success);
   color: #062015;
