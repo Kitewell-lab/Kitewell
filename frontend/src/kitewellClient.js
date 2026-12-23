@@ -1,4 +1,8 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
+import { describeContractError } from "./contractErrors";
+import { runSorobanTransaction, SorobanRunnerError } from "./sorobanRunner";
+
+export { CONTRACT_ERROR_MESSAGES, describeContractError } from "./contractErrors";
 
 /**
  * Generated client for `contracts/kitewell`.
@@ -21,9 +25,6 @@ export const SOROBAN_RPC_URL = "https://soroban-testnet.stellar.org";
 export const ZERO_ADDRESS =
   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
-const POLL_ATTEMPTS = 15;
-const POLL_INTERVAL_MS = 2000;
-
 /**
  * Contract spec subset used by the frontend.
  *
@@ -43,40 +44,6 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
     set_paused: { args: ["address", "bool"], result: "Result<(), Error>", read: false },
   }),
 });
-
-/**
- * Plain-language versions of the contract's `Error` enum
- * (`contracts/kitewell/src/lib.rs`).
- */
-export const CONTRACT_ERROR_MESSAGES = Object.freeze({
-  1: "Enter a builder name to register.",
-  2: "This contract has already been initialised.",
-  3: "Only the lab admin can do that. The transaction was not submitted.",
-  4: "Registration is paused by the lab admin. Unpause it to register.",
-  5: "There is no pending admin to accept.",
-  6: "This builder is not registered, so there is nothing to remove.",
-});
-
-/**
- * Turn a Soroban host error into a user-facing sentence.
- *
- * Simulation and submission both report contract errors as
- * `Error(Contract, #N)`; unknown errors keep their original message so a real
- * failure is never hidden.
- */
-export function describeContractError(error) {
-  const message = error?.message || String(error ?? "");
-  const match = message.match(/Error\(Contract,\s*#(\d+)\)/i);
-  if (match) {
-    const mapped = CONTRACT_ERROR_MESSAGES[Number(match[1])];
-    if (mapped) return mapped;
-  }
-  return message || "Contract invoke failed.";
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /** Encode a native JS value as the ScVal the contract signature expects. */
 function toScVal(type, value) {
@@ -191,46 +158,32 @@ export function createKitewellClient({
     const sourceAccount = await rpc.getAccount(publicKey);
     const transaction = buildTransaction(method, args, sourceAccount);
 
-    // Simulation fills in auth entries + resource fees for the invoke, and
-    // surfaces contract errors (paused, NotAdmin, …) before a signature.
-    let prepared;
+    let result;
     try {
-      prepared = await rpc.prepareTransaction(transaction);
-    } catch (err) {
-      throw new Error(describeContractError(err), { cause: err });
-    }
-
-    const signed = await signer(prepared.toXDR());
-    const sendResult = await rpc.sendTransaction(signed);
-
-    if (sendResult.status === "ERROR") {
-      throw new Error(
-        `Contract invoke rejected by the network. Tx hash: ${sendResult.hash}`
-      );
-    }
-
-    // RPC submission is asynchronous: poll getTransaction until applied.
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-      const status = await rpc.getTransaction(sendResult.hash);
-      if (status.status === "SUCCESS") {
-        return {
-          hash: sendResult.hash,
-          returnValue: status.returnValue
-            ? StellarSdk.scValToNative(status.returnValue)
-            : null,
-          confirmed: true,
-        };
+      result = await runSorobanTransaction(transaction, signer, {
+        server: rpc,
+        networkPassphrase,
+        label: "Contract invoke",
+        mapSimulationError: describeContractError,
+      });
+    } catch (error) {
+      if (
+        error instanceof SorobanRunnerError &&
+        error.phase === "sign" &&
+        error.cause
+      ) {
+        // Preserve the signer's typed rejection (for example Freighter's
+        // cancelled error) instead of wrapping it in a plain runner error.
+        throw error.cause;
       }
-      if (status.status === "FAILED") {
-        throw new Error(
-          `Contract invoke failed on-chain. Tx hash: ${sendResult.hash}`
-        );
-      }
-      await sleep(POLL_INTERVAL_MS);
+      throw error;
     }
 
-    // Still pending after the polling window; the tx may land shortly.
-    return { hash: sendResult.hash, returnValue: null, confirmed: false };
+    return {
+      hash: result.hash,
+      returnValue: result.returnValue,
+      confirmed: result.confirmed,
+    };
   }
 
   return {

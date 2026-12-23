@@ -62,7 +62,8 @@ const TEST_CONTRACT_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCY
 
 beforeEach(() => {
   vi.clearAllMocks();
-  
+  mockSimulateTransaction.mockReset();
+
   mockGetAccount.mockResolvedValue(
     new StellarSdk.Account(TEST_ADMIN, "1000")
   );

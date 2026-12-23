@@ -37,6 +37,7 @@ import {
 import { pageBuilderAddresses } from "./builderDirectory";
 import { getFeePerOperation } from "./feeSetting";
 import { createKitewellClient } from "./kitewellClient";
+import { runSorobanTransaction, SorobanRunnerError } from "./sorobanRunner";
 import { fetchRegistryViaApi } from "./api";
 import {
   formatStroops,
@@ -104,13 +105,6 @@ export const MAX_KITEWELL_EVENTS = 200;
 const ZERO_ADDRESS =
   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
-const POLL_ATTEMPTS = 15;
-const POLL_INTERVAL_MS = 2000;
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function scOptionToNative(scVal) {
   if (!scVal) return null;
   const native = StellarSdk.scValToNative(scVal);
@@ -134,7 +128,31 @@ function kitewellClient(contractId) {
     contractId,
     networkPassphrase: currentPassphrase(),
     rpcUrl: getActiveNetwork().rpcUrl,
+    server: getActiveRpcServer(),
   });
+}
+
+/** Run a built Soroban transaction through the shared runner with Freighter. */
+async function runWithFreighter(transaction, publicKey, label, extraOptions = {}) {
+  try {
+    return await runSorobanTransaction(transaction, freighterSigner(publicKey), {
+      server: getActiveRpcServer(),
+      networkPassphrase: currentPassphrase(),
+      label,
+      ...extraOptions,
+    });
+  } catch (error) {
+    if (
+      error instanceof SorobanRunnerError &&
+      error.phase === "sign" &&
+      error.cause
+    ) {
+      // Preserve the signer's typed rejection (for example Freighter's
+      // cancelled error) instead of wrapping it in a plain runner error.
+      throw error.cause;
+    }
+    throw error;
+  }
 }
 
 /** Send prepared XDR to Freighter and return the signed transaction. */
@@ -199,32 +217,14 @@ function contractIdFromResult(resultXdr) {
   }
 }
 
-/** Prepare, sign with Freighter, submit, and poll until the tx is applied. */
+/** Prepare, sign with Freighter, submit, and wait for the final status. */
 async function prepareSignSubmit(transaction, publicKey, label) {
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
-  const sendResult = await sorobanRpc.sendTransaction(signedTx);
-
-  if (sendResult.status === "ERROR") {
-    throw new Error(
-      `${label} rejected by the network. Tx hash: ${sendResult.hash}`
-    );
-  }
-
-  // RPC submission is asynchronous: poll getTransaction until applied.
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-    const status = await sorobanRpc.getTransaction(sendResult.hash);
-    if (status.status === "SUCCESS") {
-      return { hash: sendResult.hash, returnValue: status.returnValue ?? null, status };
-    }
-    if (status.status === "FAILED") {
-      throw new Error(`${label} failed on-chain. Tx hash: ${sendResult.hash}`);
-    }
-    await sleep(POLL_INTERVAL_MS);
-  }
-
-  // Still pending after the polling window; the tx may land shortly.
-  return { hash: sendResult.hash, returnValue: null, status: null };
+  const result = await runWithFreighter(transaction, publicKey, label);
+  return {
+    hash: result.hash,
+    returnValue: result.returnValue,
+    status: result.confirmed ? result.raw : null,
+  };
 }
 
 /**
@@ -612,30 +612,8 @@ export async function proposeAdminWithFreighter(
     sourceAccount
   );
 
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
-  const sendResult = await sorobanRpc.sendTransaction(signedTx);
-
-  if (sendResult.status === "ERROR") {
-    throw new Error(
-      `Propose admin rejected by the network. Tx hash: ${sendResult.hash}`
-    );
-  }
-
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-    const status = await sorobanRpc.getTransaction(sendResult.hash);
-    if (status.status === "SUCCESS") {
-      return { hash: sendResult.hash, confirmed: true };
-    }
-    if (status.status === "FAILED") {
-      throw new Error(
-        `Propose admin failed on-chain. Tx hash: ${sendResult.hash}`
-      );
-    }
-    await sleep(POLL_INTERVAL_MS);
-  }
-
-  return { hash: sendResult.hash, confirmed: false };
+  const result = await runWithFreighter(transaction, publicKey, "Propose admin");
+  return { hash: result.hash, confirmed: result.confirmed };
 }
 
 /**
@@ -705,18 +683,33 @@ export async function simulateRegisterBuilder(publicKey, contractId, name) {
  * @param {string} contractId - The contract's C… address
  * @returns {Promise<{ hash: string, confirmed: boolean }>}
  */
-export async function acceptAdminWithFreighter(publicKey, contractId) {
+export async function acceptAdminWithFreighter(
+  publicKey,
+  contractId,
+  expectedPassphrase = currentPassphrase()
+) {
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
     throw new Error("Pending admin address is invalid.");
+  }
+  if (!StellarSdk.StrKey.isValidContract(contractId)) {
+    throw new Error(
+      "Contract ID must be a valid Soroban contract strkey (C…)."
+    );
   }
 
   await assertFreighterNetwork(expectedPassphrase);
 
-  return kitewellClient(contractId).register(
-    publicKey,
-    trimmed,
-    freighterSigner(publicKey)
+  const contract = new StellarSdk.Contract(contractId);
+  const sourceAccount = await sorobanRpc.getAccount(publicKey);
+  const transaction = buildContractTx(
+    contract,
+    "accept_admin",
+    [StellarSdk.nativeToScVal(publicKey, { type: "address" })],
+    sourceAccount
   );
+
+  const result = await runWithFreighter(transaction, publicKey, "Accept admin");
+  return { hash: result.hash, confirmed: result.confirmed };
 }
 
 /** Rename the connected builder's own check-in. */
@@ -745,36 +738,16 @@ export async function renameBuilderWithFreighter(
   const sourceAccount = await sorobanRpc.getAccount(publicKey);
   const transaction = buildContractTx(
     contract,
-    "accept_admin",
-    [StellarSdk.nativeToScVal(publicKey, { type: "address" })],
+    "rename",
+    [
+      StellarSdk.nativeToScVal(publicKey, { type: "address" }),
+      StellarSdk.nativeToScVal(trimmed, { type: "string" }),
+    ],
     sourceAccount
   );
 
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
-  const sendResult = await sorobanRpc.sendTransaction(signedTx);
-
-  if (sendResult.status === "ERROR") {
-    throw new Error(
-      `Accept admin rejected by the network. Tx hash: ${sendResult.hash}`
-    );
-  }
-
-  // Poll for confirmation
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-    const status = await sorobanRpc.getTransaction(sendResult.hash);
-    if (status.status === "SUCCESS") {
-      return { hash: sendResult.hash, confirmed: true };
-    }
-    if (status.status === "FAILED") {
-      throw new Error(
-        `Accept admin failed on-chain. Tx hash: ${sendResult.hash}`
-      );
-    }
-    await sleep(POLL_INTERVAL_MS);
-  }
-
-  return { hash: sendResult.hash, confirmed: false };
+  const result = await runWithFreighter(transaction, publicKey, "Contract invoke");
+  return { hash: result.hash, confirmed: result.confirmed };
 }
 
 /** Restore an archived contract instance from the Soroban ledger. */
@@ -815,33 +788,8 @@ export async function restoreContractWithFreighter(publicKey, contractId) {
     .setTimeout(180)
     .build();
 
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
-  const sendResult = await sorobanRpc.sendTransaction(signedTx);
-
-  if (sendResult.status === "ERROR") {
-    throw new Error(
-      `Restore operation rejected by the network. Tx hash: ${sendResult.hash}`
-    );
-  }
-
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-    const status = await sorobanRpc.getTransaction(sendResult.hash);
-    if (status.status === "SUCCESS") {
-      return {
-        hash: sendResult.hash,
-        confirmed: true,
-      };
-    }
-    if (status.status === "FAILED") {
-      throw new Error(
-        `Restore operation failed on-chain. Tx hash: ${sendResult.hash}`
-      );
-    }
-    await sleep(POLL_INTERVAL_MS);
-  }
-
-  return { hash: sendResult.hash, confirmed: false };
+  const result = await runWithFreighter(transaction, publicKey, "Restore operation");
+  return { hash: result.hash, confirmed: result.confirmed };
 }
 
 /**
@@ -1847,13 +1795,8 @@ export async function sendSacTransferWithFreighter({
     asset,
     account.sequence
   );
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
-  const result = await sorobanRpc.sendTransaction(signedTx);
-  if (result.status === "ERROR") {
-    throw new Error(`SAC transfer rejected by the network. Tx hash: ${result.hash}`);
-  }
-  return { hash: result.hash, confirmed: false };
+  const result = await runWithFreighter(transaction, publicKey, "SAC transfer");
+  return { hash: result.hash, confirmed: result.confirmed };
 }
 
 export const sendSacAssetTransferWithFreighter = sendSacTransferWithFreighter;
@@ -2615,37 +2558,11 @@ export async function extendContractTtlWithFreighter(
     .setTimeout(180)
     .build();
 
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
-  const sendResult = await sorobanRpc.sendTransaction(signedTx);
-
-  if (sendResult.status === "ERROR") {
-    throw new Error(
-      `TTL extension rejected by the network. Tx hash: ${sendResult.hash}`
-    );
-  }
-
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-    const status = await sorobanRpc.getTransaction(sendResult.hash);
-    if (status.status === "SUCCESS") {
-      return {
-        hash: sendResult.hash,
-        liveUntilLedgerSeq: target,
-        confirmed: true,
-      };
-    }
-    if (status.status === "FAILED") {
-      throw new Error(
-        `TTL extension failed on-chain. Tx hash: ${sendResult.hash}`
-      );
-    }
-    await sleep(POLL_INTERVAL_MS);
-  }
-
+  const result = await runWithFreighter(transaction, publicKey, "TTL extension");
   return {
-    hash: sendResult.hash,
+    hash: result.hash,
     liveUntilLedgerSeq: target,
-    confirmed: false,
+    confirmed: result.confirmed,
   };
 }
 
@@ -2890,14 +2807,7 @@ export async function extendCodeTTL(publicKey, wasmHash, extendTo, currentLedger
     .setTimeout(180)
     .build();
 
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
-  const result = await sorobanRpc.sendTransaction(signedTx);
-
-  if (result.status === "ERROR") {
-    throw new Error("Code TTL extension rejected by the network.");
-  }
-
+  const result = await runWithFreighter(transaction, publicKey, "Code TTL extension");
   return { hash: result.hash, deadline: extendTo };
 }
 

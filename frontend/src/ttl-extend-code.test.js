@@ -5,6 +5,7 @@ const { sorobanServerMock, signTransactionMock } = vi.hoisted(() => ({
     getAccount: vi.fn(),
     prepareTransaction: vi.fn(),
     sendTransaction: vi.fn(),
+    getTransaction: vi.fn(),
     getLatestLedger: vi.fn(),
     getLedgerEntries: vi.fn(),
   },
@@ -52,39 +53,17 @@ describe("extendCodeTTL", () => {
   it("builds code-extend operation for wasm hash", async () => {
     const mockAccount = new StellarSdk.Account(mockPublicKey, "100");
 
-    // Build a real transaction to get valid XDR
-    const codeKey = StellarSdk.xdr.LedgerKey.contractCode(
-      new StellarSdk.xdr.LedgerKeyContractCode({
-        hash: Buffer.from(mockWasmHash, "hex"),
-      })
-    );
-
-    const sorobanData = new StellarSdk.SorobanDataBuilder().setReadOnly([codeKey]).build();
-    const realTransaction = new StellarSdk.TransactionBuilder(mockAccount, {
-      fee: StellarSdk.BASE_FEE,
-      networkPassphrase: StellarSdk.Networks.TESTNET,
-    })
-      .setSorobanData(sorobanData)
-      .addOperation(
-        StellarSdk.Operation.extendFootprintTtl({
-          extendTo: mockExtendTo - mockCurrentLedger,
-        })
-      )
-      .setTimeout(180)
-      .build();
-
-    const signedXdr = realTransaction.toXDR();
-
     sorobanServerMock.getAccount.mockResolvedValue(mockAccount);
     sorobanServerMock.prepareTransaction.mockImplementation((tx) => Promise.resolve(tx));
     sorobanServerMock.sendTransaction.mockResolvedValue({
       status: "PENDING",
       hash: "abc123def456",
     });
+    sorobanServerMock.getTransaction.mockResolvedValue({ status: "SUCCESS" });
 
-    signTransactionMock.mockResolvedValue({
-      signedTxXdr: signedXdr,
-    });
+    signTransactionMock.mockImplementation(async (xdr) => ({
+      signedTxXdr: xdr,
+    }));
 
     const result = await extendCodeTTL(
       mockPublicKey,

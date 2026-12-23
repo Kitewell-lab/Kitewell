@@ -57,7 +57,9 @@ const TEST_CONTRACT_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCY
 
 beforeEach(() => {
   vi.clearAllMocks();
-  
+  mockSimulateTransaction.mockReset();
+  mockPrepareTransaction.mockReset();
+
   mockGetAccount.mockResolvedValue(
     new StellarSdk.Account(TEST_PUBLIC_KEY, "1000")
   );
@@ -164,25 +166,32 @@ describe("restoreContractWithFreighter", () => {
     ).rejects.toThrow(/Restore operation failed on-chain/);
   });
 
-  it("returns unconfirmed when polling times out", async () => {
-    mockPrepareTransaction.mockImplementation((tx) => Promise.resolve(tx));
-    
-    mockSendTransaction.mockResolvedValue({
-      status: "PENDING",
-      hash: "restore-hash-pending",
-    });
+  it("returns unconfirmed when the transaction time bound passes", async () => {
+    vi.useFakeTimers();
+    try {
+      mockPrepareTransaction.mockImplementation((tx) => Promise.resolve(tx));
 
-    // Always return NOT_FOUND to simulate timeout
-    mockGetTransaction.mockResolvedValue({ status: "NOT_FOUND" });
+      mockSendTransaction.mockResolvedValue({
+        status: "PENDING",
+        hash: "restore-hash-pending",
+      });
 
-    const result = await restoreContractWithFreighter(
-      TEST_PUBLIC_KEY,
-      TEST_CONTRACT_ID
-    );
+      // Always return NOT_FOUND until the restore transaction's 180s bound.
+      mockGetTransaction.mockResolvedValue({ status: "NOT_FOUND" });
 
-    expect(result.hash).toBe("restore-hash-pending");
-    expect(result.confirmed).toBe(false);
-  }, 35000); // 35 second timeout (15 attempts x 2s interval)
+      const promise = restoreContractWithFreighter(
+        TEST_PUBLIC_KEY,
+        TEST_CONTRACT_ID
+      );
+      await vi.advanceTimersByTimeAsync(181_000);
+      const result = await promise;
+
+      expect(result.hash).toBe("restore-hash-pending");
+      expect(result.confirmed).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 10000);
 });
 
 describe("readKitewellState with archived contract", () => {
