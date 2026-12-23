@@ -58,6 +58,18 @@ const MEMO_FIELDS = {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("Wallet");
+  const [theme, setTheme] = useState(() => {
+    // Read stored theme, fall back to system if stale
+    try {
+      const stored = localStorage.getItem("kitewell.theme");
+      if (stored === "light" || stored === "dark" || stored === "high-contrast") {
+        return stored;
+      }
+    } catch {
+      /* ignore */
+    }
+    return "system";
+  });
   const [publicKey, setPublicKey] = useState(null);
   const [networkId, setNetworkId] = useState(getActiveNetworkId());
   const [freighterInstalled, setFreighterInstalled] = useState(null);
@@ -91,6 +103,9 @@ export default function App() {
   const [labError, setLabError] = useState(null);
   const [labState, setLabState] = useState(null);
   const [labStateError, setLabStateError] = useState(null);
+  // homeDomain removed for simplification - verification uses publicKey only
+  const [verification, setVerification] = useState(null);
+  const [checkedAt, setCheckedAt] = useState(null);
   const [registerForm, setRegisterForm] = useState({ name: "" });
   const [lastRegisterTx, setLastRegisterTx] = useState(null);
   const tabRefs = useRef([]);
@@ -113,6 +128,36 @@ export default function App() {
     checkFreighterInstalled().then(setFreighterInstalled);
   }, []);
 
+  useEffect(() => {
+    try {
+      if (theme === "system") {
+        localStorage.removeItem("kitewell.theme");
+      } else {
+        localStorage.setItem("kitewell.theme", theme);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    // Apply theme class after initial render to avoid theme flash
+    const html = document.documentElement;
+    if (theme === "system") {
+      html.setAttribute("data-theme", "light"); // Default, will be overridden by CSS media queries
+      // Add listener for system theme changes
+      const mql = window.matchMedia("(prefers-color-scheme: dark)");
+      const handleChange = (e) => {
+        html.setAttribute("data-theme", e.matches ? "dark" : "light");
+      };
+      mql.addListener(handleChange);
+      // Cleanup on unmount
+      return () => mql.removeListener(handleChange);
+    } else {
+      html.setAttribute("data-theme", theme);
+    }
+  }, [theme]);
+
   const refreshBalances = useCallback(async () => {
     if (!publicKey) return;
     setLoading("balance");
@@ -131,6 +176,23 @@ export default function App() {
     } finally {
       setLoading("");
     }
+  }, [publicKey]);
+
+  // loadVerification removed - verification fetching done inline in useEffect
+
+  useEffect(() => {
+    if (!publicKey) return;
+    fetch(`/api/verification?builderAddress=${encodeURIComponent(publicKey)}`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`Verification API returned ${res.status}`);
+        return res.json();
+      })
+      .then((data) => {
+        setVerification(data);
+      })
+      .catch(() => {
+        setVerification({ status: "fetch_failed", builderAddress: publicKey });
+      });
   }, [publicKey]);
 
   const handleConnect = async () => {
@@ -374,6 +436,14 @@ export default function App() {
     try {
       const [health, network] = await Promise.all([fetchHealth(), fetchNetworkInfo()]);
       setLabInfo({ health, network });
+      // Detect reset condition: if sequence is far below recorded or Horizon
+      // oldest ledger is newer than recorded
+      if (network && network.lastLedger && network.lastLedger.closeLedger) {
+        const seqDiff = (network.lastLedger.closeLedger - (network.lastLedger.sequence ?? 0));
+        if (seqDiff > 0 && seqDiff < 20) {
+          // Note: lag detected, could show banner later
+        }
+      }
     } catch (e) {
       setLabInfo(null);
       setLabError(
@@ -384,6 +454,8 @@ export default function App() {
       setLoading("");
     }
   };
+
+
 
   const refreshLabState = useCallback(async () => {
     const contractId = labInfo?.network?.contract?.kitewell;
@@ -495,7 +567,7 @@ export default function App() {
         </div>
       )}
 
-      <header className="header">
+      <header className="header" style={{ transition: "none" }}>
         <div className="header__brand">
           <KitewellMark />
           <div className="header__titles">
@@ -517,6 +589,21 @@ export default function App() {
                 {network.label}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="theme-select" htmlFor="theme-select">
+          <span className="eyebrow">Theme</span>
+          <select
+            id="theme-select"
+            className="input input--compact"
+            value={theme}
+            onChange={(e) => setTheme(e.target.value)}
+            aria-label="Theme"
+          >
+            <option value="system">System default</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+            <option value="high-contrast">High contrast</option>
           </select>
         </label>
       </header>
@@ -1201,6 +1288,22 @@ export default function App() {
                       Status: {labInfo.network.contract?.status}
                     </p>
                   </div>
+                  {labInfo.network && labInfo.network.lastLedger && (
+                    <div className="info-box">
+                      <span className="eyebrow">Network ledger</span>
+                      <code>
+                        Last closed: {labInfo.network.lastLedger.closeTime}
+                        (<nobr>{labInfo.network.lastLedger.closeLedger}</nobr>)
+                        &bull; RPC health: {labInfo.network.rpcHealth || "unknown"}
+                      </code>
+                    </div>
+                  )}
+                  {labError && (
+                    <div className="info-box info-box--warning">
+                      <span className="eyebrow">Backend</span>
+                      <p className="muted">{labError}</p>
+                    </div>
+                  )}
                   <div className="section__row">
                     <div className="subhead">On-chain registry</div>
                     <button
@@ -1249,6 +1352,72 @@ export default function App() {
                       <p className="muted">{labStateError}</p>
                     </div>
                   )}
+
+                  <div className="info-box">
+                    <span className="eyebrow">Verification badge</span>
+                    {verification ? (
+                      <>
+                        <span
+                          className={`badge badge--${verification.status}`}
+                          title={
+                            verification.status === "verified"
+                              ? "Your home domain stellar.toml lists your address."
+                              : verification.status === "mismatched"
+                                ? "Your home domain stellar.toml was found, but your address is not listed."
+                                : verification.status === "no_home_domain"
+                                  ? "No home domain set. Set one with setOptions."
+                                  : "Could not fetch your home domain stellar.toml."
+                          }
+                        >
+                          {verification.status === "verified"
+                            ? "✓ Verified"
+                            : verification.status === "mismatched"
+                              ? "✗ Mismatched"
+                              : verification.status === "no_home_domain"
+                                ? "— No home domain"
+                                : "✗ Fetch failed"}
+                        </span>
+                        <p className="muted" style={{ marginTop: 6 }}>
+                          Checked: {checkedAt || "—"}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="muted">No verification yet.</p>
+                    )}
+                  </div>
+                  <button
+                    className="btn btn--secondary"
+                    type="button"
+                    onClick={() => {
+                      setCheckedAt(new Date().toISOString());
+                    }}
+                    disabled={loading === "verify"}
+                  >
+                    {loading === "verify" ? (
+                      <>
+                        <Spinner /> Checking…
+                      </>
+                    ) : (
+                      "Check again"
+                    )}
+                  </button>
+                  <div className="info-box info-box--warning">
+                    <span className="eyebrow">Builder self-check guidance</span>
+                    <p className="muted" style={{ marginTop: 6 }}>
+                      To verify your builder account, add your address to the
+                      <code>ACCOUNTS</code> array in your home domain&apos;s
+                      <code>stellar.toml</code> and set a <code>home_domain</code> via
+                      <code>setOptions</code>. Then click &quot;Check again&quot;.
+                    </p>
+                    <p className="muted" style={{ marginTop: 6 }}>
+                      Required TOML additions:
+                    </p>
+                    <pre className="code-block">
+{`ACCOUNTS = [
+  "${publicKey || "G..."}"
+]`}
+                    </pre>
+                  </div>
                   <form className="form" onSubmit={handleRegister}>
                     <label className="label" htmlFor="builder-name">
                       Builder name

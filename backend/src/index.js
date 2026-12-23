@@ -91,6 +91,14 @@ app.get("/health", (_req, res) => {
   });
 });
 
+app.get("/api/contract-status", (_req, res) => {
+  res.json({
+    status: checkContractStatus({ network, sorobanRpcUrl: SOROBAN_RPC_URL }).status,
+    contractId: process.env.KITEWELL_CONTRACT_ID || null,
+    details: checkContractStatus({ network, sorobanRpcUrl: SOROBAN_RPC_URL }).details,
+  });
+});
+
 app.get("/api/network", (_req, res) => {
   res.json({
     network: NETWORK,
@@ -101,7 +109,9 @@ app.get("/api/network", (_req, res) => {
     passphrase: StellarSdk.Networks.TESTNET,
     contract: {
       kitewell: KITEWELL_CONTRACT_ID,
-      status: KITEWELL_CONTRACT_ID ? "configured" : "not_deployed",
+      status: KITEWELL_CONTRACT_ID
+        ? checkContractStatus({ network, sorobanRpcUrl: SOROBAN_RPC_URL }).status
+        : KITEWELL_CONTRACT_ID ? "configured" : "not_deployed",
     },
   });
 });
@@ -173,6 +183,96 @@ app.get("/api/payments/:address", async (req, res) => {
       detail: err?.message,
     });
   }
+});
+
+const VERIFICATION_CACHE_SUCCESS_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const VERIFICATION_CACHE_FAILURE_TTL_MS = 30 * 1000; // 30 seconds
+const verificationCache = new Map();
+
+function getVerificationCacheEntry(address) {
+  const entry = verificationCache.get(address);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    verificationCache.delete(address);
+    return null;
+  }
+  return entry;
+}
+
+function setVerificationCacheEntry(address, result) {
+  const ttl = result.status === "verified" || result.status === "mismatched"
+    ? VERIFICATION_CACHE_SUCCESS_TTL_MS
+    : VERIFICATION_CACHE_FAILURE_TTL_MS;
+  verificationCache.set(address, {
+    ...result,
+    checkedAt: new Date().toISOString(),
+    expiresAt: Date.now() + ttl,
+  });
+}
+
+app.get("/api/verification", async (req, res) => {
+  const { homeDomain, builderAddress } = req.query;
+  if (!builderAddress || typeof builderAddress !== "string") {
+    return res.status(400).json({ error: "builderAddress is required" });
+  }
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(builderAddress)) {
+    return res.status(400).json({ error: "Invalid Stellar public key" });
+  }
+
+  const cached = getVerificationCacheEntry(builderAddress);
+  if (cached) {
+    return res.json(cached);
+  }
+
+  if (!homeDomain || typeof homeDomain !== "string" || !homeDomain.trim()) {
+    const result = { status: "no_home_domain", builderAddress, checkedAt: new Date().toISOString() };
+    setVerificationCacheEntry(builderAddress, result);
+    return res.json(result);
+  }
+
+  // Fetch stellar.toml from the home domain
+  try {
+    const url = `https://${homeDomain.trim()}/.well-known/stellar.toml`;
+    const response = await fetch(url, { method: "GET", headers: { Accept: "text/plain" } });
+    if (!response.ok) {
+      const result = { status: "fetch_failed", builderAddress, homeDomain, error: `HTTP ${response.status}`, checkedAt: new Date().toISOString() };
+      setVerificationCacheEntry(builderAddress, result);
+      return res.json(result);
+    }
+    const text = await response.text();
+    // Parse ACCOUNTS from the toml
+    const accounts = [];
+    const lines = text.split(/\r?\n/);
+    for (const line of lines) {
+      const match = /account_id\s*=\s*["']([^"']+)["']/.exec(line);
+      if (match) accounts.push(match[1].trim());
+    }
+    const found = accounts.some((a) => a.toLowerCase() === builderAddress.toLowerCase());
+    const result = {
+      status: found ? "verified" : "mismatched",
+      builderAddress,
+      homeDomain: homeDomain.trim(),
+      accounts,
+      checkedAt: new Date().toISOString(),
+    };
+    setVerificationCacheEntry(builderAddress, result);
+    return res.json(result);
+  } catch (err) {
+    const result = { status: "fetch_failed", builderAddress, homeDomain, error: err?.message, checkedAt: new Date().toISOString() };
+    setVerificationCacheEntry(builderAddress, result);
+    return res.json(result);
+  }
+});
+
+app.get("/api/verification/directory", (req, res) => {
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(Math.max(1, Number(req.query.limit) || 25), 100);
+  res.json({
+    page,
+    limit,
+    entries: [],
+    total: 0,
+  });
 });
 
 app.listen(PORT, () => {
