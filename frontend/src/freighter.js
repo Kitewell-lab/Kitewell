@@ -37,6 +37,13 @@ import {
 import { pageBuilderAddresses } from "./builderDirectory";
 import { getFeePerOperation } from "./feeSetting";
 import { createKitewellClient } from "./kitewellClient";
+import {
+  ARCHIVE_ENTRY_KIND,
+  buildRestoreTransactionFromKeys,
+  contractInstanceKey,
+  describeRestoreSummary,
+  summarizeRestorePreamble,
+} from "./restorePreamble";
 import { fetchRegistryViaApi } from "./api";
 import {
   formatStroops,
@@ -253,9 +260,11 @@ async function assertFreighterNetwork(expectedPassphrase) {
  * client: lab_name(), builder_count(), get_builder(viewer), paused(), and
  * get_admin().
  *
- * When the contract instance is archived on-chain, the simulated read fails
- * with a host error. Rather than surface that as a hard failure, the wrapper
- * catches the archived case and returns a state shape with `archived: true`.
+ * When a ledger entry the read needs is archived on-chain, the simulation
+ * returns a restore preamble instead of a result. Rather than surface that as
+ * a hard failure, the wrapper catches the archived case and returns a state
+ * shape with `archived: true`, the kind of entry that archived, and the
+ * restore summary the UI shows before the user signs anything.
  *
  * @returns {{ labName: string|null, builderCount: number, builder: string|null,
  *   paused: boolean, admin: string|null, archived: boolean }}
@@ -272,12 +281,43 @@ export async function readKitewellState(contractId, viewerAddress) {
   try {
     return { ...(await kitewellClient(contractId).readState(viewerAddress)), archived: false };
   } catch (error) {
-    const message = error?.message || String(error ?? "");
-    if (/archived/i.test(message) && /restore/i.test(message)) {
-      return { labName: null, builderCount: 0, builder: null, paused: false, admin: null, archived: true };
+    // The simulation's restore preamble says which entries archived. Matching
+    // on the error message instead would miss a code entry and could not tell
+    // a builder entry from the instance.
+    const summary = summarizeRestorePreamble(error?.restorePreamble);
+    if (summary) {
+      return {
+        labName: null,
+        builderCount: 0,
+        builder: null,
+        paused: false,
+        admin: null,
+        archived: true,
+        archivedKind: primaryArchiveKind(summary.kinds),
+        archivedKinds: summary.kinds,
+        restoreSummary: describeRestoreSummary(summary),
+        restoreMinResourceFee: summary.minResourceFee,
+      };
     }
     throw error;
   }
+}
+
+/**
+ * Pick the status the panel shows when a restore preamble names several
+ * entries: the instance first, then the code, then a data entry.
+ *
+ * @param {string[]} kinds kinds from summarizeRestorePreamble
+ * @returns {string} one of ARCHIVE_ENTRY_KIND
+ */
+function primaryArchiveKind(kinds = []) {
+  if (kinds.includes(ARCHIVE_ENTRY_KIND.INSTANCE)) {
+    return ARCHIVE_ENTRY_KIND.INSTANCE;
+  }
+  if (kinds.includes(ARCHIVE_ENTRY_KIND.CODE)) {
+    return ARCHIVE_ENTRY_KIND.CODE;
+  }
+  return ARCHIVE_ENTRY_KIND.ENTRY;
 }
 
 /** Upload the Wasm bytes in their own Soroban tx (one host op per tx). */
@@ -777,8 +817,22 @@ export async function renameBuilderWithFreighter(
   return { hash: sendResult.hash, confirmed: false };
 }
 
-/** Restore an archived contract instance from the Soroban ledger. */
-export async function restoreContractWithFreighter(publicKey, contractId) {
+/**
+ * Restore archived ledger entries from the Soroban ledger.
+ *
+ * `ledgerKeys` is the list of entries to restore, usually the footprint of the
+ * restore preamble the failed simulation returned. When it is omitted the
+ * contract instance is restored, which is what the button always did.
+ *
+ * @param {string} publicKey Freighter address that pays and signs.
+ * @param {string} contractId Contract id (C…).
+ * @param {object[]|null} [ledgerKeys] StellarSdk.xdr.LedgerKey[] to restore.
+ */
+export async function restoreContractWithFreighter(
+  publicKey,
+  contractId,
+  ledgerKeys = null
+) {
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
     throw new Error("Connect a valid Freighter address first.");
   }
@@ -788,32 +842,17 @@ export async function restoreContractWithFreighter(publicKey, contractId) {
     );
   }
 
-  const contractAddress = new StellarSdk.Address(contractId);
-  const instanceKey = StellarSdk.xdr.LedgerKey.contractData(
-    new StellarSdk.xdr.LedgerKeyContractData({
-      contract: contractAddress.toScAddress(),
-      key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
-      durability: StellarSdk.xdr.ContractDataDurability.persistent(),
-    })
-  );
+  const keys =
+    Array.isArray(ledgerKeys) && ledgerKeys.length > 0
+      ? ledgerKeys
+      : [contractInstanceKey(contractId)];
 
   const sourceAccount = await sorobanRpc.getAccount(publicKey);
-  const restoreOp = StellarSdk.Operation.restoreFootprint({
-    source: publicKey,
-  });
-
-  const transaction = new StellarSdk.TransactionBuilder(sourceAccount, {
-    fee: "100000",
+  const transaction = buildRestoreTransactionFromKeys({
+    sourceAccount,
+    ledgerKeys: keys,
     networkPassphrase: currentPassphrase(),
-  })
-    .addOperation(restoreOp)
-    .setSorobanData(
-      new StellarSdk.SorobanDataBuilder()
-        .setReadWrite([instanceKey])
-        .build()
-    )
-    .setTimeout(180)
-    .build();
+  });
 
   const prepared = await sorobanRpc.prepareTransaction(transaction);
   const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
