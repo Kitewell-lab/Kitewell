@@ -3,6 +3,7 @@ dist
 dist-ssr
 *.local
 target
+backend/data/
 
 # Editor directories and files
 .vscode/*

@@ -320,3 +320,122 @@ total, 100 upstream account/type streams, and 64 KiB of queued output per
 client. Forwarded IP headers do not change the peer address used for limits.
 After the last subscriber leaves, an upstream closes after 5 seconds. An
 upstream error triggers reconnects with backoff and a `reconnecting` message.
+
+---
+
+## POST /api/transactions
+
+Submits a signed Stellar transaction envelope idempotently and stores a durable
+status record before contacting Horizon or Soroban RPC.
+
+**Headers**
+
+| Header | Required | Description |
+|--------|----------|-------------|
+| `Content-Type` | Yes | `application/json` |
+| `Idempotency-Key` | No | Caller key (1–256 chars) bound to `(network, hash)`. Reusing the same key with a different envelope returns `409`. |
+| `X-Kitewell-Network` | No | Optional network selector when `network` is omitted from the body/query. |
+
+**Request body**
+
+```json
+{
+  "xdr": "AAAAAgAAA...",
+  "network": "TESTNET"
+}
+```
+
+- `xdr`: base64-encoded signed transaction or fee-bump envelope (`<= 100,000` bytes).
+- `network`: `TESTNET` or `FUTURENET` (defaults to `TESTNET`).
+
+**Validation before any upstream call**
+
+1. Envelope byte length must not exceed `100,000` bytes (`413 ENVELOPE_TOO_LARGE`).
+2. `xdr` must parse under the selected network's passphrase (`400 INVALID_XDR`).
+3. At least one signature must be present (`400 UNSIGNED_ENVELOPE`).
+4. Any signature matching a known source account hint must verify under the selected network's passphrase (`400 NETWORK_MISMATCH` if signed for another network, or `400 INVALID_SIGNATURE`).
+5. New envelopes whose `timeBounds.maxTime` has already passed are rejected (`400 TRANSACTION_EXPIRED`). Replays of an already-stored hash return the stored record instead.
+
+**Routing & idempotency**
+
+- Envelopes containing Soroban operations (`invokeHostFunction`, `extendFootprintTtl`, `restoreFootprint`) are routed to Soroban RPC (`sendTransaction`); all other envelopes go to Horizon (`submitTransaction`).
+- The transaction hash (`tx.hash()`) is the idempotency identity. A bare transaction and a fee-bump envelope wrapping it have distinct hashes and separate records.
+- Repeating `POST /api/transactions` with the same envelope returns the stored record without issuing a second upstream call.
+- Concurrent `POST` requests with the same hash coalesce onto a single upstream submission.
+- If Horizon or RPC returns `tx_bad_seq`, the backend checks ledger status by hash before marking the transaction rejected so a transaction that actually landed earlier resolves as `applied`.
+
+**Record shape**
+
+```json
+{
+  "hash": "0123abcd...",
+  "innerHash": null,
+  "network": "TESTNET",
+  "kind": "classic",
+  "state": "applied",
+  "resultCodes": {
+    "transaction": "tx_success",
+    "operations": null
+  },
+  "ledger": 123456,
+  "maxTime": 1767225600,
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-01-01T00:00:01.000Z",
+  "attemptCount": 1,
+  "errorCode": null,
+  "errorMessage": null,
+  "explorerUrl": "https://stellar.expert/explorer/testnet/tx/0123abcd..."
+}
+```
+
+**States**
+
+| State | Meaning | HTTP status on `POST` | HTTP status on `GET` |
+|-------|---------|-----------------------|----------------------|
+| `pending` | Submitted with an ambiguous outcome (timeout, 5xx, RPC `PENDING` / `TRY_AGAIN_LATER` / `DUPLICATE`). Reconciled in the background by hash lookup. | `202` | `202` |
+| `applied` | Confirmed on-ledger. | `200` | `200` |
+| `failed` | Confirmed failed on-ledger by reconciliation. | `200` | `200` |
+| `expired` | Not confirmed before `timeBounds.maxTime` passed. | `200` | `200` |
+| `rejected` | Definitively rejected by Horizon or Soroban RPC. | `400` | `200` |
+
+**Unified error shape**
+
+Rejections return:
+
+```json
+{
+  "error": {
+    "code": "TRANSACTION_REJECTED",
+    "message": "Transaction Failed",
+    "resultCodes": {
+      "transaction": "tx_failed",
+      "operations": ["op_underfunded"]
+    }
+  },
+  "transaction": { "...": "stored record when upstream rejected" }
+}
+```
+
+Error codes: `UNSUPPORTED_NETWORK` (400), `INVALID_JSON` (400), `MISSING_XDR` (400),
+`ENVELOPE_TOO_LARGE` (413), `INVALID_XDR` (400), `UNSIGNED_ENVELOPE` (400),
+`NETWORK_MISMATCH` (400), `INVALID_SIGNATURE` (400), `TRANSACTION_EXPIRED` (400),
+`INVALID_IDEMPOTENCY_KEY` (400), `IDEMPOTENCY_CONFLICT` (409),
+`TRANSACTION_REJECTED` (400), `INVALID_TRANSACTION_HASH` (400),
+`TRANSACTION_NOT_FOUND` (404).
+
+**Retry & fallback rules**
+
+- Safe to retry `POST /api/transactions` with the same envelope (and optional `Idempotency-Key`) whenever a network error or `202` occurs; the backend guarantees at most one upstream submission per `(network, hash)`.
+- While `pending`, poll `GET /api/transactions/:hash?network=TESTNET` (or replay `POST /api/transactions`) until `state` reaches a final state (`applied`, `failed`, `expired`, `rejected`).
+- The frontend only falls back to direct Horizon / Soroban RPC submission when the backend is unreachable *before* accepting the request (transport / connection error). Any HTTP response from the backend (including `202`, `400`, `409`, or `5xx`) does not fall back to direct submission.
+
+---
+
+## GET /api/transactions/:hash
+
+Returns the stored submission record for a 64-character hex transaction hash on
+the selected network (`?network=TESTNET|FUTURENET` or `X-Kitewell-Network`).
+
+- `200` for any final state (`applied`, `failed`, `expired`, `rejected`).
+- `202` while `pending`.
+- `404` (`TRANSACTION_NOT_FOUND`) when no record exists.

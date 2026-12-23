@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import { persistentStore } from "./persistentStore";
+import {
+  loadBackendSubmitSetting,
+  saveBackendSubmitSetting,
+} from "./submitModeSetting";
 
 const titles = {
   network: "Active network", customNetwork: "Custom network", fee: "Transaction fee",
   orderBook: "Order book pair", sendForm: "Last recipient and asset",
-  hideZeroAssets: "Balance visibility", submitted: "Successful submissions", failed: "Failed submissions",
+  hideZeroAssets: "Balance visibility",
+  backendSubmit: "Backend transaction submission",
+  submitted: "Successful submissions", failed: "Failed submissions",
 };
 
 export default function BrowserStorageSettings() {
@@ -13,10 +19,12 @@ export default function BrowserStorageSettings() {
   const [pending, setPending] = useState(null);
   const [notice, setNotice] = useState("");
   const [confirmClear, setConfirmClear] = useState(null);
+  const [backendSubmit, setBackendSubmit] = useState(() => loadBackendSubmitSetting());
 
   useEffect(() => persistentStore.subscribe(() => {
     setRows(persistentStore.summary());
     setWarning(persistentStore.message());
+    setBackendSubmit(loadBackendSubmitSetting());
   }), []);
 
   function download() {
@@ -48,6 +56,19 @@ export default function BrowserStorageSettings() {
   return (
     <section className="section" aria-labelledby="browser-storage-title">
       <h1 id="browser-storage-title">Browser storage</h1>
+      <div className="section__row">
+        <label>
+          <input
+            type="checkbox"
+            checked={backendSubmit}
+            onChange={(event) => {
+              const next = saveBackendSubmitSetting(event.target.checked);
+              setBackendSubmit(next);
+            }}
+          />{" "}
+          Submit signed transactions through backend (idempotent relay)
+        </label>
+      </div>
       {warning && <p role="status">{warning}</p>}
       <ul>
         {rows.map(row => <li key={row.id}>

@@ -7,6 +7,14 @@ import { resolveNetwork, resolveRequestNetwork } from "./networkConfig.js";
 import { mapTransactionFee } from "./transactionFee.js";
 import { createStreamGateway } from "./streamGateway.js";
 import { contractStatus, createSorobanRpcClient } from "./sorobanRpc.js";
+import {
+  buildErrorBody,
+  createTransactionSubmitService,
+} from "./transactionSubmit.js";
+import {
+  createFileTransactionStore,
+  createMemoryTransactionStore,
+} from "./transactionStore.js";
 
 const BUILDER_PAGE_MAX = 50;
 
@@ -42,9 +50,21 @@ function readValue(result) {
  * @param {Record<string, string|undefined>} [options.env] Environment source;
  *   defaults to `process.env`.
  * @param {object} [options.streamLimits] Override stream limits for tests.
+ * @param {object} [options.transactionStore] Durable store for transaction
+ *   submissions (defaults to file store when `env.TX_STORE_PATH` is set, else
+ *   in-memory).
+ * @param {object} [options.transactionSubmitOptions] Override submit limits,
+ *   clock, or reconciler interval (tests).
  * @returns {import("express").Express} The configured app (not listening).
  */
-export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}) {
+export function createApp({
+  horizon,
+  rpc,
+  env = process.env,
+  streamLimits,
+  transactionStore,
+  transactionSubmitOptions,
+} = {}) {
   const {
     network: NETWORK,
     passphrase: NETWORK_PASSPHRASE,
@@ -67,9 +87,22 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   const rpcByNetwork = new Map();
 
   function rpcFor(network) {
-    const supplied = rpc && (typeof rpc.simulateRead === "function" ||
-      typeof rpc.simulateTransaction === "function" ? rpc : rpc[network]);
+    const isDirectRpc =
+      rpc &&
+      (typeof rpc.simulateRead === "function" ||
+        typeof rpc.simulateTransaction === "function" ||
+        typeof rpc.sendTransaction === "function" ||
+        typeof rpc.getTransaction === "function");
+    const supplied = rpc && (isDirectRpc ? rpc : rpc[network]);
     if (supplied?.simulateRead) return supplied;
+    if (
+      supplied &&
+      typeof supplied.simulateTransaction !== "function" &&
+      (typeof supplied.sendTransaction === "function" ||
+        typeof supplied.getTransaction === "function")
+    ) {
+      return supplied;
+    }
     if (!rpcByNetwork.has(network)) {
       const config = resolveRequestNetwork(network);
       rpcByNetwork.set(network, createSorobanRpcClient({
@@ -85,9 +118,11 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     if (horizon) {
       // A single injected server serves every network (existing tests); a map
       // lets a test give each network its own stub.
-      return typeof horizon.loadAccount === "function"
-        ? horizon
-        : horizon[network];
+      const isDirectHorizon =
+        typeof horizon.loadAccount === "function" ||
+        typeof horizon.submitTransaction === "function" ||
+        typeof horizon.transactions === "function";
+      return isDirectHorizon ? horizon : horizon[network];
     }
     if (!serversByNetwork.has(network)) {
       const url =
@@ -157,6 +192,22 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   });
   app.locals.closeStreams = gateway.shutdown;
 
+  const txStore =
+    transactionStore ||
+    (env.TX_STORE_PATH && env.TX_STORE_PATH.trim()
+      ? createFileTransactionStore({ filePath: env.TX_STORE_PATH.trim() })
+      : createMemoryTransactionStore());
+
+  const txService = createTransactionSubmitService({
+    store: txStore,
+    serverFor,
+    rpcFor,
+    ...transactionSubmitOptions,
+  });
+  app.locals.reconcileTransactions = txService.reconcilePending;
+  app.locals.closeTransactions = txService.stop;
+  app.locals.transactionStore = txStore;
+
   /** One JSON log line per request: method, path, status, ms */
   function requestLogger(req, res, next) {
     const start = process.hrtime.bigint();
@@ -183,7 +234,20 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   });
 
   app.use(cors({ origin: true }));
-  app.use(express.json());
+  app.use(express.json({ limit: "256kb" }));
+  app.use((err, req, res, next) => {
+    if (err && (err.type === "entity.too.large" || err.status === 413)) {
+      return res
+        .status(413)
+        .json(buildErrorBody("ENVELOPE_TOO_LARGE", "Request body exceeds the maximum allowed size."));
+    }
+    if (err && err.type === "entity.parse.failed") {
+      return res
+        .status(400)
+        .json(buildErrorBody("INVALID_JSON", "Request body must be valid JSON."));
+    }
+    return next(err);
+  });
   app.use(requestLogger);
   app.use("/api", rateLimit);
 
@@ -430,6 +494,56 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
         detail: err?.message,
       });
     }
+  });
+
+  app.post("/api/transactions", async (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const requestedNetwork =
+      body.network ?? req.query.network ?? req.get("x-kitewell-network");
+
+    let config;
+    try {
+      config = resolveRequestNetwork(requestedNetwork);
+    } catch (err) {
+      return res
+        .status(400)
+        .json(buildErrorBody("UNSUPPORTED_NETWORK", err.message));
+    }
+
+    const isConfigured = config.network === NETWORK;
+    const networkConfig = {
+      ...config,
+      horizonUrl: isConfigured ? HORIZON_URL : config.horizonUrl,
+      explorerBase: isConfigured ? EXPLORER_BASE : config.explorerBase,
+      sorobanRpcUrl: isConfigured ? SOROBAN_RPC_URL : config.sorobanRpcUrl,
+    };
+
+    const xdr = body.xdr ?? body.envelopeXdr;
+    const idempotencyKey = req.get("idempotency-key");
+    const result = await txService.submit({
+      xdr,
+      networkConfig,
+      idempotencyKey,
+    });
+    return res.status(result.status).json(result.body);
+  });
+
+  app.get("/api/transactions/:hash", (req, res) => {
+    const requested = req.query.network ?? req.get("x-kitewell-network");
+    let config;
+    try {
+      config = resolveRequestNetwork(requested);
+    } catch (err) {
+      return res
+        .status(400)
+        .json(buildErrorBody("UNSUPPORTED_NETWORK", err.message));
+    }
+
+    const result = txService.getStatus({
+      hash: req.params.hash,
+      network: config.network,
+    });
+    return res.status(result.status).json(result.body);
   });
 
   app.get("/api/stream/account/:address", (req, res) => {

@@ -1,4 +1,9 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
+import {
+  submitTransactionViaApi,
+  fetchTransactionStatusViaApi,
+} from "./api";
+import { isBackendSubmitEnabled } from "./submitModeSetting";
 
 /**
  * Generated client for `contracts/kitewell`.
@@ -129,13 +134,21 @@ function assertContractId(contractId) {
 export function createKitewellClient({
   contractId,
   networkPassphrase = StellarSdk.Networks.TESTNET,
+  networkId,
   rpcUrl = SOROBAN_RPC_URL,
   server,
+  submitViaBackend,
+  fetchFn,
+  pollAttempts = POLL_ATTEMPTS,
+  pollIntervalMs = POLL_INTERVAL_MS,
 } = {}) {
   assertContractId(contractId);
 
   const contract = new StellarSdk.Contract(contractId);
   const rpc = server || new StellarSdk.rpc.Server(rpcUrl);
+  const resolvedNetworkId =
+    networkId ||
+    (networkPassphrase === StellarSdk.Networks.FUTURENET ? "FUTURENET" : "TESTNET");
 
   function buildTransaction(method, args, sourceAccount, timeout = 60) {
     const spec = KITEWELL_CONTRACT_SPEC.methods[method];
@@ -201,6 +214,60 @@ export function createKitewellClient({
     }
 
     const signed = await signer(prepared.toXDR());
+
+    const useBackend =
+      submitViaBackend !== undefined
+        ? submitViaBackend
+        : isBackendSubmitEnabled();
+
+    if (useBackend) {
+      let submitted;
+      try {
+        submitted = await submitTransactionViaApi({
+          xdr: typeof signed === "string" ? signed : signed.toXDR(),
+          network: resolvedNetworkId,
+          fetchFn,
+        });
+      } catch (err) {
+        if (!err?.backendUnreachable) {
+          throw err;
+        }
+        // Backend unreachable before accepting the request: fall back to direct RPC.
+        submitted = null;
+      }
+
+      if (submitted) {
+        let record = submitted.record;
+        if (record.state === "applied") {
+          return { hash: record.hash, returnValue: null, confirmed: true, via: "backend" };
+        }
+        if (record.state === "failed" || record.state === "expired" || record.state === "rejected") {
+          throw new Error(
+            record.errorMessage || `Contract invoke failed on-chain. Tx hash: ${record.hash}`
+          );
+        }
+
+        for (let attempt = 0; attempt < pollAttempts; attempt += 1) {
+          const polled = await fetchTransactionStatusViaApi(record.hash, {
+            network: resolvedNetworkId,
+            fetchFn,
+          });
+          record = polled.record;
+          if (record.state === "applied") {
+            return { hash: record.hash, returnValue: null, confirmed: true, via: "backend" };
+          }
+          if (record.state === "failed" || record.state === "expired" || record.state === "rejected") {
+            throw new Error(
+              record.errorMessage || `Contract invoke failed on-chain. Tx hash: ${record.hash}`
+            );
+          }
+          await sleep(pollIntervalMs);
+        }
+
+        return { hash: record.hash, returnValue: null, confirmed: false, via: "backend" };
+      }
+    }
+
     const sendResult = await rpc.sendTransaction(signed);
 
     if (sendResult.status === "ERROR") {
@@ -210,7 +277,7 @@ export function createKitewellClient({
     }
 
     // RPC submission is asynchronous: poll getTransaction until applied.
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
+    for (let attempt = 0; attempt < pollAttempts; attempt += 1) {
       const status = await rpc.getTransaction(sendResult.hash);
       if (status.status === "SUCCESS") {
         return {
@@ -226,7 +293,7 @@ export function createKitewellClient({
           `Contract invoke failed on-chain. Tx hash: ${sendResult.hash}`
         );
       }
-      await sleep(POLL_INTERVAL_MS);
+      await sleep(pollIntervalMs);
     }
 
     // Still pending after the polling window; the tx may land shortly.

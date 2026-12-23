@@ -1,5 +1,6 @@
 import { createApp } from "./app.js";
 import { resolveNetwork } from "./networkConfig.js";
+import { createFileTransactionStore } from "./transactionStore.js";
 
 const PORT = Number(process.env.PORT) || 8787;
 
@@ -12,7 +13,10 @@ try {
   process.exit(1);
 }
 
-const app = createApp();
+const txStorePath = process.env.TX_STORE_PATH?.trim() || "./data/transactions.json";
+const app = createApp({
+  transactionStore: createFileTransactionStore({ filePath: txStorePath }),
+});
 
 const server = app.listen(PORT, () => {
   console.log(`Kitewell backend listening on http://localhost:${PORT}`);
@@ -22,6 +26,7 @@ const server = app.listen(PORT, () => {
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => {
     app.locals.closeStreams();
+    app.locals.closeTransactions?.();
     server.close(() => process.exit(0));
   });
 }

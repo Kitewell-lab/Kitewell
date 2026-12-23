@@ -182,3 +182,113 @@ export async function fetchHorizonRoot(horizonUrl, { timeoutMs = HORIZON_ROOT_TI
   }
   return body;
 }
+
+/**
+ * Submit a signed transaction envelope XDR through the backend's idempotent
+ * `POST /api/transactions` endpoint.
+ *
+ * Distinguishes transport failures before the backend accepts the request
+ * (`error.backendUnreachable = true`, safe to fall back to direct submission)
+ * from any HTTP response returned by the backend (never fall back blindly,
+ * because the backend may have accepted or rejected the envelope).
+ *
+ * @param {object} params
+ * @param {string} params.xdr Base64 signed envelope XDR.
+ * @param {string} [params.network] Network id (`TESTNET` or `FUTURENET`).
+ * @param {string} [params.idempotencyKey] Optional Idempotency-Key header.
+ * @param {typeof fetch} [params.fetchFn] Injectable fetch implementation.
+ * @param {AbortSignal} [params.signal] Optional abort signal.
+ * @returns {Promise<{ status: number, record: object, pending: boolean }>}
+ */
+export async function submitTransactionViaApi({
+  xdr,
+  network = getActiveNetworkId(),
+  idempotencyKey,
+  fetchFn = globalThis.fetch,
+  signal,
+} = {}) {
+  if (typeof fetchFn !== "function") {
+    const err = new Error("Backend submission transport is unavailable.");
+    err.backendUnreachable = true;
+    throw err;
+  }
+
+  const headers = { "Content-Type": "application/json" };
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+
+  let res;
+  try {
+    res = await fetchFn(`${API_BASE}/api/transactions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ xdr, network }),
+      ...(signal ? { signal } : {}),
+    });
+  } catch (cause) {
+    // Network / connection failure before the backend accepted the request.
+    const err = new Error("Backend submission route is unreachable.", { cause });
+    err.backendUnreachable = cause?.name !== "AbortError";
+    throw err;
+  }
+
+  const data = await res.json().catch(() => ({}));
+
+  if (res.status === 200 || res.status === 202) {
+    return {
+      status: res.status,
+      record: data,
+      pending: res.status === 202 || data?.state === "pending",
+    };
+  }
+
+  const errObj = data?.error && typeof data.error === "object" ? data.error : null;
+  const message =
+    errObj?.message ||
+    (typeof data?.error === "string" ? data.error : null) ||
+    `Backend transaction submission failed (${res.status}).`;
+
+  const err = new Error(message);
+  err.backendUnreachable = false;
+  err.status = res.status;
+  err.code = errObj?.code || "BACKEND_SUBMIT_ERROR";
+  if (errObj?.resultCodes) err.resultCodes = errObj.resultCodes;
+  if (data?.transaction) err.transaction = data.transaction;
+  throw err;
+}
+
+/**
+ * Poll a stored transaction record from `GET /api/transactions/:hash`.
+ *
+ * @param {string} hash 64-character hex transaction hash.
+ * @param {object} [options]
+ * @param {string} [options.network]
+ * @param {typeof fetch} [options.fetchFn]
+ * @param {AbortSignal} [options.signal]
+ * @returns {Promise<{ status: number, record: object, pending: boolean }>}
+ */
+export async function fetchTransactionStatusViaApi(
+  hash,
+  { network = getActiveNetworkId(), fetchFn = globalThis.fetch, signal } = {}
+) {
+  const params = new URLSearchParams();
+  if (network != null) params.set("network", network);
+  const query = params.toString();
+  const url = `${API_BASE}/api/transactions/${encodeURIComponent(hash)}${query ? `?${query}` : ""}`;
+
+  const res = await fetchFn(url, signal ? { signal } : undefined);
+  const data = await res.json().catch(() => ({}));
+
+  if (res.status === 200 || res.status === 202) {
+    return {
+      status: res.status,
+      record: data,
+      pending: res.status === 202 || data?.state === "pending",
+    };
+  }
+
+  const errObj = data?.error && typeof data.error === "object" ? data.error : null;
+  const err = new Error(errObj?.message || `Transaction status lookup failed (${res.status}).`);
+  err.status = res.status;
+  err.code = errObj?.code || "TRANSACTION_STATUS_ERROR";
+  throw err;
+}

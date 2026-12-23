@@ -37,7 +37,12 @@ import {
 import { pageBuilderAddresses } from "./builderDirectory";
 import { getFeePerOperation } from "./feeSetting";
 import { createKitewellClient } from "./kitewellClient";
-import { fetchRegistryViaApi } from "./api";
+import {
+  fetchRegistryViaApi,
+  submitTransactionViaApi,
+  fetchTransactionStatusViaApi,
+} from "./api";
+import { isBackendSubmitEnabled } from "./submitModeSetting";
 import {
   formatStroops,
   minimumBalanceInStroops,
@@ -199,10 +204,97 @@ function contractIdFromResult(resultXdr) {
   }
 }
 
-/** Prepare, sign with Freighter, submit, and poll until the tx is applied. */
-async function prepareSignSubmit(transaction, publicKey, label) {
-  const prepared = await sorobanRpc.prepareTransaction(transaction);
-  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
+/**
+ * Build a `transactionFailure` object from backend-preserved Horizon result codes.
+ */
+function failureFromBackendError(error) {
+  if (!error?.resultCodes) return null;
+  return {
+    summary: error.message || "Transaction failed on the network.",
+    transactionCode: error.resultCodes.transaction ?? null,
+    operationCodes: Array.isArray(error.resultCodes.operations)
+      ? error.resultCodes.operations
+      : [],
+  };
+}
+
+/**
+ * Submit a signed Soroban transaction via backend when enabled, falling back
+ * to direct Soroban RPC ONLY when the backend is unreachable before acceptance.
+ */
+async function submitSorobanEnvelope(signedTx, label, options = {}) {
+  const useBackend =
+    options.useBackendSubmit !== undefined
+      ? options.useBackendSubmit
+      : isBackendSubmitEnabled();
+  const network = options.network ?? getActiveNetwork().id;
+  const fetchFn = options.fetchFn;
+  const pollAttempts = options.pollAttempts ?? POLL_ATTEMPTS;
+  const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
+
+  if (useBackend) {
+    let submitted;
+    try {
+      submitted = await submitTransactionViaApi({
+        xdr: signedTx.toXDR(),
+        network,
+        idempotencyKey: options.idempotencyKey,
+        fetchFn,
+      });
+    } catch (error) {
+      if (!error?.backendUnreachable) {
+        const failure = failureFromBackendError(error);
+        if (failure) {
+          const failureError = horizonFailureError(
+            error.message || `${label} rejected by the network.`
+          );
+          failureError.transactionFailure = failure;
+          throw failureError;
+        }
+        throw error;
+      }
+      // Backend was unreachable before accepting the request: fall back to direct RPC.
+      submitted = null;
+    }
+
+    if (submitted) {
+      let record = submitted.record;
+      if (record.state === "applied") {
+        return { hash: record.hash, returnValue: null, status: record, via: "backend" };
+      }
+      if (record.state === "failed" || record.state === "expired" || record.state === "rejected") {
+        throw new Error(
+          record.errorMessage || `${label} failed on-chain. Tx hash: ${record.hash}`
+        );
+      }
+
+      for (let attempt = 0; attempt < pollAttempts; attempt += 1) {
+        try {
+          const polled = await fetchTransactionStatusViaApi(record.hash, {
+            network,
+            fetchFn,
+          });
+          record = polled.record;
+          if (record.state === "applied") {
+            return { hash: record.hash, returnValue: null, status: record, via: "backend" };
+          }
+          if (record.state === "failed" || record.state === "expired" || record.state === "rejected") {
+            throw new Error(
+              record.errorMessage || `${label} failed on-chain. Tx hash: ${record.hash}`
+            );
+          }
+        } catch (pollError) {
+          if (pollError?.status && pollError.status >= 400 && pollError.status < 500) {
+            throw pollError;
+          }
+        }
+        await sleep(pollIntervalMs);
+      }
+
+      return { hash: record.hash, returnValue: null, status: null, via: "backend" };
+    }
+  }
+
   const sendResult = await sorobanRpc.sendTransaction(signedTx);
 
   if (sendResult.status === "ERROR") {
@@ -212,7 +304,7 @@ async function prepareSignSubmit(transaction, publicKey, label) {
   }
 
   // RPC submission is asynchronous: poll getTransaction until applied.
-  for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
+  for (let attempt = 0; attempt < pollAttempts; attempt += 1) {
     const status = await sorobanRpc.getTransaction(sendResult.hash);
     if (status.status === "SUCCESS") {
       return { hash: sendResult.hash, returnValue: status.returnValue ?? null, status };
@@ -220,11 +312,18 @@ async function prepareSignSubmit(transaction, publicKey, label) {
     if (status.status === "FAILED") {
       throw new Error(`${label} failed on-chain. Tx hash: ${sendResult.hash}`);
     }
-    await sleep(POLL_INTERVAL_MS);
+    await sleep(pollIntervalMs);
   }
 
   // Still pending after the polling window; the tx may land shortly.
   return { hash: sendResult.hash, returnValue: null, status: null };
+}
+
+/** Prepare, sign with Freighter, submit, and poll until the tx is applied. */
+async function prepareSignSubmit(transaction, publicKey, label) {
+  const prepared = await sorobanRpc.prepareTransaction(transaction);
+  const signedTx = await signWithFreighter(prepared.toXDR(), publicKey);
+  return submitSorobanEnvelope(signedTx, label);
 }
 
 /**
@@ -1077,9 +1176,47 @@ async function signAndSubmit(transaction, publicKey) {
   return submitSignedTransaction(signedTx);
 }
 
-async function submitSignedTransaction(signedTx) {
+export async function submitSignedTransaction(signedTx, options = {}) {
+  const useBackend =
+    options.useBackendSubmit !== undefined
+      ? options.useBackendSubmit
+      : isBackendSubmitEnabled();
+
+  if (useBackend) {
+    try {
+      const submitted = await submitTransactionViaApi({
+        xdr: typeof signedTx === "string" ? signedTx : signedTx.toXDR(),
+        network: options.network ?? getActiveNetwork().id,
+        idempotencyKey: options.idempotencyKey,
+        fetchFn: options.fetchFn,
+      });
+      return {
+        hash: submitted.record.hash,
+        ledger: submitted.record.ledger ?? null,
+        state: submitted.record.state,
+        pending: submitted.pending,
+        via: "backend",
+        record: submitted.record,
+      };
+    } catch (error) {
+      if (!error?.backendUnreachable) {
+        const failure = failureFromBackendError(error);
+        if (failure) {
+          const failureError = horizonFailureError(
+            "Transaction failed on the network."
+          );
+          failureError.transactionFailure = failure;
+          throw failureError;
+        }
+        throw error;
+      }
+      // Backend unreachable before request acceptance: fall back to direct Horizon submission.
+    }
+  }
+
+  const server = options.server ?? getServer();
   try {
-    return await getServer().submitTransaction(signedTx);
+    return await server.submitTransaction(signedTx);
   } catch (error) {
     const transactionFailure = getTransactionFailure(error);
     if (!transactionFailure) throw error;

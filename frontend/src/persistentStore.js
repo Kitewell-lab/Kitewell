@@ -15,6 +15,7 @@ const legacyKeys = {
   orderBook: "kitewell.orderBookPair",
   sendForm: "kitewell.lastSend",
   hideZeroAssets: "kitewell.hideZeroCreditAssets",
+  backendSubmit: "kitewell.backendSubmit",
 };
 
 const known = new Set([...Object.keys(legacyKeys), "submitted", "failed"]);
@@ -66,6 +67,7 @@ function normalize(collection, value, now) {
   }
   if (collection === "network" && NETWORK_IDS.has(value)) return value;
   if (collection === "hideZeroAssets" && typeof value === "boolean") return value;
+  if (collection === "backendSubmit" && typeof value === "boolean") return value;
   if (collection === "fee" && ["mode", "p10", "p99", "custom"].includes(value?.source) &&
     typeof value?.stroops === "string" && /^[0-9]{1,19}$/.test(value.stroops) &&
     BigInt(value.stroops) > 0n && BigInt(value.stroops) <= (1n << 63n) - 1n) {
