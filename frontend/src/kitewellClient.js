@@ -78,6 +78,30 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * A simulation that could not run because ledger entries it needs are archived.
+ *
+ * The RPC answers such a simulation with a `restorePreamble` rather than a
+ * result, so the caller can build the restore without guessing which entries
+ * archived. The preamble is carried on the error instead of being flattened
+ * into a message, which is what the Lab used to match on.
+ */
+export class SorobanArchiveError extends Error {
+  constructor(message, { method, restorePreamble } = {}) {
+    super(message);
+    this.name = "SorobanArchiveError";
+    this.method = method;
+    this.restorePreamble = restorePreamble;
+  }
+}
+
+function archivedSimulationError(method, simulation) {
+  return new SorobanArchiveError(
+    `${method}() needs archived ledger entries restored before it can run.`,
+    { method, restorePreamble: simulation.restorePreamble }
+  );
+}
+
 /** Encode a native JS value as the ScVal the contract signature expects. */
 function toScVal(type, value) {
   if (type === "address") {
@@ -161,6 +185,10 @@ export function createKitewellClient({
     const source = new StellarSdk.Account(ZERO_ADDRESS, "0");
     const transaction = buildTransaction(method, values, source, 30);
     const simulation = await rpc.simulateTransaction(transaction);
+
+    if (simulation.restorePreamble) {
+      throw archivedSimulationError(method, simulation);
+    }
 
     if (simulation.error) {
       throw new Error(`${method}() simulation failed: ${simulation.error}`);
