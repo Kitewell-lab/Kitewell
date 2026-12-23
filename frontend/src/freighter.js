@@ -19,6 +19,7 @@ import {
 } from "./networkContext";
 import {
   decodeBuilderName,
+  decodeEndorsementCounts,
   describeBuilderLookup,
   normalizeBuilderAddress,
 } from "./builderLookup";
@@ -759,9 +760,10 @@ export async function listKitewellBuilders(
  *
  * @param {string} contractId Kitewell contract (C…)
  * @param {string} address Stellar account address (G…)
- * @returns {Promise<{ address: string, name: string|null, registered: boolean, label: string }>}
+ * @param {string} [viewerAddress] Connected wallet, used to read has_endorsed.
+ * @returns {Promise<{ address: string, name: string|null, registered: boolean, label: string, received: number, given: number, hasEndorsed: boolean, viewerRegistered: boolean }>}
  */
-export async function readKitewellBuilder(contractId, address) {
+export async function readKitewellBuilder(contractId, address, viewerAddress) {
   const normalized = normalizeBuilderAddress(address);
   if (!StellarSdk.StrKey.isValidContract(contractId)) {
     throw new Error(
@@ -771,22 +773,62 @@ export async function readKitewellBuilder(contractId, address) {
 
   const contract = new StellarSdk.Contract(contractId);
   const source = new StellarSdk.Account(ZERO_ADDRESS, "0");
-  const transaction = buildContractTx(
-    contract,
-    "get_builder",
-    [StellarSdk.nativeToScVal(normalized, { type: "address" })],
-    source,
-    30
+
+  const simulate = async (method, args) => {
+    const transaction = buildContractTx(contract, method, args, source, 30);
+    const simulation = await sorobanRpc.simulateTransaction(transaction);
+    if (simulation.error) {
+      throw new Error(`${method}() simulation failed: ${simulation.error}`);
+    }
+    return simulation.result?.retval ?? null;
+  };
+
+  const nameRetval = await simulate("get_builder", [
+    StellarSdk.nativeToScVal(normalized, { type: "address" }),
+  ]);
+  const countsRetval = await simulate("endorsement_counts", [
+    StellarSdk.nativeToScVal(normalized, { type: "address" }),
+  ]);
+  const counts = decodeEndorsementCounts(
+    countsRetval ? StellarSdk.scValToNative(countsRetval) : null
   );
-  const simulation = await sorobanRpc.simulateTransaction(transaction);
-  if (simulation.error) {
-    throw new Error(`get_builder() simulation failed: ${simulation.error}`);
+
+  let hasEndorsed = false;
+  let viewerRegistered = false;
+  if (
+    viewerAddress &&
+    StellarSdk.StrKey.isValidEd25519PublicKey(viewerAddress) &&
+    viewerAddress !== normalized
+  ) {
+    const viewerName = await simulate("get_builder", [
+      StellarSdk.nativeToScVal(viewerAddress, { type: "address" }),
+    ]);
+    viewerRegistered = Boolean(decodeBuilderName(viewerName));
+    if (viewerRegistered) {
+      const endorsedRetval = await simulate("has_endorsed", [
+        StellarSdk.nativeToScVal(viewerAddress, { type: "address" }),
+        StellarSdk.nativeToScVal(normalized, { type: "address" }),
+      ]);
+      hasEndorsed = Boolean(
+        endorsedRetval ? StellarSdk.scValToNative(endorsedRetval) : false
+      );
+    }
+  } else if (
+    viewerAddress &&
+    StellarSdk.StrKey.isValidEd25519PublicKey(viewerAddress)
+  ) {
+    viewerRegistered = Boolean(decodeBuilderName(nameRetval));
   }
 
-  return describeBuilderLookup(
-    normalized,
-    decodeBuilderName(simulation.result?.retval ?? null)
-  );
+  return {
+    ...describeBuilderLookup(
+      normalized,
+      decodeBuilderName(nameRetval),
+      counts,
+      hasEndorsed
+    ),
+    viewerRegistered,
+  };
 }
 
 /**
@@ -909,6 +951,67 @@ export async function simulateRegisterBuilder(publicKey, contractId, name) {
     authAddresses: parseSimulationAuthorizationAddresses(
       simulation?.result?.auth
     ),
+  };
+}
+
+/**
+ * Simulate an endorse or revoke invoke without signing it.
+ *
+ * @param {string} publicKey Connected wallet that would sign as `from`.
+ * @param {string} contractId Kitewell contract (C…).
+ * @param {string} target Looked-up builder address.
+ * @param {"endorse"|"revoke"} action
+ */
+export async function simulateEndorsement(
+  publicKey,
+  contractId,
+  target,
+  action = "endorse"
+) {
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+  const to = normalizeBuilderAddress(target);
+  if (!StellarSdk.StrKey.isValidContract(contractId)) {
+    throw new Error(
+      "Contract ID must be a valid Soroban contract strkey (C…)."
+    );
+  }
+  if (action !== "endorse" && action !== "revoke") {
+    throw new Error("Endorsement action must be endorse or revoke.");
+  }
+
+  const method = action === "revoke" ? "revoke_endorsement" : "endorse";
+  const contract = new StellarSdk.Contract(contractId);
+  const sourceAccount = await sorobanRpc.getAccount(publicKey);
+  const transaction = buildContractTx(
+    contract,
+    method,
+    [
+      StellarSdk.nativeToScVal(publicKey, { type: "address" }),
+      StellarSdk.nativeToScVal(to, { type: "address" }),
+    ],
+    sourceAccount
+  );
+
+  const simulation = await sorobanRpc.simulateTransaction(transaction);
+  const fees = parseSimulationFees(simulation, transaction.fee);
+  const hasReturnValue =
+    simulation?.result &&
+    Object.prototype.hasOwnProperty.call(simulation.result, "retval");
+  return {
+    ...fees,
+    error:
+      fees.error || (hasReturnValue ? null : "Simulation returned no result."),
+    returnValue:
+      fees.error || !hasReturnValue
+        ? null
+        : StellarSdk.scValToNative(simulation.result.retval),
+    authAddresses: parseSimulationAuthorizationAddresses(
+      simulation?.result?.auth
+    ),
+    action,
+    target: to,
   };
 }
 
@@ -1258,6 +1361,42 @@ export async function unregisterBuilderWithFreighter(
 
   return kitewellClient(contractId).unregister(
     publicKey,
+    freighterSigner(publicKey)
+  );
+}
+
+export async function endorseBuilderWithFreighter(
+  publicKey,
+  contractId,
+  target,
+  expectedPassphrase = currentPassphrase()
+) {
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+  const to = normalizeBuilderAddress(target);
+  await assertFreighterNetwork(expectedPassphrase);
+  return kitewellClient(contractId).endorse(
+    publicKey,
+    to,
+    freighterSigner(publicKey)
+  );
+}
+
+export async function revokeEndorsementWithFreighter(
+  publicKey,
+  contractId,
+  target,
+  expectedPassphrase = currentPassphrase()
+) {
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+  const to = normalizeBuilderAddress(target);
+  await assertFreighterNetwork(expectedPassphrase);
+  return kitewellClient(contractId).revokeEndorsement(
+    publicKey,
+    to,
     freighterSigner(publicKey)
   );
 }
@@ -2770,6 +2909,30 @@ export function mapKitewellEvents(rawEvents = [], contractId) {
       }
       if (kind === "paused") {
         return { ...common, type: "paused", functionName: "set_paused", paused: Boolean(value) };
+      }
+      if (kind === "endorse" || kind === "revoke") {
+        const from = topic[1] ? nativeOrValue(topic[1]) : null;
+        const to = topic[2] ? nativeOrValue(topic[2]) : null;
+        if (
+          from &&
+          to &&
+          StellarSdk.StrKey.isValidEd25519PublicKey(from) &&
+          StellarSdk.StrKey.isValidEd25519PublicKey(to)
+        ) {
+          return {
+            ...common,
+            type: kind,
+            functionName: kind === "revoke" ? "revoke_endorsement" : "endorse",
+            from,
+            to,
+          };
+        }
+        return {
+          ...common,
+          type: "unknown",
+          functionName: null,
+          topics: topic.map((t) => nativeOrValue(t) ?? null),
+        };
       }
       // Unknown event type: keep with raw topics
       return {

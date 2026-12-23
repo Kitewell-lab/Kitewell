@@ -59,6 +59,9 @@ import {
   submitFailureResult,
   signChallengeWithFreighter,
   simulateRegisterBuilder,
+  simulateEndorsement,
+  endorseBuilderWithFreighter,
+  revokeEndorsementWithFreighter,
   listKitewellBuilders,
   readKitewellBuilder,
   createSponsoredAccountDraft,
@@ -469,6 +472,8 @@ export default function App() {
   const [builderAddress, setBuilderAddress] = useState("");
   const [builderLookupResult, setBuilderLookupResult] = useState(null);
   const [builderLookupError, setBuilderLookupError] = useState(null);
+  const [endorsementSimulation, setEndorsementSimulation] = useState(null);
+  const [simulatedEndorsementKey, setSimulatedEndorsementKey] = useState(null);
   const [adminState, setAdminState] = useState(null);
   const [proposeAdminForm, setProposeAdminForm] = useState({ address: "" });
   const [registerForm, setRegisterForm] = useState({ name: "" });
@@ -2870,6 +2875,8 @@ export default function App() {
     const contractId = labInfo?.network?.contract?.kitewell;
     setBuilderLookupResult(null);
     setBuilderLookupError(null);
+    setEndorsementSimulation(null);
+    setSimulatedEndorsementKey(null);
     if (!contractId) {
       setBuilderLookupError(
         "No contract id configured — deploy first (contracts/README.md)."
@@ -2879,10 +2886,123 @@ export default function App() {
     setLoading("builder-lookup");
     try {
       setBuilderLookupResult(
-        await readKitewellBuilder(contractId, builderAddress)
+        await readKitewellBuilder(contractId, builderAddress, publicKey)
       );
     } catch (err) {
       setBuilderLookupError(err.message || "Builder lookup failed.");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const endorsementAction =
+    builderLookupResult?.hasEndorsed ? "revoke" : "endorse";
+  const canEndorseLookup = Boolean(
+    publicKey &&
+      builderLookupResult?.viewerRegistered &&
+      builderLookupResult?.registered &&
+      publicKey !== builderLookupResult.address
+  );
+
+  const handleSimulateEndorsement = async () => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = labInfo?.network?.contract?.kitewell;
+    if (!contractId || !builderLookupResult?.address) {
+      return showToast("Look up a registered builder first.", "error");
+    }
+    setLoading("simulate-endorse");
+    setEndorsementSimulation(null);
+    setSimulatedEndorsementKey(null);
+    try {
+      const fees = await simulateEndorsement(
+        publicKey,
+        contractId,
+        builderLookupResult.address,
+        endorsementAction
+      );
+      setEndorsementSimulation(fees);
+      if (fees.error) {
+        showToast(`Simulation failed: ${fees.error}`, "error");
+      } else {
+        setSimulatedEndorsementKey(
+          JSON.stringify([
+            publicKey,
+            networkId,
+            contractId,
+            builderLookupResult.address,
+            endorsementAction,
+          ])
+        );
+      }
+    } catch (err) {
+      const error = err.message || "Simulation failed.";
+      setEndorsementSimulation({
+        error,
+        inclusionFee: null,
+        resourceFee: null,
+        totalFee: null,
+        returnValue: null,
+      });
+      showToast(error, "error");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const handleEndorseOrRevoke = async () => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = labInfo?.network?.contract?.kitewell;
+    if (!contractId || !builderLookupResult?.address) {
+      return showToast("Look up a registered builder first.", "error");
+    }
+    const expectedSimulationKey = JSON.stringify([
+      publicKey,
+      networkId,
+      contractId,
+      builderLookupResult.address,
+      endorsementAction,
+    ]);
+    if (
+      endorsementSimulation?.error ||
+      simulatedEndorsementKey !== expectedSimulationKey
+    ) {
+      return showToast(
+        "Simulate this endorsement successfully before signing.",
+        "error"
+      );
+    }
+    setLoading("endorse");
+    try {
+      if (endorsementAction === "revoke") {
+        await revokeEndorsementWithFreighter(
+          publicKey,
+          contractId,
+          builderLookupResult.address
+        );
+      } else {
+        await endorseBuilderWithFreighter(
+          publicKey,
+          contractId,
+          builderLookupResult.address
+        );
+      }
+      setBuilderLookupResult(
+        await readKitewellBuilder(
+          contractId,
+          builderLookupResult.address,
+          publicKey
+        )
+      );
+      setEndorsementSimulation(null);
+      setSimulatedEndorsementKey(null);
+      showToast(
+        endorsementAction === "revoke"
+          ? "Endorsement revoked."
+          : "Builder endorsed.",
+        "success"
+      );
+    } catch (err) {
+      showToast(err.message || "Endorsement failed.", "error");
     } finally {
       setLoading("");
     }
@@ -6975,6 +7095,53 @@ export default function App() {
                         <code>{builderLookupResult.name}</code>
                       ) : (
                         <span className="muted">Not registered</span>
+                      )}
+                      <p className="muted">
+                        Endorsements received: {builderLookupResult.received ?? 0}
+                        {" · "}
+                        given: {builderLookupResult.given ?? 0}
+                      </p>
+                      {canEndorseLookup && (
+                        <div className="form">
+                          <button
+                            className="btn btn--secondary"
+                            type="button"
+                            onClick={handleSimulateEndorsement}
+                            disabled={
+                              loading === "simulate-endorse" ||
+                              loading === "endorse"
+                            }
+                          >
+                            {loading === "simulate-endorse"
+                              ? "Simulating…"
+                              : endorsementAction === "revoke"
+                                ? "Simulate revoke"
+                                : "Simulate endorse"}
+                          </button>
+                          <button
+                            className="btn btn--primary"
+                            type="button"
+                            onClick={handleEndorseOrRevoke}
+                            disabled={
+                              loading === "endorse" ||
+                              loading === "simulate-endorse" ||
+                              !simulatedEndorsementKey
+                            }
+                          >
+                            {loading === "endorse"
+                              ? "Signing in Freighter…"
+                              : endorsementAction === "revoke"
+                                ? "Sign & revoke"
+                                : "Sign & endorse"}
+                          </button>
+                          {endorsementSimulation && (
+                            <p className="muted">
+                              {endorsementSimulation.error
+                                ? `Simulation failed: ${endorsementSimulation.error}`
+                                : `Simulation ok. Inclusion fee ${endorsementSimulation.inclusionFee ?? "n/a"} stroops, resource fee ${endorsementSimulation.resourceFee ?? "n/a"} stroops.`}
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}

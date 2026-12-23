@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import {
+  canEndorseFromLookup,
   decodeBuilderName,
+  decodeEndorsementCounts,
   describeBuilderLookup,
   lookupRegisteredBuilder,
   normalizeBuilderAddress,
@@ -52,6 +54,9 @@ describe("lookupRegisteredBuilder", () => {
       name: "stellar-alice",
       registered: true,
       label: "stellar-alice",
+      received: 0,
+      given: 0,
+      hasEndorsed: false,
     });
   });
 
@@ -76,5 +81,43 @@ describe("lookupRegisteredBuilder", () => {
 
   it("labels a builder whose stored name is blank as unregistered", () => {
     expect(describeBuilderLookup(REGISTERED, "   ").label).toBe("Not registered");
+  });
+});
+
+describe("decodeEndorsementCounts", () => {
+  it("reads received and given from a struct, array, or ScVal", () => {
+    expect(decodeEndorsementCounts({ received: 3, given: 1 })).toEqual({
+      received: 3,
+      given: 1,
+    });
+    expect(decodeEndorsementCounts([2, 4])).toEqual({ received: 2, given: 4 });
+    expect(
+      decodeEndorsementCounts(
+        StellarSdk.nativeToScVal(
+          { received: 5, given: 2 },
+          { type: { received: ["symbol", "u32"], given: ["symbol", "u32"] } }
+        )
+      )
+    ).toEqual({ received: 5, given: 2 });
+    expect(decodeEndorsementCounts(null)).toEqual({ received: 0, given: 0 });
+  });
+});
+
+describe("canEndorseFromLookup", () => {
+  const lookup = { address: UNREGISTERED, registered: true };
+
+  it("allows a registered viewer to endorse a different registered builder", () => {
+    expect(canEndorseFromLookup(REGISTERED, true, lookup)).toBe(true);
+  });
+
+  it("blocks self, unregistered viewers, and unregistered targets", () => {
+    expect(canEndorseFromLookup(UNREGISTERED, true, lookup)).toBe(false);
+    expect(canEndorseFromLookup(REGISTERED, false, lookup)).toBe(false);
+    expect(
+      canEndorseFromLookup(REGISTERED, true, {
+        address: UNREGISTERED,
+        registered: false,
+      })
+    ).toBe(false);
   });
 });

@@ -20,6 +20,11 @@ On-chain builder check-in for the Kitewell Testnet experience.
 | `register(caller, name)` | Auth-gated check-in; stores nickname |
 | `unregister(caller)` | Auth-gated check-out; removes the caller's row |
 | `get_builder(address)` | Lookup nickname |
+| `endorse(from, to)` | Auth-gated endorsement from one registered builder to another |
+| `revoke_endorsement(from, to)` | Auth-gated removal of that endorsement |
+| `endorsement_counts(address)` | Received and given endorsement totals |
+| `has_endorsed(from, to)` | Whether a live pair row exists |
+| `list_endorsers(address, start, limit)` | Paged endorsers, same page cap as `list_builders` |
 
 ## Behavior notes
 
@@ -43,12 +48,31 @@ saturating subtraction, so it can never go below zero). It is rejected with
 while the registry is paused, matching `register`. Because a removed builder is
 no longer counted, a later `register` for the same address counts as new again.
 
-**TTL extend on write.** `register` is the only method that extends storage
-TTL. When a new builder is added it extends the instance storage TTL with
+**TTL extend on write.** `register` extends the instance storage TTL with
 `extend_ttl(1000, 5000)` alongside the counter update, and it always extends the
 persistent `(KITEWELL, caller)` entry TTL with `extend_ttl(1000, 5000)` after
-writing the name. Reads never extend TTL, so a long-idle registry can still
+writing the name. Endorsement writes extend the pair row and the received/given
+counters they touch. Reads never extend TTL, so a long-idle registry can still
 require a write to keep entries live.
+
+**Endorsements.** `endorse(from, to)` requires `from`'s auth, both addresses
+registered, and an unpaused registry. Self-endorsement (`10`) and a repeat of
+the same pair (`11`) are rejected. Each builder may give at most 10
+endorsements at once (`EndorsementCap`, `13`). Storage keeps one persistent
+pair entry per `(from, to)` plus a received-count and a given-count per
+address, so no entry grows with the number of endorsements. `list_endorsers`
+pages by scanning the builder index for live pairs and uses the same page cap
+as `list_builders`. `start` past the end and `limit` of zero return an empty
+page.
+
+**Unregister and endorsements.** `unregister` eagerly deletes every live pair
+that names the leaving builder and decrements the remaining party's received
+or given counter for each deleted pair. The leaving builder's counters are
+removed. A later re-register therefore starts at zero and does not revive
+old endorsements. If a pair row disappears while the stored counters still
+include it, `has_endorsed` and `list_endorsers` follow the live pair, and
+the next endorse or revoke that touches either address rebuilds those
+counters from live pairs before applying the write.
 
 ## Admin transfer (two-step)
 
@@ -99,6 +123,8 @@ only on success: a call that returns an error (`EmptyName`, `Paused`,
 | `paused` | `("paused",)` | `paused` (`bool`) | every successful `set_paused` |
 | `role_granted` | `("role_granted", address)` | `Role` | every successful role grant |
 | `role_revoked` | `("role_revoked", address)` | `Role` | every successful role revoke |
+| `endorse` | `("endorse", from, to)` | empty map | every successful `endorse` |
+| `revoke` | `("revoke", from, to)` | empty map | every successful `revoke_endorsement` |
 
 **`register`** — topics `[Symbol("register"), Address(caller)]`, data
 `[String(name), Bool(is_new)]` (a two-element vector in this order). `caller`

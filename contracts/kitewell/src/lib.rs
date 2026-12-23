@@ -7,9 +7,18 @@ use soroban_sdk::{
 const LAB: Symbol = symbol_short!("KITEWELL");
 const COUNT: Symbol = symbol_short!("COUNT");
 const INDEX: Symbol = symbol_short!("INDEX");
+const ENDORSE: Symbol = symbol_short!("ENDORSE");
+const GIVEN: Symbol = symbol_short!("GIVEN");
+const RECVD: Symbol = symbol_short!("RECVD");
 
 /// Hard cap on one `list_builders` page, so a single read stays small.
 const BUILDER_PAGE_MAX: u32 = 50;
+
+/// Per-address cap on endorsements a builder may give at once.
+const ENDORSEMENT_GIVEN_MAX: u32 = 10;
+
+const TTL_THRESHOLD: u32 = 1000;
+const TTL_EXTEND: u32 = 5000;
 
 /// Hard cap on one `list_role_members` page.
 const ROLE_PAGE_MAX: u32 = 50;
@@ -35,6 +44,118 @@ fn index_position(index: &Vec<Address>, address: &Address) -> Option<u32> {
     }
     None
 }
+
+fn is_registered(env: &Env, address: &Address) -> bool {
+    env.storage().persistent().has(&(LAB, address.clone()))
+}
+
+fn pair_key(from: &Address, to: &Address) -> (Symbol, Address, Address) {
+    (ENDORSE, from.clone(), to.clone())
+}
+
+fn pair_exists(env: &Env, from: &Address, to: &Address) -> bool {
+    env.storage().persistent().has(&pair_key(from, to))
+}
+
+fn count_key(kind: &Symbol, address: &Address) -> (Symbol, Address) {
+    (kind.clone(), address.clone())
+}
+
+fn read_count(env: &Env, kind: &Symbol, address: &Address) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&count_key(kind, address))
+        .unwrap_or(0)
+}
+
+fn write_count(env: &Env, kind: &Symbol, address: &Address, value: u32) {
+    let key = count_key(kind, address);
+    env.storage().persistent().set(&key, &value);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
+}
+
+fn bump_count(env: &Env, kind: &Symbol, address: &Address, delta: i32) {
+    let current = read_count(env, kind, address);
+    let next = if delta >= 0 {
+        current.saturating_add(delta as u32)
+    } else {
+        current.saturating_sub(delta.unsigned_abs())
+    };
+    write_count(env, kind, address, next);
+}
+
+/// Count live pair rows that touch `address` by scanning the builder index.
+///
+/// A lapsed pair is absent from persistent storage, so it is not counted
+/// here. That scan is what lets a later write repair counters that still
+/// include an archived pair.
+fn live_counts(env: &Env, address: &Address) -> EndorsementCounts {
+    let index = read_index(env);
+    let mut received = 0u32;
+    let mut given = 0u32;
+    let mut cursor = 0u32;
+    while cursor < index.len() {
+        if let Some(other) = index.get(cursor) {
+            if other != *address {
+                if pair_exists(env, address, &other) {
+                    given = given.saturating_add(1);
+                }
+                if pair_exists(env, &other, address) {
+                    received = received.saturating_add(1);
+                }
+            }
+        }
+        cursor += 1;
+    }
+    EndorsementCounts { received, given }
+}
+
+fn sync_counts(env: &Env, address: &Address) {
+    let counts = live_counts(env, address);
+    write_count(env, &GIVEN, address, counts.given);
+    write_count(env, &RECVD, address, counts.received);
+}
+
+/// Drop every live pair that names `leaving` and adjust remaining counters.
+///
+/// Called from `unregister` while `leaving` is still in the index, so the
+/// scan can find the other party of each pair. Each deleted live pair
+/// decrements the remaining party's received or given count by one. Rebuilding
+/// every remaining builder from a full pair scan would touch the whole
+/// registry footprint, so unregister only updates the addresses those pairs
+/// named. After this returns, the leaving address has no pair rows and no
+/// stored counters.
+fn clear_endorsements_for(env: &Env, leaving: &Address) {
+    let index = read_index(env);
+    let mut cursor = 0u32;
+    while cursor < index.len() {
+        if let Some(other) = index.get(cursor) {
+            if other != *leaving {
+                let outgoing = pair_key(leaving, &other);
+                if env.storage().persistent().has(&outgoing) {
+                    env.storage().persistent().remove(&outgoing);
+                    bump_count(env, &RECVD, &other, -1);
+                }
+                let incoming = pair_key(&other, leaving);
+                if env.storage().persistent().has(&incoming) {
+                    env.storage().persistent().remove(&incoming);
+                    bump_count(env, &GIVEN, &other, -1);
+                }
+            }
+        }
+        cursor += 1;
+    }
+
+    env.storage()
+        .persistent()
+        .remove(&count_key(&GIVEN, leaving));
+    env.storage()
+        .persistent()
+        .remove(&count_key(&RECVD, leaving));
+}
+
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const PENDING_ADMIN: Symbol = symbol_short!("PENDING");
 const PAUSED: Symbol = symbol_short!("PAUSED");
@@ -76,6 +197,18 @@ pub enum Error {
     AlreadyHasRole = 7,
     RoleNotHeld = 8,
     LastAdmin = 9,
+    SelfEndorsement = 10,
+    AlreadyEndorsed = 11,
+    NotEndorsed = 12,
+    EndorsementCap = 13,
+}
+
+/// Received and given endorsement totals for one address.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EndorsementCounts {
+    pub received: u32,
+    pub given: u32,
 }
 
 /// Emitted by every successful `register`.
@@ -98,6 +231,29 @@ pub struct Register {
 #[contractevent(topics = ["paused"], data_format = "single-value")]
 pub struct Paused {
     pub paused: bool,
+}
+
+/// Emitted by every successful `endorse`.
+///
+/// Topics: `("endorse", from, to)`. Both addresses sit in the topics so an
+/// indexer can follow who endorsed whom without reading the payload.
+#[contractevent(topics = ["endorse"], data_format = "map")]
+pub struct Endorse {
+    #[topic]
+    pub from: Address,
+    #[topic]
+    pub to: Address,
+}
+
+/// Emitted by every successful `revoke_endorsement`.
+///
+/// Topics: `("revoke", from, to)`.
+#[contractevent(topics = ["revoke"], data_format = "map")]
+pub struct Revoke {
+    #[topic]
+    pub from: Address,
+    #[topic]
+    pub to: Address,
 }
 
 /// Emitted when an address is granted a role.
@@ -523,6 +679,156 @@ impl Kitewell {
         page
     }
 
+    /// Received and given endorsement counts for `address`.
+    ///
+    /// Missing counters read as zero, so a never-endorsed builder does not
+    /// need a stored row. Counts follow the stored received/given entries,
+    /// which are kept in lock-step with live pair rows on every write.
+    pub fn endorsement_counts(env: Env, address: Address) -> EndorsementCounts {
+        EndorsementCounts {
+            received: read_count(&env, &RECVD, &address),
+            given: read_count(&env, &GIVEN, &address),
+        }
+    }
+
+    /// Whether `from` currently has a live endorsement of `to`.
+    ///
+    /// A pair whose persistent TTL has lapsed is absent, so this returns
+    /// false even if a stale counter still includes it. The next write that
+    /// touches either address rebuilds those counters from live pairs.
+    pub fn has_endorsed(env: Env, from: Address, to: Address) -> bool {
+        pair_exists(&env, &from, &to)
+    }
+
+    /// Page through the builders who currently endorse `address`.
+    ///
+    /// Endorsers are discovered by scanning the builder index and keeping
+    /// live pair rows, so no stored list grows with the number of
+    /// endorsements. `start` is an offset into that endorser sequence.
+    /// `start` past the end and `limit` of zero both return an empty page.
+    /// Pages are capped at the same `BUILDER_PAGE_MAX` used by `list_builders`.
+    pub fn list_endorsers(env: Env, address: Address, start: u32, limit: u32) -> Vec<Address> {
+        let mut page = Vec::new(&env);
+        if limit == 0 {
+            return page;
+        }
+
+        let cap = limit.min(BUILDER_PAGE_MAX);
+        let index = read_index(&env);
+        let mut seen = 0u32;
+        let mut cursor = 0u32;
+        while cursor < index.len() {
+            if let Some(candidate) = index.get(cursor) {
+                if pair_exists(&env, &candidate, &address) {
+                    if seen >= start && page.len() < cap {
+                        page.push_back(candidate);
+                    }
+                    seen = seen.saturating_add(1);
+                    if page.len() >= cap {
+                        break;
+                    }
+                }
+            }
+            cursor += 1;
+        }
+
+        page
+    }
+
+    /// Record that `from` endorses `to`.
+    ///
+    /// Requires `from`'s auth. Both addresses must be registered. Self
+    /// endorsement and a repeat of the same pair are rejected, and the call
+    /// is blocked while paused. A builder may give at most
+    /// `ENDORSEMENT_GIVEN_MAX` endorsements at once.
+    ///
+    /// On success the pair row is written, both counters move by one, and
+    /// the `endorse` event publishes `from` and `to` as topics.
+    pub fn endorse(env: Env, from: Address, to: Address) -> Result<(), Error> {
+        from.require_auth();
+
+        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
+        if paused {
+            return Err(Error::Paused);
+        }
+
+        if from == to {
+            return Err(Error::SelfEndorsement);
+        }
+        if !is_registered(&env, &from) || !is_registered(&env, &to) {
+            return Err(Error::NotRegistered);
+        }
+
+        // Rebuild first so a lapsed pair does not keep a stale given count
+        // or block a fresh endorsement of the same address.
+        sync_counts(&env, &from);
+        sync_counts(&env, &to);
+
+        if pair_exists(&env, &from, &to) {
+            return Err(Error::AlreadyEndorsed);
+        }
+        if read_count(&env, &GIVEN, &from) >= ENDORSEMENT_GIVEN_MAX {
+            return Err(Error::EndorsementCap);
+        }
+
+        let pair = pair_key(&from, &to);
+        env.storage().persistent().set(&pair, &true);
+        env.storage()
+            .persistent()
+            .extend_ttl(&pair, TTL_THRESHOLD, TTL_EXTEND);
+
+        bump_count(&env, &GIVEN, &from, 1);
+        bump_count(&env, &RECVD, &to, 1);
+
+        Endorse {
+            from: from.clone(),
+            to: to.clone(),
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
+    /// Remove `from`'s endorsement of `to`.
+    ///
+    /// Requires `from`'s auth, both addresses registered, a live pair, and
+    /// an unpaused registry. On success the pair is deleted, both counters
+    /// drop by one, and the `revoke` event publishes both addresses as topics.
+    pub fn revoke_endorsement(env: Env, from: Address, to: Address) -> Result<(), Error> {
+        from.require_auth();
+
+        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
+        if paused {
+            return Err(Error::Paused);
+        }
+
+        if from == to {
+            return Err(Error::SelfEndorsement);
+        }
+        if !is_registered(&env, &from) || !is_registered(&env, &to) {
+            return Err(Error::NotRegistered);
+        }
+
+        sync_counts(&env, &from);
+        sync_counts(&env, &to);
+
+        if !pair_exists(&env, &from, &to) {
+            return Err(Error::NotEndorsed);
+        }
+
+        env.storage().persistent().remove(&pair_key(&from, &to));
+        bump_count(&env, &GIVEN, &from, -1);
+        bump_count(&env, &RECVD, &to, -1);
+
+        Revoke {
+            from: from.clone(),
+            to: to.clone(),
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
     /// Check in a builder nickname for `caller`. Overwrites previous name.
     ///
     /// Rejects an empty nickname, so a stored builder always has a name.
@@ -627,6 +933,15 @@ impl Kitewell {
             return Err(Error::NotRegistered);
         }
         env.storage().persistent().remove(&key);
+
+        // Removal strategy: eagerly drop every live pair that names the
+        // leaving builder and decrement the remaining party's received or
+        // given counter for each deleted pair. That keeps received/given
+        // counts of everyone else correct without storing a growing list
+        // of endorsements. The leaving builder's own counters are deleted,
+        // so a later re-register starts from zero and old endorsements
+        // stay gone.
+        clear_endorsements_for(&env, &caller);
 
         // Drop the caller's row from the index so its length keeps matching
         // `COUNT`. The entry is known to exist, so a stored index built by
