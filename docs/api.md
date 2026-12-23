@@ -320,3 +320,45 @@ total, 100 upstream account/type streams, and 64 KiB of queued output per
 client. Forwarded IP headers do not change the peer address used for limits.
 After the last subscriber leaves, an upstream closes after 5 seconds. An
 upstream error triggers reconnects with backoff and a `reconnecting` message.
+
+---
+
+## Multisig proposals
+
+### POST /api/multisig/proposals
+
+Create a proposal from an unsigned transaction envelope.
+
+**Body**
+
+```json
+{
+  "unsignedXdr": "<base64 XDR>",
+  "creator": "G...",
+  "description": "optional",
+  "deadline": "2026-12-23T17:00:00.000Z",
+  "network": "TESTNET"
+}
+```
+
+**Success — 201** returns `{ "proposal": { ... }, "id": "proposal-1" }`.
+
+### GET /api/multisig/proposals?caller=G...
+
+List proposals where `caller` is a signer. Returns `{ "proposals": [...], "records": [...] }`.
+
+### GET /api/multisig/proposals/:id
+
+Read one proposal. Returns `{ "proposal": { ... } }`.
+
+### POST /api/multisig/proposals/:id/signatures
+
+Add signatures. Accepts a signed envelope (`signedXdr`/`xdr`) or bare decorated signatures. Returns `{ "proposal": { ... }, "added": <number> }`.
+
+### POST /api/multisig/proposals/:id/submit
+
+Idempotent submission by any signer. Returns `{ "proposal": { ... }, "hash": "...", "idempotent": true }` when already submitted.
+
+### DELETE /api/multisig/proposals/:id
+
+Delete a proposal. Returns `204 No Content`.

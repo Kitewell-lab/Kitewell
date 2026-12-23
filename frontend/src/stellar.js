@@ -3,7 +3,7 @@ import { Buffer } from "buffer";
 import { fetchAccountViaApi, fetchPaymentsViaApi } from "./api";
 import { getActiveNetworkId } from "./network";
 import { normaliseTxHash } from "./txStatusWatch";
-import { mapTransactionFee, mapTransactionSources } from "./historyFee";
+import { mapTransactionFee, mapTransactionLinks, mapTransactionSources } from "./historyFee";
 import { rowsToCsv } from "./csvExport";
 import {
   getActiveNetwork,
@@ -1542,6 +1542,7 @@ export async function getTransactions(publicKey, limit = 15, cursor, options = {
           created_at: p.created_at,
           ...mapTransactionFee(p.transaction),
           ...mapTransactionSources(p.transaction),
+          ...mapTransactionLinks(p.transaction),
           ...paymentMemoFields(p.transaction),
         })),
       nextCursor:

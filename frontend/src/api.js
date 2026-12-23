@@ -141,6 +141,114 @@ export function looksLikeHorizonRoot(body) {
  * @returns {Promise<object>} The Horizon root body.
  * @throws {Error} Why the URL was refused.
  */
+export async function fetchMultisigProposals(...args) {
+  const { caller, network, options = {} } = normalizeMultisigArgs(...args);
+  const params = new URLSearchParams();
+  if (caller) params.set("caller", caller);
+  if (network != null) params.set("network", network);
+  const res = await fetch(`${API_BASE}/api/multisig/proposals?${params.toString()}`, options.signal ? { signal: options.signal } : undefined);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Multisig proposal fetch failed");
+  return data.proposals || data.records || [];
+}
+
+export async function createMultisigProposal(payload = {}, networkOrOptions, options = {}) {
+  const body = typeof payload === "string" ? { unsignedXdr: payload } : { ...payload };
+  void options;
+  const network = networkOrOptions?.network ?? networkOrOptions ?? body.network;
+  if (network != null) body.network = body.network ?? network;
+  const res = await fetch(`${API_BASE}/api/multisig/proposals`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Multisig proposal creation failed");
+  return data.proposal || data;
+}
+
+export async function signMultisigProposal(id, signedXdrOrPayload = {}, networkOrOptions, options = {}) {
+  const body = typeof signedXdrOrPayload === "string"
+    ? { signedXdr: signedXdrOrPayload }
+    : { ...signedXdrOrPayload };
+  void options;
+  const network = networkOrOptions?.network ?? networkOrOptions ?? body.network;
+  if (network != null) body.network = body.network ?? network;
+  const res = await fetch(`${API_BASE}/api/multisig/proposals/${encodeURIComponent(id)}/signatures`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Multisig proposal signing failed");
+  return data.proposal || data;
+}
+
+export async function submitMultisigProposal(id, callerOrPayload = {}, networkOrOptions, options = {}) {
+  const body = typeof callerOrPayload === "string"
+    ? { caller: callerOrPayload }
+    : { ...callerOrPayload };
+  void options;
+  const network = networkOrOptions?.network ?? networkOrOptions ?? body.network;
+  if (network != null) body.network = body.network ?? network;
+  const res = await fetch(`${API_BASE}/api/multisig/proposals/${encodeURIComponent(id)}/submit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Multisig proposal submission failed");
+  return data;
+}
+
+export async function deleteMultisigProposal(id, callerOrPayload = {}, networkOrOptions, options = {}) {
+  const body = typeof callerOrPayload === "string"
+    ? { caller: callerOrPayload }
+    : { ...callerOrPayload };
+  void options;
+  const network = networkOrOptions?.network ?? networkOrOptions ?? body.network;
+  if (network != null) body.network = body.network ?? network;
+  const res = await fetch(`${API_BASE}/api/multisig/proposals/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 204) return { ok: true };
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Multisig proposal deletion failed");
+  return data;
+}
+
+function normalizeMultisigArgs(first, second, third) {
+  const result = { caller: null, network: null, options: {} };
+  if (typeof first === "string") {
+    result.caller = first;
+  } else if (first && typeof first === "object") {
+    result.caller = first.caller || first.signer || first.address || first.publicKey || first.creator || null;
+    result.network = first.network ?? null;
+    result.options = { ...first };
+  }
+  if (typeof second === "string") {
+    result.network = second;
+  } else if (second && typeof second === "object") {
+    if (second.network != null) result.network = second.network;
+    result.options = { ...result.options, ...second };
+  }
+  if (third && typeof third === "object") {
+    if (third.network != null) result.network = third.network;
+    result.options = { ...result.options, ...third };
+  }
+  return result;
+}
+
+export const fetchMultisigInbox = fetchMultisigProposals;
+export const listMultisigProposals = fetchMultisigProposals;
+export const createProposal = createMultisigProposal;
+export const createMultisigProposalFromEnvelope = createMultisigProposal;
+export const signProposal = signMultisigProposal;
+export const submitProposal = submitMultisigProposal;
+export const deleteProposal = deleteMultisigProposal;
+
 export async function fetchHorizonRoot(horizonUrl, { timeoutMs = HORIZON_ROOT_TIMEOUT_MS } = {}) {
   let url;
   try {

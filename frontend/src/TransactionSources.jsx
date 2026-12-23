@@ -53,6 +53,20 @@ export function TransactionSources({ tx }) {
         ) : (
           <span>The inner transaction could not be read.</span>
         )}
+        {(tx.inner_hash || tx.outer_hash) && (
+          <span className="tx-item__hashes">
+            {tx.inner_hash && (
+              <>
+                Inner hash <code>{tx.inner_hash}</code>{" "}
+              </>
+            )}
+            {tx.outer_hash && (
+              <>
+                Outer hash <code>{tx.outer_hash}</code>
+              </>
+            )}
+          </span>
+        )}
       </div>
     );
   }

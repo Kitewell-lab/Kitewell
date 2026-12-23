@@ -40,6 +40,29 @@ export function mapTransactionFee(transaction) {
   };
 }
 
+/**
+ * Link the inner and outer hashes of one logical fee-bumped transaction.
+ * Normal transactions return no extra fields.
+ *
+ * @returns {{ inner_hash?: string, outer_hash?: string,
+ *   linked_hashes?: string[] }}
+ */
+export function mapTransactionLinks(transaction) {
+  const record = transaction && typeof transaction === "object" ? transaction : {};
+  const feeBumped = Boolean(record.fee_bump_transaction || record.inner_transaction);
+  if (!feeBumped) return {};
+  const outer =
+    readAddress(record.fee_bump_transaction?.hash) ??
+    readAddress(record.hash);
+  const inner = readAddress(record.inner_transaction?.hash);
+  const linked = [inner, outer].filter(Boolean);
+  const links = {};
+  if (inner) links.inner_hash = inner;
+  if (outer) links.outer_hash = outer;
+  if (linked.length) links.linked_hashes = linked;
+  return links;
+}
+
 /** A non-blank address string, trimmed; anything else is null. */
 function readAddress(value) {
   return typeof value === "string" && value.trim() ? value.trim() : null;

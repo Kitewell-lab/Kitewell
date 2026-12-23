@@ -1,4 +1,17 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
+import {
+  applyFeeMargins,
+  assertFeeCeiling,
+  buildMarginedSimulation,
+  DEFAULT_NETWORK_LIMITS,
+  isInsufficientResourceError,
+  parseTransactionResultFee,
+} from "./simulationFees.js";
+import {
+  getFeeControls,
+  getFeePerOperation,
+  resolveSorobanInclusionFee,
+} from "./feeSetting.js";
 
 /**
  * Generated client for `contracts/kitewell`.
@@ -13,6 +26,8 @@ import * as StellarSdk from "@stellar/stellar-sdk";
  * parses `contracts/kitewell/src/lib.rs` and fails when a contract method that
  * this client declares (or the Lab needs) has moved, changed arity, or gone.
  */
+
+/** Public Stellar RPC endpoint for Soroban reads + invokes. */
 
 /** Read-only invokes need a funded-looking source; the zero address works. */
 export const ZERO_ADDRESS =
@@ -37,9 +52,6 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
     get_admin: { args: [], result: "Option<address>", read: true },
     register: { args: ["address", "string"], result: "Result<(), Error>", read: false },
     unregister: { args: ["address"], result: "Result<(), Error>", read: false },
-    rename: { args: ["address", "string"], result: "Result<(), Error>", read: false },
-    propose_admin: { args: ["address", "address"], result: "Result<(), Error>", read: false },
-    accept_admin: { args: ["address"], result: "Result<(), Error>", read: false },
     set_paused: { args: ["address", "bool"], result: "Result<(), Error>", read: false },
   }),
 });
@@ -116,22 +128,35 @@ function assertContractId(contractId) {
   }
 }
 
+function readFeeFields(status) {
+  const { chargedFee, refund } = parseTransactionResultFee(status);
+  const fields = {};
+  if (chargedFee !== null) fields.chargedFee = chargedFee;
+  if (refund !== null) fields.refund = refund;
+  if (chargedFee !== null || refund !== null) fields.fee = { chargedFee, refund };
+  return fields;
+}
+
 /**
  * Create a spec-driven client for one deployed Kitewell contract.
  *
  * @param {object} options
  * @param {string} options.contractId Deployed contract id (C…).
- * @param {string} options.networkPassphrase Passphrase used to build and
- *   submit invokes; required (from the captured network context).
- * @param {string} options.rpcUrl Soroban RPC URL; required (from the captured
- *   network context). No Testnet default is applied.
+ * @param {string} [options.networkPassphrase] Passphrase used to build and
+ *   submit invokes; defaults to Testnet.
+ * @param {string} [options.rpcUrl] Soroban RPC URL.
  * @param {object} [options.server] Injected Soroban RPC server (tests).
+ * @param {string|number|bigint} [options.feeOverride] Optional inclusion fee
+ *   override for contract calls (separate from the user's fee setting).
+ * @param {object} [options.feeControls] Override margin/ceiling controls.
  */
 export function createKitewellClient({
   contractId,
   networkPassphrase,
   rpcUrl,
   server,
+  feeOverride = null,
+  feeControls = {},
 } = {}) {
   assertContractId(contractId);
   if (!server && (typeof rpcUrl !== "string" || !rpcUrl.trim())) {
@@ -144,14 +169,21 @@ export function createKitewellClient({
   const contract = new StellarSdk.Contract(contractId);
   const rpc = server || new StellarSdk.rpc.Server(rpcUrl);
 
-  function buildTransaction(method, args, sourceAccount, timeout = 60) {
+  function inclusionFee() {
+    return resolveSorobanInclusionFee(
+      feeOverride ?? feeControls.contractFee ?? null,
+      getFeePerOperation() ?? StellarSdk.BASE_FEE
+    );
+  }
+
+  function buildTransaction(method, args, sourceAccount, timeout = 60, options = {}) {
     const spec = KITEWELL_CONTRACT_SPEC.methods[method];
     if (!spec) throw new Error(`Unknown Kitewell contract method: ${method}`);
 
     const scArgs = args.map((value, index) => toScVal(spec.args[index], value));
 
     return new StellarSdk.TransactionBuilder(sourceAccount, {
-      fee: StellarSdk.BASE_FEE,
+      fee: options.fee ?? (spec.read ? getFeePerOperation() ?? StellarSdk.BASE_FEE : inclusionFee()),
       networkPassphrase,
     })
       .addOperation(contract.call(method, ...scArgs))
@@ -176,6 +208,170 @@ export function createKitewellClient({
     return fromScVal(spec.result, simulation.result?.retval ?? null);
   }
 
+  async function networkLimits() {
+    const limits = { ...DEFAULT_NETWORK_LIMITS };
+    try {
+      if (typeof rpc.getNetwork === "function") {
+        const info = await rpc.getNetwork();
+        const source = info?.limits || info || {};
+        for (const field of [
+          "maxInstructions",
+          "maxReadBytes",
+          "maxWriteBytes",
+          "maxFootprintEntries",
+          "maxResourceFee",
+        ]) {
+          const value = Number(source[field] ?? source[field.replace(/^max/, "max_")]);
+          if (Number.isFinite(value) && value > 0) limits[field] = value;
+        }
+      }
+    } catch {
+      // Keep protocol defaults when RPC has no limits endpoint.
+    }
+    return limits;
+  }
+
+  function controls() {
+    return { ...getFeeControls(), ...feeControls };
+  }
+
+  /** Simulate and prepare with margins, ceiling and one resource retry. */
+  async function prepare(transaction, signer) {
+    const limits = await networkLimits();
+    const current = controls();
+    let marginBoost = 0;
+    let lastFailure = null;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let prepared = null;
+      let simulation = null;
+      try {
+        if (typeof rpc.simulateTransaction === "function") {
+          simulation = await rpc.simulateTransaction(transaction);
+          if (simulation === undefined || simulation === null) {
+            simulation = null;
+          } else if (simulation.error) {
+            // prepareTransaction reports the contract error consistently and
+            // also covers RPC mocks that only stub preparation.
+            simulation = null;
+          }
+        }
+        if (simulation) {
+          const margined = applyFeeMargins(simulation, {
+            inclusionFee: transaction.fee,
+            instructionMarginPercent: Math.min(
+              100,
+              current.instructionMarginPercent + marginBoost
+            ),
+            resourceMarginPercent: Math.min(
+              100,
+              current.resourceMarginPercent + marginBoost
+            ),
+            networkLimits: limits,
+          });
+          if (margined.totalFee !== null) {
+            assertFeeCeiling(margined.totalFee, current.maxFee);
+          }
+          try {
+            prepared = StellarSdk.rpc
+              .assembleTransaction(
+                transaction,
+                buildMarginedSimulation(simulation, margined)
+              )
+              .build();
+          } catch {
+            prepared = null;
+          }
+        }
+      } catch (error) {
+        if (attempt === 0 && isInsufficientResourceError(error)) {
+          lastFailure = error;
+          marginBoost += 50;
+          continue;
+        }
+        throw error;
+      }
+
+      if (!prepared) {
+        try {
+          prepared = await rpc.prepareTransaction(transaction);
+        } catch (error) {
+          if (attempt === 0 && isInsufficientResourceError(error)) {
+            lastFailure = error;
+            marginBoost += 50;
+            continue;
+          }
+          throw new Error(describeContractError(error), { cause: error });
+        }
+      }
+
+      const signed = await signer(prepared.toXDR());
+      let sendResult;
+      try {
+        sendResult = await rpc.sendTransaction(signed);
+      } catch (error) {
+        if (attempt === 0 && isInsufficientResourceError(error)) {
+          lastFailure = error;
+          marginBoost += 50;
+          continue;
+        }
+        throw error;
+      }
+
+      if (sendResult.status === "ERROR") {
+        const failure = new Error(
+          `Contract invoke rejected by the network. Tx hash: ${sendResult.hash}`
+        );
+        if (
+          attempt === 0 &&
+          isInsufficientResourceError(
+            sendResult.error || sendResult.errorResult || sendResult.detail
+          )
+        ) {
+          lastFailure = failure;
+          marginBoost += 50;
+          continue;
+        }
+        throw failure;
+      }
+
+      // RPC submission is asynchronous: poll getTransaction until applied.
+      for (let poll = 0; poll < POLL_ATTEMPTS; poll += 1) {
+        const status = await rpc.getTransaction(sendResult.hash);
+        if (status.status === "SUCCESS") {
+          return {
+            hash: sendResult.hash,
+            returnValue: status.returnValue
+              ? StellarSdk.scValToNative(status.returnValue)
+              : null,
+            confirmed: true,
+            ...readFeeFields(status),
+          };
+        }
+        if (status.status === "FAILED") {
+          const failure = new Error(
+            `Contract invoke failed on-chain. Tx hash: ${sendResult.hash}`
+          );
+          if (
+            attempt === 0 &&
+            isInsufficientResourceError(status.error || status.result)
+          ) {
+            lastFailure = failure;
+            marginBoost += 50;
+            break;
+          }
+          throw failure;
+        }
+        await sleep(POLL_INTERVAL_MS);
+      }
+
+      if (marginBoost > 0 && lastFailure) continue;
+      // Still pending after the polling window; the tx may land shortly.
+      return { hash: sendResult.hash, returnValue: null, confirmed: false };
+    }
+    throw lastFailure || new Error("Contract invoke failed.");
+  }
+
   /**
    * Sign and submit a state-changing invoke.
    *
@@ -197,47 +393,7 @@ export function createKitewellClient({
 
     const sourceAccount = await rpc.getAccount(publicKey);
     const transaction = buildTransaction(method, args, sourceAccount);
-
-    // Simulation fills in auth entries + resource fees for the invoke, and
-    // surfaces contract errors (paused, NotAdmin, …) before a signature.
-    let prepared;
-    try {
-      prepared = await rpc.prepareTransaction(transaction);
-    } catch (err) {
-      throw new Error(describeContractError(err), { cause: err });
-    }
-
-    const signed = await signer(prepared.toXDR());
-    const sendResult = await rpc.sendTransaction(signed);
-
-    if (sendResult.status === "ERROR") {
-      throw new Error(
-        `Contract invoke rejected by the network. Tx hash: ${sendResult.hash}`
-      );
-    }
-
-    // RPC submission is asynchronous: poll getTransaction until applied.
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-      const status = await rpc.getTransaction(sendResult.hash);
-      if (status.status === "SUCCESS") {
-        return {
-          hash: sendResult.hash,
-          returnValue: status.returnValue
-            ? StellarSdk.scValToNative(status.returnValue)
-            : null,
-          confirmed: true,
-        };
-      }
-      if (status.status === "FAILED") {
-        throw new Error(
-          `Contract invoke failed on-chain. Tx hash: ${sendResult.hash}`
-        );
-      }
-      await sleep(POLL_INTERVAL_MS);
-    }
-
-    // Still pending after the polling window; the tx may land shortly.
-    return { hash: sendResult.hash, returnValue: null, confirmed: false };
+    return prepare(transaction, signer);
   }
 
   return {
@@ -270,12 +426,6 @@ export function createKitewellClient({
       invoke(publicKey, "register", [publicKey, name], signer),
     unregister: (publicKey, signer) =>
       invoke(publicKey, "unregister", [publicKey], signer),
-    rename: (publicKey, newName, signer) =>
-      invoke(publicKey, "rename", [publicKey, newName], signer),
-    proposeAdmin: (admin, newAdmin, signer) =>
-      invoke(admin, "propose_admin", [admin, newAdmin], signer),
-    acceptAdmin: (newAdmin, signer) =>
-      invoke(newAdmin, "accept_admin", [newAdmin], signer),
     setPaused: (admin, paused, signer) =>
       invoke(admin, "set_paused", [admin, paused], signer),
   };

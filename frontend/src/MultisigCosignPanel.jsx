@@ -1,9 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   inspectMultisigEnvelope,
   addSignatureToEnvelopeWithFreighter,
   submitMultisigEnvelope,
 } from "./multisigEnvelope";
+import {
+  fetchMultisigProposals,
+  createMultisigProposal,
+  signMultisigProposal,
+  submitMultisigProposal,
+} from "./api";
 
 /** Paste a multi-sig envelope, co-sign it with Freighter, submit at medium threshold. */
 export default function MultisigCosignPanel({ publicKey, onToast }) {
@@ -11,6 +17,10 @@ export default function MultisigCosignPanel({ publicKey, onToast }) {
   const [summary, setSummary] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+
+  const [proposals, setProposals] = useState([]);
+  const [inboxError, setInboxError] = useState("");
+  const [description, setDescription] = useState("");
 
   const run = async (label, fn) => {
     setBusy(label);
@@ -32,8 +42,71 @@ export default function MultisigCosignPanel({ publicKey, onToast }) {
     );
   };
 
+  const refreshInbox = async () => {
+    if (!publicKey) {
+      setProposals([]);
+      return;
+    }
+    setInboxError("");
+    try {
+      const rows = await fetchMultisigProposals(publicKey);
+      setProposals(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      setInboxError(err?.message || String(err));
+    }
+  };
+
+  useEffect(() => {
+    if (!publicKey) {
+      const timer = setTimeout(() => setProposals([]), 0);
+      return () => clearTimeout(timer);
+    }
+    let active = true;
+    fetchMultisigProposals(publicKey)
+      .then((rows) => {
+        if (active) setProposals(Array.isArray(rows) ? rows : []);
+      })
+      .catch((err) => {
+        if (active) setInboxError(err?.message || String(err));
+      });
+    return () => {
+      active = false;
+    };
+  }, [publicKey]);
+
   const me = summary?.signers.find((s) => s.key === publicKey);
   const canSign = Boolean(publicKey && me && !me.signed);
+
+  const createProposalFromEnvelope = () =>
+    run("create", async () => {
+      if (!summary) throw new Error("Check an envelope first.");
+      const created = await createMultisigProposal({
+        unsignedXdr: summary.xdr,
+        sourceAccount: summary.source,
+        creator: publicKey,
+        description: description.trim() || null,
+      });
+      await refreshInbox();
+      onToast?.(`Proposal ${created.id || created.proposal?.id || ""} created.`);
+    });
+
+  const signProposalRow = (proposal) =>
+    run(`sign-${proposal.id}`, async () => {
+      const next = await addSignatureToEnvelopeWithFreighter(
+        proposal.collectedXdr || proposal.unsignedXdr,
+        publicKey
+      );
+      await signMultisigProposal(proposal.id, next.xdr, { caller: publicKey });
+      await refreshInbox();
+      onToast?.("Signature added to proposal.");
+    });
+
+  const submitProposalRow = (proposal) =>
+    run(`submit-${proposal.id}`, async () => {
+      await submitMultisigProposal(proposal.id, { caller: publicKey });
+      await refreshInbox();
+      onToast?.("Proposal submitted.");
+    });
 
   return (
     <div className="section" id="multisig-cosign-section">
@@ -154,7 +227,56 @@ export default function MultisigCosignPanel({ publicKey, onToast }) {
               {busy === "submit" ? "Submitting…" : "Submit"}
             </button>
           </div>
+          <div className="section__row">
+            <input
+              type="text"
+              placeholder="Proposal description (optional)"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+            <button
+              type="button"
+              disabled={!publicKey || busy}
+              onClick={createProposalFromEnvelope}
+            >
+              {busy === "create" ? "Creating…" : "Create proposal from envelope"}
+            </button>
+          </div>
         </>
+      )}
+
+      <h3 className="subhead">Proposal inbox</h3>
+      {inboxError && <p className="error">{inboxError}</p>}
+      <button type="button" disabled={busy || !publicKey} onClick={refreshInbox}>
+        {busy ? "Refreshing…" : "Refresh proposals"}
+      </button>
+      {proposals.length === 0 ? (
+        <p className="muted">No proposals where you are a signer.</p>
+      ) : (
+        <ul className="proposal-list">
+          {proposals.map((proposal) => (
+            <li key={proposal.id}>
+              <code>{proposal.id}</code> · {proposal.state} · weight{" "}
+              {proposal.collectedWeight}/{proposal.neededWeight}
+              <div className="section__row">
+                <button
+                  type="button"
+                  disabled={busy || proposal.state !== "collecting"}
+                  onClick={() => signProposalRow(proposal)}
+                >
+                  Sign
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || proposal.state !== "ready"}
+                  onClick={() => submitProposalRow(proposal)}
+                >
+                  Submit
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
