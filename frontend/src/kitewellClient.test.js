@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import * as StellarSdk from "@stellar/stellar-sdk";
 
 import {
   CONTRACT_ERROR_MESSAGES,
   KITEWELL_CONTRACT_SPEC,
-  SOROBAN_RPC_URL,
   ZERO_ADDRESS,
   createKitewellClient,
   describeContractError,
@@ -79,10 +79,13 @@ describe("generated Kitewell client", () => {
   });
 
   it("builds the client from the spec and exposes each method", () => {
-    const client = createKitewellClient({ contractId: CONTRACT_ID });
+    const client = createKitewellClient({
+      contractId: CONTRACT_ID,
+      rpcUrl: "https://soroban-testnet.stellar.org",
+      networkPassphrase: "Test SDF Network ; September 2015",
+    });
 
     expect(client.contractId).toBe(CONTRACT_ID);
-    expect(SOROBAN_RPC_URL).toBe("https://soroban-testnet.stellar.org");
     expect(ZERO_ADDRESS).toMatch(/^G/);
     for (const method of ["labName", "builderCount", "getBuilder", "getAdmin"]) {
       expect(typeof client[method]).toBe("function");
@@ -93,9 +96,20 @@ describe("generated Kitewell client", () => {
   });
 
   it("rejects a non-contract id before any RPC call", () => {
-    expect(() => createKitewellClient({ contractId: "GAAAAWTF" })).toThrow(
-      "valid Soroban contract"
-    );
+    expect(() =>
+      createKitewellClient({
+        contractId: "GAAAAWTF",
+        rpcUrl: "https://soroban-testnet.stellar.org",
+        networkPassphrase: "Test SDF Network ; September 2015",
+      })
+    ).toThrow("valid Soroban contract");
+  });
+
+  it("requires an RPC URL and passphrase from the network context", () => {
+    expect(() => createKitewellClient({ contractId: CONTRACT_ID })).toThrow(/RPC URL/);
+    expect(() =>
+      createKitewellClient({ contractId: CONTRACT_ID, rpcUrl: "https://rpc.example" })
+    ).toThrow(/passphrase/);
   });
 });
 
@@ -110,5 +124,62 @@ describe("describeContractError", () => {
 
   it("keeps an unknown host error message instead of hiding it", () => {
     expect(describeContractError(new Error("network down"))).toBe("network down");
+  });
+});
+
+describe("invoke failure decoding", () => {
+  it("attaches the innermost contract error from a failed status", async () => {
+    const user = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+    const tx = new StellarSdk.TransactionBuilder(new StellarSdk.Account(user, "1"), {
+      fee: "100",
+      networkPassphrase: StellarSdk.Networks.TESTNET,
+    })
+      .addOperation(
+        new StellarSdk.Contract(CONTRACT_ID).call(
+          "register",
+          StellarSdk.nativeToScVal(user, { type: "address" }),
+          StellarSdk.nativeToScVal("alice", { type: "string" })
+        )
+      )
+      .setTimeout(30)
+      .build();
+
+    const server = {
+      getAccount: async () => new StellarSdk.Account(user, "1"),
+      prepareTransaction: async () => tx,
+      sendTransaction: async () => ({ status: "PENDING", hash: "abc123" }),
+      getTransaction: async () => ({
+        status: "FAILED",
+        diagnosticEvents: [
+          {
+            event: {
+              contractId: CONTRACT_ID,
+              topic: [
+                StellarSdk.nativeToScVal("error", { type: "symbol" }),
+                StellarSdk.xdr.ScVal.scvError(StellarSdk.xdr.ScError.sceContract(4)),
+              ],
+              value: StellarSdk.xdr.ScVal.scvError(
+                StellarSdk.xdr.ScError.sceContract(4)
+              ),
+            },
+          },
+        ],
+      }),
+    };
+
+    const client = createKitewellClient({
+      contractId: CONTRACT_ID,
+      server,
+      networkPassphrase: "Test SDF Network ; September 2015",
+    });
+    await expect(
+      client.register(user, "alice", async () => tx)
+    ).rejects.toMatchObject({
+      decoded: {
+        category: "contract",
+        code: 4,
+        contractId: CONTRACT_ID,
+      },
+    });
   });
 });
