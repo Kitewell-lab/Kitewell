@@ -691,17 +691,6 @@ export async function runSorobanTransaction(
       const failure = new Error(
         `${label} rejected by the network. Tx hash: ${sendResult.hash}`
       );
-      if (
-        attempt === 0 &&
-        isInsufficientResourceError(
-          sendResult.error || sendResult.errorResult || sendResult.detail
-        )
-      ) {
-        lastFailure = failure;
-        marginBoost = Math.max(50, marginBoost + 50);
-        simulationState = null;
-        continue;
-      }
       throw failure;
     }
 
@@ -723,21 +712,10 @@ export async function runSorobanTransaction(
         const failure = new Error(
           `${label} failed on-chain. Tx hash: ${sendResult.hash}`
         );
-        if (
-          attempt === 0 &&
-          isInsufficientResourceError(status.error || status.result)
-        ) {
-          lastFailure = failure;
-          marginBoost = Math.max(50, marginBoost + 50);
-          simulationState = null;
-          break;
-        }
         throw failure;
       }
       await sleep(POLL_INTERVAL_MS);
     }
-    if (simulationState === null && lastFailure) continue;
-
     // Still pending after the polling window; the tx may land shortly.
     return { hash: sendResult.hash, returnValue: null, status: null };
   }

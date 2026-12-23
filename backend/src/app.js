@@ -104,13 +104,12 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
    * Sends a 400 and returns `null` for an unsupported value so every route
    * rejects unknown networks the same way.
    */
-  function requestNetwork(req, res) {
-    const requested = req.query.network ?? req.get("x-kitewell-network");
+  function resolveNetworkConfig(requested, res) {
     let config;
     try {
       config = resolveRequestNetwork(requested);
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      if (res) res.status(400).json({ error: err.message });
       return null;
     }
 
@@ -123,6 +122,12 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
       explorerBase: isConfigured ? EXPLORER_BASE : config.explorerBase,
       sorobanRpcUrl: isConfigured ? SOROBAN_RPC_URL : config.sorobanRpcUrl,
     };
+  }
+
+  function requestNetwork(req, res) {
+    const requested =
+      req?.query?.network ?? req?.body?.network ?? req?.get?.("x-kitewell-network");
+    return resolveNetworkConfig(requested, res);
   }
 
   const app = express();
@@ -455,11 +460,12 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     return null;
   }
 
-  function networkForRequest(req, body = {}) {
-    if (body?.network != null && req.query?.network == null) {
-      req.query = { ...(req.query || {}), network: body.network };
-    }
-    return requestNetwork(req, null);
+  function networkForRequest(req, body = {}, res = null) {
+    const requested =
+      body?.network != null
+        ? body.network
+        : req?.query?.network ?? req?.get?.("x-kitewell-network");
+    return resolveNetworkConfig(requested, res);
   }
 
   function innerOf(transaction) {
@@ -690,6 +696,8 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     return proposal;
   }
 
+  const MAX_MULTISIG_PROPOSALS = 1000;
+
   function pruneExpiredProposals() {
     const now = Date.now();
     for (const [id, proposal] of proposals) {
@@ -703,9 +711,31 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     }
   }
 
+  function pruneProposals() {
+    pruneExpiredProposals();
+    if (proposals.size < MAX_MULTISIG_PROPOSALS) return;
+    const sorted = [...proposals.entries()].sort(
+      (a, b) => Date.parse(a[1].createdAt || 0) - Date.parse(b[1].createdAt || 0)
+    );
+    for (const [id, proposal] of sorted) {
+      if (proposals.size < MAX_MULTISIG_PROPOSALS) break;
+      if (["expired", "failed", "applied", "submitted"].includes(proposal.state)) {
+        proposals.delete(id);
+      }
+    }
+    while (proposals.size >= MAX_MULTISIG_PROPOSALS) {
+      const oldest = [...proposals.entries()].sort(
+        (a, b) => Date.parse(a[1].createdAt || 0) - Date.parse(b[1].createdAt || 0)
+      )[0];
+      if (!oldest) break;
+      proposals.delete(oldest[0]);
+    }
+  }
+
   app.post("/api/multisig/proposals", async (req, res) => {
     const body = req.body || {};
-    const network = networkForRequest(req, body);
+    pruneProposals();
+    const network = networkForRequest(req, body, res);
     if (!network) return;
     const passphrase = network.passphrase;
 
@@ -818,7 +848,7 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   });
 
   app.get("/api/multisig/proposals", async (req, res) => {
-    pruneExpiredProposals();
+    pruneProposals();
     const network = requestNetwork(req, res);
     if (!network) return;
     const caller = callerFrom(req, req.body || {});
@@ -870,7 +900,7 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
 
   async function handleSignatures(req, res) {
     const body = req.body || {};
-    const network = networkForRequest(req, body);
+    const network = networkForRequest(req, body, res);
     if (!network) return;
     const proposal = proposals.get(req.params.id);
     if (!proposal || proposal.network !== network.network) {
@@ -939,7 +969,7 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
 
   async function handleSubmit(req, res) {
     const body = req.body || {};
-    const network = networkForRequest(req, body);
+    const network = networkForRequest(req, body, res);
     if (!network) return;
     const proposal = proposals.get(req.params.id);
     if (!proposal || proposal.network !== network.network) {
@@ -1001,7 +1031,7 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
 
   app.delete("/api/multisig/proposals/:id", async (req, res) => {
     const body = req.body || {};
-    const network = networkForRequest(req, body);
+    const network = networkForRequest(req, body, res);
     if (!network) return;
     const proposal = proposals.get(req.params.id);
     if (!proposal || proposal.network !== network.network) {
