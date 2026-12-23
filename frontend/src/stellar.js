@@ -1,5 +1,6 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { fetchAccountViaApi, fetchPaymentsViaApi } from "./api";
+import { connectivityMonitor, createOfflineError } from "./connectivity";
 import { getActiveNetworkId } from "./network";
 import { normaliseTxHash } from "./txStatusWatch";
 import { mapTransactionFee } from "./historyFee";
@@ -149,13 +150,21 @@ export async function withHorizon429Backoff(fn, options = {}) {
   try {
     const result = await fn();
     resetHorizon429Backoff();
+    connectivityMonitor.reportRequestSuccess();
     return result;
   } catch (error) {
-    if (!isHorizon429(error)) throw error;
+    if (isHorizon429(error)) {
+      connectivityMonitor.reportRequestFailure(error);
+      const waitSeconds = recordHorizon429(error);
+      await sleep(waitSeconds * 1000, signal);
+      throw new Error(HORIZON_SLOWDOWN_MESSAGE, { cause: error });
+    }
 
-    const waitSeconds = recordHorizon429(error);
-    await sleep(waitSeconds * 1000, signal);
-    throw new Error(HORIZON_SLOWDOWN_MESSAGE);
+    const classified = connectivityMonitor.reportRequestFailure(error);
+    if (classified.kind === "offline") {
+      throw createOfflineError(classified.message, { cause: error });
+    }
+    throw error;
   }
 }
 export function validateAccountMerge(source, destination, retypeDestination) {

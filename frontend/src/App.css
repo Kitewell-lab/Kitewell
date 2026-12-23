@@ -817,6 +817,95 @@ body {
   border-top: 1px solid var(--line);
 }
 
+/* PWA update prompt & connectivity / offline snapshot banners */
+.sw-update-banner {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: 13px;
+}
+.sw-update-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.connectivity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+.connectivity-pill--online {
+  color: var(--success);
+  border-color: rgba(62, 207, 142, 0.35);
+  background: rgba(62, 207, 142, 0.08);
+}
+.connectivity-pill--offline {
+  color: var(--ember);
+  border-color: rgba(255, 138, 61, 0.45);
+  background: rgba(255, 138, 61, 0.14);
+}
+.connectivity-pill--reconnecting {
+  color: var(--info);
+  border-color: rgba(91, 159, 212, 0.45);
+  background: rgba(91, 159, 212, 0.14);
+}
+.connectivity-pill__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.offline-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 138, 61, 0.4);
+  background: rgba(255, 138, 61, 0.1);
+  color: var(--text);
+  font-size: 12px;
+}
+.offline-banner--reconnecting {
+  border-color: rgba(91, 159, 212, 0.45);
+  background: rgba(91, 159, 212, 0.12);
+}
+
+.snapshot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sun);
+}
+
 @media (max-width: 480px) {
   .ledger-status__values {
     grid-template-columns: 1fr;

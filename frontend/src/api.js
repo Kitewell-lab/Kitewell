@@ -1,5 +1,29 @@
 import { getActiveNetworkId } from "./network";
 import { API_BASE } from "./config";
+import {
+  connectivityMonitor,
+  createOfflineError,
+} from "./connectivity";
+
+function makeHttpError(message, status) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+async function guardedFetch(url, init) {
+  try {
+    const res = init ? await fetch(url, init) : await fetch(url);
+    connectivityMonitor.reportRequestSuccess();
+    return res;
+  } catch (error) {
+    const classified = connectivityMonitor.reportRequestFailure(error);
+    if (classified.kind === "offline") {
+      throw createOfflineError(classified.message, { cause: error });
+    }
+    throw error;
+  }
+}
 
 /**
  * Build the network query parameter for backend calls.
@@ -22,8 +46,12 @@ export function networkParam(networkOrOptions) {
 }
 
 export async function fetchNetworkInfo() {
-  const res = await fetch(`${API_BASE}/api/network`);
-  if (!res.ok) throw new Error("Backend network endpoint failed");
+  const res = await guardedFetch(`${API_BASE}/api/network`);
+  if (!res.ok) {
+    const err = makeHttpError("Backend network endpoint failed", res.status);
+    connectivityMonitor.reportRequestFailure(err);
+    throw err;
+  }
   const data = await res.json();
   if (data && typeof data === "object") data.arrivedAt = Date.now();
   return data;
@@ -32,19 +60,27 @@ export async function fetchNetworkInfo() {
 /** Read the configured registry and the viewer's nickname from the backend. */
 export async function fetchRegistryViaApi(contractId, viewerAddress, network) {
   const query = new URLSearchParams({ network });
-  const res = await fetch(`${API_BASE}/api/registry?${query}`);
+  const res = await guardedFetch(`${API_BASE}/api/registry?${query}`);
   const state = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(state.error || "Registry fetch failed");
+  if (!res.ok) {
+    const err = makeHttpError(state.error || "Registry fetch failed", res.status);
+    connectivityMonitor.reportRequestFailure(err);
+    throw err;
+  }
   if (state.contractId !== contractId) throw new Error("Backend serves another contract");
 
   let builder = null;
   if (viewerAddress) {
-    const builderRes = await fetch(
+    const builderRes = await guardedFetch(
       `${API_BASE}/api/registry/builders/${encodeURIComponent(viewerAddress)}?${query}`
     );
     if (builderRes.status !== 404) {
       const row = await builderRes.json().catch(() => ({}));
-      if (!builderRes.ok) throw new Error(row.error || "Builder fetch failed");
+      if (!builderRes.ok) {
+        const err = makeHttpError(row.error || "Builder fetch failed", builderRes.status);
+        connectivityMonitor.reportRequestFailure(err);
+        throw err;
+      }
       builder = row.name;
     }
   }
@@ -60,17 +96,25 @@ export async function fetchRegistryViaApi(contractId, viewerAddress, network) {
 }
 
 export async function fetchHealth() {
-  const res = await fetch(`${API_BASE}/health`);
-  if (!res.ok) throw new Error("Backend health check failed");
+  const res = await guardedFetch(`${API_BASE}/health`);
+  if (!res.ok) {
+    const err = makeHttpError("Backend health check failed", res.status);
+    connectivityMonitor.reportRequestFailure(err);
+    throw err;
+  }
   return res.json();
 }
 
 /** Read the latest ledger sequence directly from the selected Horizon. */
 export async function fetchLatestHorizonLedger(horizonUrl) {
   const base = String(horizonUrl || "").replace(/\/$/, "");
-  const res = await fetch(`${base}/ledgers?order=desc&limit=1`);
+  const res = await guardedFetch(`${base}/ledgers?order=desc&limit=1`);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error("Latest Horizon ledger fetch failed");
+  if (!res.ok) {
+    const err = makeHttpError("Latest Horizon ledger fetch failed", res.status);
+    connectivityMonitor.reportRequestFailure(err);
+    throw err;
+  }
   const sequence = data?._embedded?.records?.[0]?.sequence;
   return sequence == null ? null : Number(sequence);
 }
@@ -82,10 +126,14 @@ export async function fetchAccountViaApi(publicKey, network, options = {}) {
   const url = `${API_BASE}/api/account/${publicKey}` +
     (params.toString() ? `?${params.toString()}` : "");
   const res = options.signal
-    ? await fetch(url, { signal: options.signal })
-    : await fetch(url);
+    ? await guardedFetch(url, { signal: options.signal })
+    : await guardedFetch(url);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Account fetch failed");
+  if (!res.ok) {
+    const err = makeHttpError(data.error || "Account fetch failed", res.status);
+    connectivityMonitor.reportRequestFailure(err);
+    throw err;
+  }
   if (data && typeof data === "object") data.arrivedAt = Date.now();
   return data;
 }
@@ -99,10 +147,14 @@ export async function fetchPaymentsViaApi(publicKey, limit = 15, cursor, network
 
   const url = `${API_BASE}/api/payments/${publicKey}?${params.toString()}`;
   const res = options.signal
-    ? await fetch(url, { signal: options.signal })
-    : await fetch(url);
+    ? await guardedFetch(url, { signal: options.signal })
+    : await guardedFetch(url);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Payments fetch failed");
+  if (!res.ok) {
+    const err = makeHttpError(data.error || "Payments fetch failed", res.status);
+    connectivityMonitor.reportRequestFailure(err);
+    throw err;
+  }
   return { records: data.records || [], nextCursor: data.nextCursor ?? null };
 }
 

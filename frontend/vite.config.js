@@ -2,13 +2,14 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { kitewellPwaPlugin } from "./pwaPlugin.js";
 
 const require = createRequire(import.meta.url);
 const bufferPath = path.dirname(require.resolve("buffer/"));
 
 export default defineConfig({
   base: '/kitewell/',
-  plugins: [react()],
+  plugins: [react(), kitewellPwaPlugin()],
   resolve: {
     alias: {
       buffer: bufferPath,

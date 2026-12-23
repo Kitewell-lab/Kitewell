@@ -17,7 +17,13 @@ const legacyKeys = {
   hideZeroAssets: "kitewell.hideZeroCreditAssets",
 };
 
-const known = new Set([...Object.keys(legacyKeys), "submitted", "failed"]);
+const known = new Set([
+  ...Object.keys(legacyKeys),
+  "submitted",
+  "failed",
+  "accountSnapshot",
+  "lastAccount",
+]);
 const sizeOf = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
 const asset = (value) => /^(XLM|[A-Za-z0-9]{1,12}:G[A-Z2-7]{55})$/.test(value);
 const publicAddress = (value) => StrKey.isValidEd25519PublicKey(value) || StrKey.isValidMed25519PublicKey(value);
@@ -57,6 +63,130 @@ function validLog(input, collection, now) {
   });
 }
 
+function validAccountSnapshot(input, now) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("Invalid account snapshot.");
+  }
+  if (!NETWORK_IDS.has(input.network) || !StrKey.isValidEd25519PublicKey(input.address)) {
+    throw new Error("Invalid account snapshot scope.");
+  }
+  const capturedMs = Date.parse(input.capturedAt);
+  if (!Number.isFinite(capturedMs) || capturedMs > now + 60_000) {
+    throw new Error("Invalid account snapshot timestamp.");
+  }
+  if (!Array.isArray(input.balances) || input.balances.length > 100) {
+    throw new Error("Invalid account snapshot balances.");
+  }
+  const balances = input.balances.map((item) => {
+    if (!item || typeof item !== "object") throw new Error("Invalid balance entry.");
+    const balanceStr = String(item.balance ?? "0");
+    if (!validText(balanceStr, 40)) throw new Error("Invalid balance amount.");
+    const code = item.code != null ? String(item.code) : (item.isNative ? "XLM" : "");
+    if (!validText(code, 32)) throw new Error("Invalid asset code.");
+    const issuer = item.issuer ? String(item.issuer) : null;
+    if (issuer && !StrKey.isValidEd25519PublicKey(issuer)) {
+      throw new Error("Invalid asset issuer.");
+    }
+    const key = String(item.key ?? (item.isNative ? "native" : `${code}:${issuer || ""}`));
+    if (!validText(key, 120)) throw new Error("Invalid balance key.");
+    return {
+      key,
+      code,
+      issuer,
+      balance: balanceStr,
+      ...(item.limit != null && validText(String(item.limit), 40) ? { limit: String(item.limit) } : {}),
+      isNative: Boolean(item.isNative),
+      isPoolShare: Boolean(item.isPoolShare),
+      ...(item.liquidityPoolId && validText(String(item.liquidityPoolId), 80)
+        ? { liquidityPoolId: String(item.liquidityPoolId) }
+        : {}),
+      ...(item.sponsor && StrKey.isValidEd25519PublicKey(item.sponsor)
+        ? { sponsor: item.sponsor }
+        : {}),
+    };
+  });
+
+  let accountDetails = null;
+  if (input.accountDetails && typeof input.accountDetails === "object") {
+    const details = input.accountDetails;
+    const sequence = details.sequence != null ? String(details.sequence) : null;
+    if (sequence && !/^[0-9]{1,25}$/.test(sequence)) {
+      throw new Error("Invalid account sequence.");
+    }
+    const signers = Array.isArray(details.signers)
+      ? details.signers.slice(0, 25).map((signer) => ({
+          key: validText(String(signer?.key ?? ""), 120) ? String(signer.key) : "",
+          weight: Number.isFinite(Number(signer?.weight)) ? Number(signer.weight) : 0,
+          type: validText(String(signer?.type ?? ""), 40) ? String(signer.type) : "",
+        }))
+      : [];
+    const dataEntries = Array.isArray(details.dataEntries)
+      ? details.dataEntries.slice(0, 50).map((entry) => ({
+          name: validText(String(entry?.name ?? ""), 80) ? String(entry.name) : "",
+          value: validText(String(entry?.value ?? ""), 200) ? String(entry.value) : "",
+          isBinary: Boolean(entry?.isBinary),
+        }))
+      : [];
+    accountDetails = {
+      id: input.address,
+      sequence,
+      subentryCount: Number.isFinite(Number(details.subentryCount))
+        ? Number(details.subentryCount)
+        : 0,
+      lastModifiedLedger: Number.isFinite(Number(details.lastModifiedLedger))
+        ? Number(details.lastModifiedLedger)
+        : null,
+      thresholds: details.thresholds && typeof details.thresholds === "object"
+        ? {
+            low_threshold: Number(details.thresholds.low_threshold ?? details.thresholds.low ?? 0) || 0,
+            med_threshold: Number(details.thresholds.med_threshold ?? details.thresholds.medium ?? 0) || 0,
+            high_threshold: Number(details.thresholds.high_threshold ?? details.thresholds.high ?? 0) || 0,
+          }
+        : undefined,
+      signers,
+      dataEntries,
+    };
+  }
+
+  let transactions = [];
+  if (Array.isArray(input.transactions)) {
+    transactions = input.transactions.slice(0, MAX_LOG_ROWS).map((row) => {
+      if (!row || typeof row !== "object") throw new Error("Invalid cached history row.");
+      const safeStr = (val, max = 120) => {
+        if (val == null) return null;
+        const text = String(val);
+        if (!validText(text, max)) throw new Error("Invalid cached history field.");
+        return text;
+      };
+      return {
+        id: safeStr(row.id, 80),
+        type: safeStr(row.type, 60),
+        amount: safeStr(row.amount, 40),
+        asset: safeStr(row.asset, 40),
+        from: safeStr(row.from, 80),
+        to: safeStr(row.to, 80),
+        createdAt: safeStr(row.createdAt, 40),
+        transactionHash: safeStr(row.transactionHash, 80),
+        direction: safeStr(row.direction, 20),
+        memo: safeStr(row.memo, 120),
+        memoType: safeStr(row.memoType, 20),
+        feeCharged: safeStr(row.feeCharged, 30),
+        maxFee: safeStr(row.maxFee, 30),
+        successful: row.successful !== false,
+      };
+    });
+  }
+
+  return {
+    network: input.network,
+    address: input.address,
+    capturedAt: new Date(capturedMs).toISOString(),
+    balances,
+    accountDetails,
+    transactions,
+  };
+}
+
 /** Validate and pick only documented fields before any persistent write. */
 function normalize(collection, value, now) {
   const serialized = JSON.stringify(value) ?? "";
@@ -66,6 +196,11 @@ function normalize(collection, value, now) {
   }
   if (collection === "network" && NETWORK_IDS.has(value)) return value;
   if (collection === "hideZeroAssets" && typeof value === "boolean") return value;
+  if (collection === "lastAccount" && NETWORK_IDS.has(value?.network) &&
+    StrKey.isValidEd25519PublicKey(value?.address)) {
+    return { network: value.network, address: value.address };
+  }
+  if (collection === "accountSnapshot") return validAccountSnapshot(value, now);
   if (collection === "fee" && ["mode", "p10", "p99", "custom"].includes(value?.source) &&
     typeof value?.stroops === "string" && /^[0-9]{1,19}$/.test(value.stroops) &&
     BigInt(value.stroops) > 0n && BigInt(value.stroops) <= (1n << 63n) - 1n) {
@@ -93,7 +228,7 @@ function normalize(collection, value, now) {
 
 function identity(collection, key = "") {
   if (!known.has(collection)) throw new Error("Unknown storage collection.");
-  if (collection === "submitted" || collection === "failed") {
+  if (collection === "submitted" || collection === "failed" || collection === "accountSnapshot") {
     const [network, address, ...extra] = key.split(":");
     if (!NETWORK_IDS.has(network) || !StrKey.isValidEd25519PublicKey(address) || extra.length) {
       throw new Error("Invalid history account or network.");
@@ -115,6 +250,12 @@ function parseRow(row, now) {
   const value = normalize(row.collection, row.value, now);
   if (Array.isArray(value) && value.some(item => item.network !== row.key.split(":")[0])) {
     throw new Error("History belongs to a different network.");
+  }
+  if (row.collection === "accountSnapshot") {
+    const [network, address] = String(row.key || "").split(":");
+    if (value.network !== network || value.address !== address) {
+      throw new Error("Account snapshot does not match its network or address.");
+    }
   }
   return { id, version: VERSION, collection: row.collection, key: row.key ?? "", value };
 }
@@ -346,8 +487,23 @@ export function createPersistentStore({ indexedDB, legacy, channel, now = Date.n
     });
   }
 
+  function readAccountSnapshot(network, address) {
+    if (!NETWORK_IDS.has(network) || !StrKey.isValidEd25519PublicKey(address)) return undefined;
+    const snap = snapshot("accountSnapshot", `${network}:${address}`);
+    if (!snap || snap.network !== network || snap.address !== address) return undefined;
+    return snap;
+  }
+
+  async function saveAccountSnapshot(network, address, value) {
+    const scope = `${network}:${address}`;
+    return update("accountSnapshot", scope, () =>
+      value === undefined ? undefined : { ...value, network, address }
+    );
+  }
+
   return {
     open, snapshot, writeSetting, append, summary, previewImport, importFile, clear,
+    readAccountSnapshot, saveAccountSnapshot,
     read: async (...args) => { await open(); return snapshot(...args); },
     exportFile: () => JSON.stringify({ format: "kitewell-browser", version: VERSION, rows: [...cache.values()] }, null, 2),
     message: () => message,

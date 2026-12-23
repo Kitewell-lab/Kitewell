@@ -188,6 +188,19 @@ import {
   resolveContractStatus,
   rpcCallBlockReason,
 } from "./contractStatus";
+import {
+  classifyRequestError,
+  connectivityMonitor,
+  createReconnectCoordinator,
+  describeRequestNotice,
+  isOfflineError,
+} from "./connectivity";
+import {
+  evaluateOfflineActionGuard,
+  formatSnapshotAge,
+  isSnapshotMatchingScope,
+  reconcilePendingSubmissions,
+} from "./offlineGuard";
 import "./App.css";
 
 const TABS = [
@@ -281,6 +294,12 @@ export default function App() {
   const composeId = useRef(0);
   const [publicKey, setPublicKey] = useState(null);
   const [networkId, setNetworkId] = useState(getActiveNetworkId());
+  const [connectivity, setConnectivity] = useState(() => connectivityMonitor.getState());
+  const [snapshotMeta, setSnapshotMeta] = useState(null);
+  const [snapshotAddress, setSnapshotAddress] = useState(null);
+  const [snapshotClock, setSnapshotClock] = useState(() => Date.now());
+  const [reconcileNotice, setReconcileNotice] = useState(null);
+  const wasOfflineRef = useRef(!connectivityMonitor.getState().online);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState(null);
   const [customNetworkForm, setCustomNetworkForm] = useState({
     name: "",
@@ -876,8 +895,99 @@ export default function App() {
     }
   }
 
+  const actionGuard = evaluateOfflineActionGuard(connectivity);
+  const actionsDisabled = !actionGuard.allowed;
+  const guardWriteAction = useCallback(
+    (actionLabel) => {
+      const verdict = evaluateOfflineActionGuard(connectivity, actionLabel);
+      if (!verdict.allowed) {
+        showToast(verdict.reason, "info");
+        return false;
+      }
+      return true;
+    },
+    [connectivity]
+  );
+
+  useEffect(() => connectivityMonitor.subscribe(setConnectivity), []);
+
+  useEffect(() => {
+    if (connectivity.online) return undefined;
+    const timer = setInterval(() => setSnapshotClock(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [connectivity.online]);
+
+  // Persist account snapshots scoped strictly to (networkId, publicKey) while online.
+  useEffect(() => {
+    if (!connectivity.online || !publicKey) return;
+    if (balances.length === 0 && !accountDetails && transactions.length === 0) return;
+    const capturedAt = new Date().toISOString();
+    setSnapshotMeta({ network: networkId, address: publicKey, capturedAt });
+    void persistentStore
+      .saveAccountSnapshot(networkId, publicKey, {
+        capturedAt,
+        balances,
+        accountDetails,
+        transactions,
+      })
+      .catch(() => {});
+  }, [connectivity.online, networkId, publicKey, balances, accountDetails, transactions]);
+
+  // Enforce strict (networkId, address) snapshot scoping while offline so switching
+  // network or address never displays another scope's cached data.
+  useEffect(() => {
+    if (connectivity.online) return;
+    const remembered = persistentStore.snapshot("lastAccount");
+    const targetAddress = publicKey || remembered?.address || null;
+    if (!targetAddress) {
+      setSnapshotAddress(null);
+      setSnapshotMeta(null);
+      return;
+    }
+
+    const cached = persistentStore.readAccountSnapshot(networkId, targetAddress);
+    if (isSnapshotMatchingScope(cached, networkId, targetAddress)) {
+      setSnapshotAddress(publicKey ? null : targetAddress);
+      setSnapshotMeta({
+        network: cached.network,
+        address: cached.address,
+        capturedAt: cached.capturedAt,
+      });
+      setBalances((prev) =>
+        isSnapshotMatchingScope(snapshotMeta, networkId, targetAddress) && prev.length > 0
+          ? prev
+          : cached.balances || []
+      );
+      setAccountDetails((prev) =>
+        isSnapshotMatchingScope(snapshotMeta, networkId, targetAddress) && prev
+          ? prev
+          : cached.accountDetails || null
+      );
+      setTransactions((prev) =>
+        isSnapshotMatchingScope(snapshotMeta, networkId, targetAddress) && prev.length > 0
+          ? prev
+          : cached.transactions || []
+      );
+    } else {
+      // Mismatched network or address while offline: clear visible account data.
+      setSnapshotAddress(publicKey ? null : targetAddress);
+      setSnapshotMeta(null);
+      setBalances([]);
+      setAccountDetails(null);
+      setTransactions([]);
+      setClaimableBalances([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectivity.online, networkId, publicKey]);
+
   const refreshBalances = useCallback(async () => {
     if (!publicKey) return;
+    if (!connectivityMonitor.getState().online) {
+      setHorizonNotice(
+        "Offline — showing the last cached account snapshot for this network."
+      );
+      return;
+    }
     setLoading("balance");
     const signal = beginHorizonRead();
     try {
@@ -903,7 +1013,12 @@ export default function App() {
         });
       } catch (detailsError) {
         if (detailsError?.name === "AbortError") return;
-        if (isHorizonSlowdownError(detailsError)) {
+        const classifiedDetails = classifyRequestError(detailsError);
+        if (classifiedDetails.kind === "offline") {
+          setHorizonNotice(
+            "Offline — keeping cached account metadata read-only until reconnected."
+          );
+        } else if (isHorizonSlowdownError(detailsError)) {
           setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
           showToast(HORIZON_SLOWDOWN_MESSAGE, "info");
         } else {
@@ -912,14 +1027,31 @@ export default function App() {
       }
       await refreshReserve();
     } catch (error) {
-      setBalances([]);
-      setClaimableBalances([]);
-      if (isHorizonSlowdownError(error)) {
+      if (error?.name === "AbortError") return;
+      const classified = classifyRequestError(error);
+      if (classified.kind === "offline" || isOfflineError(error)) {
+        // Keep cached balances and history intact while offline.
+        setHorizonNotice(
+          "Offline — showing cached account data read-only until connection returns."
+        );
+        showToast(
+          "You are offline. Showing cached account data read-only.",
+          "info"
+        );
+      } else if (isHorizonSlowdownError(error)) {
         setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
         showToast(HORIZON_SLOWDOWN_MESSAGE, "info");
-      } else {
+      } else if (classified.kind === "not_found") {
+        setBalances([]);
+        setClaimableBalances([]);
         setHorizonNotice(null);
         showToast("Account not found on Testnet yet. Fund it with Friendbot.", "error");
+      } else {
+        const notice = describeRequestNotice(error, {
+          fallback: "Upstream Horizon error while loading account balances.",
+        });
+        setHorizonNotice(`Upstream error: ${notice.message}`);
+        showToast(`Upstream error: ${notice.message}`, "error");
       }
     } finally {
       setLoading("");
@@ -927,6 +1059,7 @@ export default function App() {
   }, [activeNetwork, publicKey]);
 
   const handleClawbackClaimable = async (balance) => {
+    if (!guardWriteAction("Clawback claimable balance")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading(`clawback-${balance.id}`);
     try {
@@ -952,6 +1085,7 @@ export default function App() {
 
   const handleSetData = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Manage data")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!dataForm.name) return showToast("Data name is required.", "error");
 
@@ -969,6 +1103,7 @@ export default function App() {
   };
 
   const handleClearData = async (name) => {
+    if (!guardWriteAction("Clear data entry")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading(`data-clear-${name}`);
     try {
@@ -984,6 +1119,7 @@ export default function App() {
 
   const handleMergeAccount = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Merge account")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading("merge");
     try {
@@ -1039,6 +1175,7 @@ export default function App() {
 
   const handleCreateClaimable = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Create claimable balance")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!claimableForm.claimant) {
       return showToast("Claimant is required.", "error");
@@ -1090,6 +1227,7 @@ export default function App() {
     }
   };
   const handleClaimClaimable = async (balance) => {
+    if (!guardWriteAction("Claim balance")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading(`claimable-${balance.id}`);
     try {
@@ -1122,6 +1260,8 @@ export default function App() {
       const address = await connectFreighterWallet();
       submitGuardRef.current.reset();
       setPublicKey(address);
+      setSnapshotAddress(null);
+      persistentStore.writeSetting("lastAccount", { network: networkId, address });
       // Generate a scannable QR code for the connected public address.
       setQrCodeDataUrl(await generateAddressQrCode(address));
       setBalances([]);
@@ -1162,6 +1302,8 @@ export default function App() {
   const handleDisconnect = () => {
     setFailedSubmits([]);
     setPublicKey(null);
+    setSnapshotAddress(null);
+    setSnapshotMeta(null);
     setQrCodeDataUrl(null);
     setQrCodeDataUrl(null);
     setBalances([]);
@@ -1226,9 +1368,11 @@ export default function App() {
       setReserveError(null);
       setReserveSubentryCount("0");
       showToast(`Switched to ${next.label}. Refresh to load balances.`, "info");
-      if (publicKey) refreshBalances();
-      else if (activeTab === "Assets") refreshReserve();
-      if (activeTab === "Lab") loadLabInfo();
+      if (connectivityMonitor.getState().online) {
+        if (publicKey) refreshBalances();
+        else if (activeTab === "Assets") refreshReserve();
+        if (activeTab === "Lab") loadLabInfo();
+      }
     } catch (e) {
       showToast(e.message || "Could not switch network.", "error");
     }
@@ -1337,6 +1481,7 @@ export default function App() {
   }, [activeTab, publicKey, networkId, refreshPending]);
 
   const handleFund = async () => {
+    if (!guardWriteAction("Friendbot funding")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading("fund");
     try {
@@ -1355,6 +1500,7 @@ export default function App() {
 
   const handleCreateAccount = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Create account")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading("create-account");
     setCreateAccountResult(null);
@@ -1383,6 +1529,7 @@ export default function App() {
 
   const handleTrust = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Add trustline")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!trustForm.issuer) {
       return showToast("Issuer is required.", "error");
@@ -1419,6 +1566,7 @@ export default function App() {
 
   const handleIssue = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Issue asset")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
 
     let code;
@@ -1459,6 +1607,7 @@ export default function App() {
   };
 
   const handleChangeLimit = async (asset) => {
+    if (!guardWriteAction("Change trustline limit")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
 
     const newLimit = limitChangeForm[asset.key];
@@ -1502,6 +1651,7 @@ export default function App() {
   };
 
   const handleRemoveTrust = async (asset) => {
+    if (!guardWriteAction("Remove trustline")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (parseFloat(asset.balance) > 0) {
       return showToast(
@@ -1528,6 +1678,7 @@ export default function App() {
   };
 
   const handleRevokeSponsorship = async (asset) => {
+    if (!guardWriteAction("Revoke sponsorship")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading(`revoke-${asset.key}`);
     try {
@@ -1640,6 +1791,7 @@ export default function App() {
 
   /** Build the unsigned envelope only: never signs and never submits. */
   const handlePreviewEnvelope = async () => {
+    if (!guardWriteAction("Build unsigned envelope")) return;
     setLoading("preview");
     try {
       const xdr = await buildSendEnvelope();
@@ -1658,6 +1810,7 @@ export default function App() {
 
   const handleSend = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Send payment")) return;
     const args = sendFormArgs();
     if (!args) return;
 
@@ -1682,6 +1835,7 @@ export default function App() {
   };
 
   const handleConfirmedSend = async () => {
+    if (!guardWriteAction("Confirm payment")) return;
     if (!unsignedEnvelope || !publicKey) return;
     setSigningConfirmationOpen(false);
     setLoading("send");
@@ -1701,6 +1855,7 @@ export default function App() {
   };
 
   const handleConfirmSend = async () => {
+    if (!guardWriteAction("Submit payment")) return;
     if (!publicKey) {
       return showToast("Connect Freighter first.", "error");
     }
@@ -1801,6 +1956,7 @@ export default function App() {
 
   const handlePathPayment = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Path payment")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!pathForm.destination || !pathForm.amount || !pathForm.bound) {
       return showToast("Destination, amount, and slippage bound are required.", "error");
@@ -1895,6 +2051,7 @@ export default function App() {
 
   const handleClawback = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Clawback")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
 
     const asset = clawbackAssets.find(
@@ -1946,6 +2103,7 @@ export default function App() {
 
   const handleSponsor = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Sponsor trustline")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!sponsorForm.sponsoredAccount) {
       return showToast("Sponsored account is required.", "error");
@@ -2037,6 +2195,7 @@ export default function App() {
 
   const handlePlaceOffer = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Place offer")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
 
     const sellingAsset = assetBalances.find(
@@ -2113,6 +2272,7 @@ export default function App() {
 
   const handleSacTransfer = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("SAC transfer")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     const asset = balances.find((b) => b.key === sacForm.assetKey && !b.isNative);
     if (!asset) return showToast("Choose a credit asset you hold.", "error");
@@ -2151,6 +2311,7 @@ export default function App() {
 
   const handleFeeBump = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Fee-bump transaction")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading("fee-bump");
     try {
@@ -2169,6 +2330,7 @@ export default function App() {
   };
 
   const handleCancelOffer = async (offer) => {
+    if (!guardWriteAction("Cancel offer")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!describeOfferFill(offer).cancellable) {
       return showToast(
@@ -2215,6 +2377,7 @@ export default function App() {
 
   const handleLiquidity = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Liquidity pool transaction")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
 
     const poolId = liquidityForm.poolId.trim();
@@ -2297,6 +2460,12 @@ export default function App() {
 
   const handleHistory = async () => {
     if (!publicKey) return showToast("Connect Freighter first.", "error");
+    if (!connectivityMonitor.getState().online) {
+      const msg = "Offline — keeping already loaded payment history visible.";
+      setHistoryError(msg);
+      showToast(msg, "info");
+      return;
+    }
     setHistoryError(null);
     setLoading("history");
     const signal = beginHorizonRead();
@@ -2310,12 +2479,22 @@ export default function App() {
       if (page.records.length === 0) showToast("No payments yet.", "info");
     } catch (error) {
       if (error?.name === "AbortError") return;
-      setHistoryError(error.message || "Could not load payment history.");
+      const notice = describeRequestNotice(error, {
+        fallback: "Could not load payment history.",
+      });
+      setHistoryError(
+        notice.kind === "offline"
+          ? "Offline — keeping already loaded payment history visible."
+          : `Upstream error: ${notice.message}`
+      );
       if (isHorizonSlowdownError(error)) {
         setHorizonNotice(HORIZON_SLOWDOWN_MESSAGE);
         showToast(HORIZON_SLOWDOWN_MESSAGE, "info");
       } else {
-        showToast("Could not load payment history.", "error");
+        showToast(
+          notice.kind === "offline" ? notice.message : `Upstream error: ${notice.message}`,
+          notice.tone
+        );
       }
     } finally {
       setLoading("");
@@ -2430,6 +2609,7 @@ export default function App() {
   // the returned JWT only as long as this render needs it.
   const handleWebAuth = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Web auth challenge signing")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
 
     setLoading("webauth");
@@ -2508,15 +2688,105 @@ export default function App() {
       return { health, network };
     } catch (e) {
       setLabInfo(null);
+      const notice = describeRequestNotice(e, {
+        fallback: "Backend unreachable. Start it with: npm run dev:backend",
+      });
       setLabError(
-        e.message ||
-          "Backend offline. Start it with: npm run dev:backend"
+        notice.kind === "offline"
+          ? notice.message
+          : `Upstream error: ${notice.message}`
       );
       return null;
     } finally {
       setLoading("");
     }
   };
+
+  // Single-flight reconnect sync: refresh data once and reconcile pending
+  // submissions before enabling build/sign/submit actions again.
+  const reconnectHandlersRef = useRef({
+    runRefresh: async () => {},
+    reconcilePending: async () => {},
+  });
+
+  useEffect(() => {
+    reconnectHandlersRef.current = {
+      runRefresh: async () => {
+        if (publicKey) {
+          await refreshBalances();
+          if (transactions.length > 0) {
+            await handleHistory();
+          }
+        }
+        if (activeTab === "Lab") {
+          await loadLabInfo();
+        }
+      },
+      reconcilePending: async () => {
+        if (publicKey) {
+          await refreshPending();
+        }
+        const hashes = [];
+        if (txWatch?.status === "pending" && txWatch.hash) {
+          hashes.push(txWatch.hash);
+        }
+        for (const row of pendingTransactions) {
+          if (row?.hash) hashes.push(row.hash);
+        }
+        if (hashes.length === 0) return { checked: 0, settled: [], stillPending: [], errors: [] };
+
+        const horizon = new StellarSdk.Horizon.Server(activeNetwork.horizonUrl);
+        const result = await reconcilePendingSubmissions({
+          hashes,
+          loadTransaction: (hash) => horizon.transactions().transaction(hash).call(),
+          explorerUrlFor: (hash) => buildTransactionExplorerUrl(networkId, hash),
+        });
+        if (txWatch?.status === "pending") {
+          const settledMatch = result.settled.find((item) => item.hash === txWatch.hash);
+          if (settledMatch) {
+            setTxWatch({
+              ...settledMatch,
+              attempts: (txWatch.attempts || 0) + 1,
+              ...txStatusPresentation(settledMatch),
+            });
+          }
+        }
+        return result;
+      },
+    };
+  });
+
+  const [reconnectCoordinator] = useState(() =>
+    createReconnectCoordinator({
+      runRefresh: () => reconnectHandlersRef.current.runRefresh(),
+      reconcilePending: () => reconnectHandlersRef.current.reconcilePending(),
+      onReconcilingChange: (reconciling) =>
+        connectivityMonitor.setReconciling(reconciling),
+    })
+  );
+
+  useEffect(() => {
+    if (!connectivity.online) {
+      wasOfflineRef.current = true;
+      return;
+    }
+    if (!wasOfflineRef.current) return;
+    wasOfflineRef.current = false;
+    setReconcileNotice(
+      "Reconnected — refreshing data once and reconciling pending submissions…"
+    );
+    void reconnectCoordinator.trigger().then((outcome) => {
+      if (!connectivityMonitor.getState().online) return;
+      const settledCount = outcome?.reconcileResult?.settled?.length ?? 0;
+      const message =
+        settledCount > 0
+          ? `Back online — refreshed account data and reconciled ${settledCount} settled submission${settledCount === 1 ? "" : "s"}.`
+          : "Back online — refreshed account data and reconciled pending submissions.";
+      setReconcileNotice(null);
+      setHorizonNotice(null);
+      showToast(message, "success");
+    });
+  }, [connectivity.online, reconnectCoordinator]);
 
   const checkRpc = useCallback(async () => {
     setRpcHealth((prev) => ({ ...prev, description: "checking" }));
@@ -2605,6 +2875,7 @@ export default function App() {
 
   const handleRegister = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Register builder")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!rpcHealth.ok) {
       return showToast(
@@ -2709,6 +2980,7 @@ export default function App() {
   // Handle setOptions transaction for signer weights and thresholds
   const handleSetOptions = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Submit setOptions")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
 
     // Build the setOptions operation with the edited values
@@ -2793,6 +3065,7 @@ export default function App() {
   }, [configuredContractId]);
 
   const handleExtendCodeTtl = async () => {
+    if (!guardWriteAction("Extend contract code TTL")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!configuredContractId) {
       return showToast("No contract id configured.", "error");
@@ -2821,6 +3094,7 @@ export default function App() {
 
   const handleExtendTtl = async (e) => {
     e.preventDefault();
+    if (!guardWriteAction("Extend contract TTL")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!configuredContractId) {
       return showToast("No contract id configured — deploy first.", "error");
@@ -2979,6 +3253,7 @@ export default function App() {
 
   const handleSponsorAccount = async (event) => {
     event.preventDefault();
+    if (!guardWriteAction("Sponsor account creation")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!sponsorForm.coSignedXdr.trim()) {
       return showToast(
@@ -3027,6 +3302,7 @@ export default function App() {
   };
 
   const handleEndSponsorship = async () => {
+    if (!guardWriteAction("End sponsorship")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     if (!endSponsorConfirmation) return;
 
@@ -3123,6 +3399,7 @@ export default function App() {
     );
   };
   const handleDeploy = async () => {
+    if (!guardWriteAction("Deploy contract")) return;
     if (activeNetwork.id !== "TESTNET") {
       return showToast("Contract deploy is Testnet-only.", "error");
     }
@@ -3231,6 +3508,7 @@ export default function App() {
   };
 
   const handleComposeSubmit = async () => {
+    if (!guardWriteAction("Submit composed transaction")) return;
     if (composeOps.length === 0) {
       setComposeError("Add at least one operation before signing.");
       return;
@@ -3339,6 +3617,7 @@ export default function App() {
   };
 
   const handleSimulateRegister = async () => {
+    if (!guardWriteAction("Simulate register")) return;
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     const contractId = labInfo?.network?.contract?.kitewell;
     if (!contractId) {
@@ -3548,6 +3827,20 @@ export default function App() {
           <div className="header__titles">
             <span className="header__name">Kitewell</span>
             <span className="header__tag">Stellar {activeNetwork.label} lab</span>
+            <div className="header__meta">
+              <span
+                className={`connectivity-pill connectivity-pill--${connectivity.status}`}
+                role="status"
+                aria-live="polite"
+              >
+                <span className="connectivity-pill__dot" aria-hidden="true" />
+                {connectivity.status === "offline"
+                  ? "Offline · Read-only"
+                  : connectivity.status === "reconnecting"
+                    ? "Reconnecting · Syncing…"
+                    : "Online"}
+              </span>
+            </div>
           </div>
         </div>
         <div className="network">
@@ -3636,13 +3929,56 @@ export default function App() {
       </header>
 
       <main className="main">
+        {actionsDisabled && (
+          <div
+            className={`offline-banner ${
+              connectivity.status === "reconnecting" ? "offline-banner--reconnecting" : ""
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            <strong>
+              {connectivity.status === "reconnecting"
+                ? "Reconnecting and reconciling submissions"
+                : "Offline mode — read-only"}
+            </strong>
+            <span>{reconcileNotice || actionGuard.reason}</span>
+          </div>
+        )}
         <section className="hero-card">
-          {publicKey ? (
+          {publicKey || (!connectivity.online && snapshotAddress) ? (
             <>
               <div className="hero-card__status">
                 <span className="status-dot" />
-                Connected via Freighter
+                {!connectivity.online
+                  ? "Offline snapshot (read-only)"
+                  : "Connected via Freighter"}
               </div>
+              {!connectivity.online &&
+                snapshotMeta &&
+                isSnapshotMatchingScope(
+                  snapshotMeta,
+                  networkId,
+                  publicKey || snapshotAddress
+                ) && (
+                  <div className="snapshot-meta" role="status">
+                    <span>
+                      Cached snapshot for {activeNetwork.label} · Saved{" "}
+                      {formatSnapshotAge(snapshotMeta.capturedAt, snapshotClock)} · Read-only
+                    </span>
+                  </div>
+                )}
+              {!connectivity.online &&
+                (!snapshotMeta ||
+                  !isSnapshotMatchingScope(
+                    snapshotMeta,
+                    networkId,
+                    publicKey || snapshotAddress
+                  )) && (
+                  <p className="muted" role="status">
+                    No cached account snapshot for this address on {activeNetwork.label} while offline.
+                  </p>
+                )}
               {horizonNotice && (
                 <p className="muted" role="status">
                   {horizonNotice}
@@ -3657,8 +3993,12 @@ export default function App() {
                   <button
                     className="icon-btn"
                     onClick={refreshBalances}
-                    disabled={loading === "balance"}
-                    title="Refresh balances"
+                    disabled={loading === "balance" || !connectivity.online}
+                    title={
+                      !connectivity.online
+                        ? actionGuard.reason
+                        : "Refresh balances"
+                    }
                     aria-label="Refresh balances"
                     type="button"
                   >
@@ -3668,12 +4008,12 @@ export default function App() {
               </div>
               <div className="hero-card__key">
                 <span className="eyebrow">Public key</span>
-                <code>{shortenAddress(publicKey)}</code>
+                <code>{shortenAddress(publicKey || snapshotAddress)}</code>
                 <button
                   className="icon-btn"
                   type="button"
                   onClick={() => {
-                    navigator.clipboard.writeText(publicKey);
+                    navigator.clipboard.writeText(publicKey || snapshotAddress);
                     showToast("Address copied.");
                   }}
                   title="Copy public key"
@@ -3683,7 +4023,7 @@ export default function App() {
                 </button>
                 <a
                   className="text-link"
-                  href={explorerAccountUrl(publicKey)}
+                  href={explorerAccountUrl(publicKey || snapshotAddress)}
                   target="_blank"
                   rel="noreferrer"
                 >
@@ -3768,6 +4108,11 @@ export default function App() {
           aria-labelledby={`tab-${tabSlug(activeTab)}`}
           tabIndex={0}
         >
+          {actionsDisabled && (
+            <p className="muted" role="status" style={{ marginBottom: 12 }}>
+              {actionGuard.reason}
+            </p>
+          )}
           {activeTab === "Wallet" && (
             <div className="section">
               <h2>Connect wallet</h2>
@@ -3965,7 +4310,8 @@ export default function App() {
                     <button
                       className="btn btn--primary"
                       type="submit"
-                      disabled={loading === "merge" || mergeBlockers.length > 0}
+                      disabled={loading === "merge" || mergeBlockers.length > 0 || actionsDisabled}
+                      title={actionGuard.reason || undefined}
                     >
                       {loading === "merge" ? (
                         <>
@@ -4066,7 +4412,8 @@ export default function App() {
                 className="btn btn--primary"
                 type="button"
                 onClick={handleFund}
-                disabled={loading === "fund" || requireWallet || !friendbotAvailable}
+                disabled={loading === "fund" || requireWallet || !friendbotAvailable || actionsDisabled}
+                title={actionGuard.reason || undefined}
               >
                 {loading === "fund" ? (
                   <>
@@ -4118,7 +4465,8 @@ export default function App() {
                 <button
                   className="btn btn--primary"
                   type="submit"
-                  disabled={loading === "create-account" || requireWallet}
+                  disabled={loading === "create-account" || requireWallet || actionsDisabled}
+                  title={actionGuard.reason || undefined}
                 >
                   {loading === "create-account" ? (
                     <>
@@ -4234,11 +4582,12 @@ export default function App() {
                               className="btn btn--secondary btn--sm"
                               type="button"
                               onClick={() => handleRemoveTrust(b)}
-                              disabled={loading === `remove-${b.key}`}
+                              disabled={loading === `remove-${b.key}` || actionsDisabled}
                               title={
-                                parseFloat(b.balance) > 0
+                                actionGuard.reason ||
+                                (parseFloat(b.balance) > 0
                                   ? "Balance must be 0 before removing this trustline"
-                                  : `Remove the ${b.code} trustline`
+                                  : `Remove the ${b.code} trustline`)
                               }
                             >
                               {loading === `remove-${b.key}` ? "Removing…" : "Remove"}
@@ -4274,8 +4623,9 @@ export default function App() {
                             type="button"
                             onClick={() => handleChangeLimit(b)}
                             disabled={
-                              loading === `limit-${b.key}` || !limitChangeForm[b.key]
+                              loading === `limit-${b.key}` || !limitChangeForm[b.key] || actionsDisabled
                             }
+                            title={actionGuard.reason || undefined}
                           >
                             {loading === `limit-${b.key}` ? "Changing…" : "Change limit"}
                           </button>
@@ -4400,7 +4750,8 @@ export default function App() {
                             className="btn btn--primary btn--sm"
                             type="button"
                             onClick={() => handleClaimClaimable(balance)}
-                            disabled={loading === `claimable-${balance.id}`}
+                            disabled={loading === `claimable-${balance.id}` || actionsDisabled}
+                            title={actionGuard.reason || undefined}
                           >
                             {loading === `claimable-${balance.id}` ? "Claiming…" : "Claim"}
                           </button>
@@ -4430,7 +4781,8 @@ export default function App() {
                             className="btn btn--secondary btn--sm"
                             type="button"
                             onClick={() => handleClawbackClaimable(balance)}
-                            disabled={loading === `clawback-${balance.id}`}
+                            disabled={loading === `clawback-${balance.id}` || actionsDisabled}
+                            title={actionGuard.reason || undefined}
                           >
                             {loading === `clawback-${balance.id}` ? "Clawing back…" : "Claw back"}
                           </button>
@@ -4523,10 +4875,12 @@ export default function App() {
                   disabled={
                     loading === "trust" ||
                     requireWallet ||
+                    actionsDisabled ||
                     !accountDetails ||
                     baseReserveInStroops == null ||
                     !trustlineAffordable
                   }
+                  title={actionGuard.reason || undefined}
                 >
                   {loading === "trust" ? (
                     <>
@@ -4709,10 +5063,12 @@ export default function App() {
                         type="submit"
                         disabled={
                           loading === "issuer-update" ||
+                          actionsDisabled ||
                           issuerConfig.authImmutable ||
                           (issuerForm.authImmutable &&
                             issuerForm.confirmation !== IMMUTABLE_CONFIRMATION)
                         }
+                        title={actionGuard.reason || undefined}
                       >
                         {loading === "issuer-update" ? (
                           <>
@@ -4969,7 +5325,8 @@ export default function App() {
                     className="btn btn--secondary"
                     type="button"
                     onClick={handlePreviewEnvelope}
-                    disabled={loading === "preview" || requireWallet}
+                    disabled={loading === "preview" || requireWallet || actionsDisabled}
+                    title={actionGuard.reason || undefined}
                   >
                     {loading === "preview" ? (
                       <>
@@ -4986,8 +5343,10 @@ export default function App() {
                       loading === "send" ||
                       loading === "preview" ||
                       signingConfirmationOpen ||
-                      requireWallet
+                      requireWallet ||
+                      actionsDisabled
                     }
+                    title={actionGuard.reason || undefined}
                   >
                     {loading === "send" ? (
                       <>
@@ -5039,7 +5398,8 @@ export default function App() {
                       className="btn btn--primary"
                       type="button"
                       onClick={handleConfirmSend}
-                      disabled={loading === "send"}
+                      disabled={loading === "send" || actionsDisabled}
+                      title={actionGuard.reason || undefined}
                     >
                       {loading === "send" ? (
                         <>
@@ -5276,7 +5636,8 @@ export default function App() {
                 <button
                   className="btn btn--primary"
                   type="submit"
-                  disabled={loading === "path" || requireWallet}
+                  disabled={loading === "path" || requireWallet || actionsDisabled}
+                  title={actionGuard.reason || undefined}
                 >
                   {loading === "path" ? (
                     <>
@@ -5431,7 +5792,8 @@ export default function App() {
                     <button
                       className="btn btn--primary"
                       type="submit"
-                      disabled={loading === "offer-place"}
+                      disabled={loading === "offer-place" || actionsDisabled}
+                      title={actionGuard.reason || undefined}
                     >
                       {loading === "offer-place" ? "Submitting…" : "Place offer"}
                     </button>
@@ -6058,8 +6420,9 @@ export default function App() {
                           type="button"
                           onClick={handleDeploy}
                           disabled={
-                            loading === "deploy" || requireWallet || !wasmFile
+                            loading === "deploy" || requireWallet || actionsDisabled || !wasmFile
                           }
+                          title={actionGuard.reason || undefined}
                         >
                           {loading === "deploy" ? (
                             <>
@@ -6103,7 +6466,8 @@ export default function App() {
                               className="btn btn--primary"
                               type="button"
                               onClick={handleDeploy}
-                              disabled={loading === "deploy" || !wasmFile}
+                              disabled={loading === "deploy" || actionsDisabled || !wasmFile}
+                              title={actionGuard.reason || undefined}
                             >
                               {loading === "deploy" ? (
                                 <>
@@ -6391,9 +6755,11 @@ export default function App() {
                         loading === "register" ||
                         loading === "simulate" ||
                         requireWallet ||
+                        actionsDisabled ||
                         !registerSimulationReady ||
                         !canCallContract(contractStatus)
                       }
+                      title={actionGuard.reason || undefined}
                     >
                       {loading === "register" ? (
                         <>
@@ -6411,8 +6777,10 @@ export default function App() {
                         loading === "simulate" ||
                         loading === "register" ||
                         requireWallet ||
+                        actionsDisabled ||
                         !canCallContract(contractStatus)
                       }
+                      title={actionGuard.reason || undefined}
                     >
                       {loading === "simulate" ? (
                         <>
@@ -6590,9 +6958,11 @@ export default function App() {
                       disabled={
                         loading === "sponsor" ||
                         requireWallet ||
+                        actionsDisabled ||
                         !sponsorForm.newAccount.trim() ||
                         !sponsorForm.coSignedXdr.trim()
                       }
+                      title={actionGuard.reason || undefined}
                     >
                       {loading === "sponsor" ? (
                         <>
@@ -6727,7 +7097,8 @@ export default function App() {
                           className="btn btn--primary"
                           type="button"
                           onClick={handleEndSponsorship}
-                          disabled={loading === "end-sponsorship"}
+                          disabled={loading === "end-sponsorship" || actionsDisabled}
+                          title={actionGuard.reason || undefined}
                         >
                           {loading === "end-sponsorship" ? (
                             <>
@@ -6842,10 +7213,12 @@ export default function App() {
                       disabled={
                         loading === "ttl-extend" ||
                         requireWallet ||
+                        actionsDisabled ||
                         !configuredContractId ||
                         !ttlInfo ||
                         !ttlForm.extendTo
                       }
+                      title={actionGuard.reason || undefined}
                     >
                       {loading === "ttl-extend" ? (
                         <>
@@ -6913,8 +7286,10 @@ export default function App() {
                         disabled={
                           loading === "extend-code" ||
                           !publicKey ||
+                          actionsDisabled ||
                           !codeTtl.wasmHash
                         }
+                        title={actionGuard.reason || undefined}
                       >
                         {loading === "extend-code" ? "Extending…" : "Extend code TTL"}
                       </button>
@@ -7153,7 +7528,8 @@ export default function App() {
                       <button
                         className="btn btn--primary"
                         type="submit"
-                        disabled={loading === "setoptions" || requireWallet}
+                        disabled={loading === "setoptions" || requireWallet || actionsDisabled}
+                        title={actionGuard.reason || undefined}
                       >
                         {loading === "setoptions" ? (
                           <>
@@ -7403,7 +7779,8 @@ export default function App() {
                 <button
                   className="btn btn--primary"
                   type="submit"
-                  disabled={loading === "liquidity"}
+                  disabled={loading === "liquidity" || actionsDisabled}
+                  title={actionGuard.reason || undefined}
                 >
                   {loading === "liquidity" ? (
                     <>
@@ -7756,7 +8133,8 @@ export default function App() {
                 <button
                   className="btn btn--primary"
                   type="submit"
-                  disabled={loading === "webauth" || requireWallet}
+                  disabled={loading === "webauth" || requireWallet || actionsDisabled}
+                  title={actionGuard.reason || undefined}
                 >
                   {loading === "webauth" ? (
                     <>
@@ -7987,7 +8365,7 @@ export default function App() {
                     <input id="sac-destination" className="input" placeholder="G…" value={sacForm.destination} onChange={(e) => setSacForm({ ...sacForm, destination: e.target.value })} required />
                     <label className="label" htmlFor="sac-amount">Amount</label>
                     <input id="sac-amount" className="input" type="number" step="0.0000001" min="0.0000001" value={sacForm.amount} onChange={(e) => setSacForm({ ...sacForm, amount: e.target.value })} required />
-                    <button className="btn btn--primary" type="submit" disabled={loading === "sac" || requireWallet}>
+                    <button className="btn btn--primary" type="submit" disabled={loading === "sac" || requireWallet || actionsDisabled} title={actionGuard.reason || undefined}>
                       {loading === "sac" ? <><Spinner /> Signing in Freighter…</> : "Send SAC transfer"}
                     </button>
                   </form>
@@ -8007,7 +8385,7 @@ export default function App() {
                     )}
                     <label className="label" htmlFor="fee-per-operation">Fee per operation (stroops)</label>
                     <input id="fee-per-operation" className="input" type="number" min="1" step="1" value={feeBumpForm.feePerOperation} onChange={(e) => setFeeBumpForm({ ...feeBumpForm, feePerOperation: e.target.value })} required />
-                    <button className="btn btn--primary" type="submit" disabled={loading === "fee-bump" || requireWallet}>Build & submit fee-bump</button>
+                    <button className="btn btn--primary" type="submit" disabled={loading === "fee-bump" || requireWallet || actionsDisabled} title={actionGuard.reason || undefined}>Build & submit fee-bump</button>
                   </form>
                   {feeBumpResult && (
                     <div className="info-box">
