@@ -70,7 +70,7 @@ import {
   decodeSacFailure,
   deriveAssetContractId,
 } from "./assetContract";
-import { fetchRegistryViaApi } from "./api";
+import { fetchRegistryViaApi, requestSponsoredFeeBump } from "./api";
 import {
   formatStroops,
   minimumBalanceInStroops,
