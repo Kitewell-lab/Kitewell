@@ -136,12 +136,15 @@ test("GET /health returns the service metadata body", async (t) => {
   const { status, body } = await get("/health");
 
   assert.equal(status, 200);
-  assert.deepEqual(body, {
-    ok: true,
-    service: "kitewell-backend",
-    network: "TESTNET",
-    horizon: "https://horizon.test.invalid",
-  });
+  assert.equal(body.ok, true);
+  assert.equal(body.status, "ok");
+  assert.equal(body.degraded, false);
+  assert.equal(body.service, "kitewell-backend");
+  assert.equal(body.network, "TESTNET");
+  assert.equal(body.horizon, "https://horizon.test.invalid");
+  assert.equal(typeof body.instanceId, "string");
+  assert.ok(body.instanceId.length > 0);
+  assert.deepEqual(body.sharedState, { kind: "memory", healthy: true });
 });
 
 test("GET /api/network reports not_deployed when KITEWELL_CONTRACT_ID is unset", async (t) => {

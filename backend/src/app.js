@@ -7,6 +7,13 @@ import { resolveNetwork, resolveRequestNetwork } from "./networkConfig.js";
 import { mapTransactionFee, mapTransactionSources } from "./transactionFee.js";
 import { createStreamGateway } from "./streamGateway.js";
 import { contractStatus, createSorobanRpcClient } from "./sorobanRpc.js";
+import {
+  SHARED_STATE_PREFIX,
+  createSharedStateFromEnv,
+  resolveInstanceId,
+  resolveTrustProxy,
+  sharedKey,
+} from "./sharedState.js";
 
 const BUILDER_PAGE_MAX = 50;
 
@@ -42,9 +49,15 @@ function readValue(result) {
  * @param {Record<string, string|undefined>} [options.env] Environment source;
  *   defaults to `process.env`.
  * @param {object} [options.streamLimits] Override stream limits for tests.
+ * @param {object} [options.sharedState] Shared-state implementation (tests);
+ *   defaults to the in-memory store, or the networked store when
+ *   SHARED_STATE_URL is set.
+ * @param {string} [options.instanceId] Instance id for logs and /health.
+ * @param {boolean|number|string} [options.trustProxy] Express trust-proxy
+ *   setting; defaults to TRUST_PROXY env (off unless configured).
  * @returns {import("express").Express} The configured app (not listening).
  */
-export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}) {
+export function createApp({ horizon, rpc, env = process.env, streamLimits, sharedState, instanceId, trustProxy } = {}) {
   const {
     network: NETWORK,
     passphrase: NETWORK_PASSPHRASE,
@@ -60,6 +73,35 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
 
   /** Optional: set after deploying contracts/kitewell on Testnet */
   const KITEWELL_CONTRACT_ID = env.KITEWELL_CONTRACT_ID || null;
+
+  const shared = sharedState || createSharedStateFromEnv(env);
+  const statePrefix = env.SHARED_STATE_PREFIX || SHARED_STATE_PREFIX;
+  const INSTANCE_ID = resolveInstanceId(env, instanceId);
+  const TRUST_PROXY = trustProxy !== undefined ? trustProxy : resolveTrustProxy(env);
+
+  // Shared-store failure tracking for /health. Policies: reads fail open to
+  // local caches/limits, new streams fail closed.
+  let sharedHealthy = true;
+  const storeErrorLoggedAt = new Map();
+  function onStoreError(feature, error) {
+    sharedHealthy = false;
+    const now = Date.now();
+    const last = storeErrorLoggedAt.get(feature) || 0;
+    if (now - last >= 5000) {
+      storeErrorLoggedAt.set(feature, now);
+      console.warn(JSON.stringify({
+        level: "warn",
+        ts: new Date(now).toISOString(),
+        instanceId: INSTANCE_ID,
+        feature,
+        event: "shared_state_error",
+        reason: error && typeof error.message === "string" ? error.message : "shared state error",
+      }));
+    }
+  }
+  function onStoreOk() {
+    sharedHealthy = true;
+  }
 
   /** Horizon servers created lazily per network, so a read for one network
    * can never reuse a client pointed at another network's Horizon. */
@@ -126,33 +168,95 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   }
 
   const app = express();
-  const readCache = new Map();
-  const cacheVersion = new Map();
+  app.set("trust proxy", TRUST_PROXY);
+  app.locals.instanceId = INSTANCE_ID;
+  app.locals.sharedState = shared;
+  app.locals.trustProxy = TRUST_PROXY;
+
+  // Response cache values live in shared state with a short TTL; a store
+  // outage falls back to this instance's local cache.
+  const CACHE_TTL_MS = 5000;
+  const VERSION_TTL_MS = 24 * 60 * 60_000;
+  const localCache = new Map();
+  const localVersions = new Map();
   const cacheKey = (network, address, route) => `${network}:${address}:${route}`;
   const accountKey = (network, address) => `${network}:${address}`;
-  const cached = (key) => {
-    const entry = readCache.get(key);
-    if (entry && entry.expires > Date.now()) return entry.value;
-    readCache.delete(key);
-    return null;
-  };
-  const save = (key, value, owner, version) => {
-    if ((cacheVersion.get(owner) || 0) !== version) return value;
-    if (readCache.size >= 500) readCache.delete(readCache.keys().next().value);
-    readCache.set(key, { value, expires: Date.now() + 5000 });
-    return value;
-  };
+  const cacheStateKey = (key) => sharedKey(statePrefix, "cache", key);
+  const versionStateKey = (owner) => sharedKey(statePrefix, "cachever", owner);
+
+  async function versionOf(owner) {
+    try {
+      const raw = await shared.get(versionStateKey(owner));
+      onStoreOk();
+      return Number(raw) || 0;
+    } catch (error) {
+      onStoreError("cache", error);
+      return localVersions.get(owner) || 0;
+    }
+  }
+
+  async function cached(key) {
+    try {
+      const raw = await shared.get(cacheStateKey(key));
+      onStoreOk();
+      if (raw === null || raw === undefined) return null;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    } catch (error) {
+      onStoreError("cache", error);
+      const entry = localCache.get(key);
+      if (entry && entry.expires > Date.now()) return entry.value;
+      localCache.delete(key);
+      return null;
+    }
+  }
+
+  async function save(key, value, owner, version) {
+    try {
+      const current = Number(await shared.get(versionStateKey(owner))) || 0;
+      if (current !== version) return value;
+      await shared.set(cacheStateKey(key), JSON.stringify(value), CACHE_TTL_MS);
+      onStoreOk();
+      return value;
+    } catch (error) {
+      onStoreError("cache", error);
+      if ((localVersions.get(owner) || 0) !== version) return value;
+      if (localCache.size >= 500) localCache.delete(localCache.keys().next().value);
+      localCache.set(key, { value, expires: Date.now() + CACHE_TTL_MS });
+      return value;
+    }
+  }
+
+  function invalidateCache(network, account) {
+    const owner = accountKey(network, account);
+    localVersions.set(owner, (localVersions.get(owner) || 0) + 1);
+    const prefix = `${owner}:`;
+    for (const key of localCache.keys()) if (key.startsWith(prefix)) localCache.delete(key);
+    try {
+      const bumped = shared.incr(versionStateKey(owner), VERSION_TTL_MS);
+      if (bumped && typeof bumped.then === "function") {
+        bumped.then(() => onStoreOk(), (error) => onStoreError("cache", error));
+      } else {
+        onStoreOk();
+      }
+    } catch (error) {
+      onStoreError("cache", error);
+    }
+  }
+
   const gateway = createStreamGateway({
     serverFor,
     limits: streamLimits,
+    state: shared,
+    prefix: statePrefix,
+    instanceId: INSTANCE_ID,
+    onStoreError,
+    onStoreOk,
     invalidate(network, account) {
-      const owner = accountKey(network, account);
-      if (!cacheVersion.has(owner) && cacheVersion.size >= 5000) {
-        cacheVersion.delete(cacheVersion.keys().next().value);
-      }
-      cacheVersion.set(owner, (cacheVersion.get(owner) || 0) + 1);
-      const prefix = `${owner}:`;
-      for (const key of readCache.keys()) if (key.startsWith(prefix)) readCache.delete(key);
+      invalidateCache(network, account);
     },
   });
   app.locals.closeStreams = gateway.shutdown;
@@ -170,16 +274,21 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
           path: req.originalUrl,
           status: res.statusCode,
           ms,
+          instanceId: INSTANCE_ID,
         }),
       );
     });
     next();
   }
 
-  /** Fixed-window per-IP rate limiter (own bucket map per app) */
+  /** Fixed-window per-IP rate limiter shared through shared state */
   const rateLimit = createRateLimiter({
     windowMs: RATE_LIMIT_WINDOW_MS,
     max: RATE_LIMIT_MAX,
+    state: shared,
+    prefix: statePrefix,
+    onStoreError,
+    onStoreOk,
   });
 
   app.use(cors({ origin: true }));
@@ -187,10 +296,30 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   app.use(requestLogger);
   app.use("/api", rateLimit);
 
-  app.get("/health", (_req, res) => {
+  app.get("/health", async (_req, res) => {
+    let healthy = sharedHealthy;
+    try {
+      if (typeof shared.ping === "function") {
+        const pong = await shared.ping();
+        if (pong === false) {
+          onStoreError("health", new Error("shared state ping failed"));
+          healthy = false;
+        } else {
+          onStoreOk();
+          healthy = true;
+        }
+      }
+    } catch (error) {
+      onStoreError("health", error);
+      healthy = false;
+    }
     res.json({
-      ok: true,
+      ok: healthy,
+      status: healthy ? "ok" : "degraded",
+      degraded: !healthy,
       service: "kitewell-backend",
+      instanceId: INSTANCE_ID,
+      sharedState: { kind: shared.kind || "memory", healthy },
       network: NETWORK,
       horizon: HORIZON_URL,
     });
@@ -323,17 +452,17 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
 
     const network = requestNetwork(req, res);
     if (!network) return;
-    const key = cacheKey(network.network, address, "account");
     const owner = accountKey(network.network, address);
-    const version = cacheVersion.get(owner) || 0;
-    const hit = cached(key);
+    const version = await versionOf(owner);
+    const key = cacheKey(network.network, address, `account:v${version}`);
+    const hit = await cached(key);
     if (hit) return res.json(hit);
 
     try {
       const account = await serverFor(network.network).loadAccount(address);
       const balances = mapBalances(account.balances);
 
-      res.json(save(key, {
+      res.json(await save(key, {
         id: account.id,
         sequence: account.sequenceNumber(),
         subentryCount: account.subentry_count,
@@ -369,10 +498,10 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
 
     const network = requestNetwork(req, res);
     if (!network) return;
-    const key = cacheKey(network.network, address, `payments:${limit}:${cursor ?? ""}`);
     const owner = accountKey(network.network, address);
-    const version = cacheVersion.get(owner) || 0;
-    const hit = cached(key);
+    const version = await versionOf(owner);
+    const key = cacheKey(network.network, address, `payments:${limit}:${cursor ?? ""}:v${version}`);
+    const hit = await cached(key);
     if (hit) return res.json(hit);
 
     try {
@@ -421,7 +550,7 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
       const nextCursor =
         payments.records.length < limit ? null : (lastRaw?.paging_token ?? null);
 
-      res.json(save(key, { records, nextCursor }, owner, version));
+      res.json(await save(key, { records, nextCursor }, owner, version));
     } catch (err) {
       if (err?.response?.status === 400) {
         return res.status(400).json({ error: "Invalid cursor" });
@@ -433,9 +562,9 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
     }
   });
 
-  app.get("/api/stream/account/:address", (req, res) => {
+  app.get("/api/stream/account/:address", async (req, res) => {
     const network = requestNetwork(req, res);
-    if (network) gateway.handle(req, res, network);
+    if (network) await gateway.handle(req, res, network);
   });
 
   return app;
