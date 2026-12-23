@@ -1,6 +1,7 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { signTransaction } from "@stellar/freighter-api";
 import { getActiveNetwork } from "./network";
+import { submitClassicTransaction } from "./submitRecovery";
 
 /**
  * Ending a sponsorship is a separate transaction, and the lab had no form for
@@ -146,7 +147,12 @@ export async function endSponsorshipWithFreighter(
     signResult.signedTxXdr,
     passphrase
   );
-  const result = await horizon.submitTransaction(signed);
+  const result = await submitClassicTransaction(signed, {
+    submit: (transaction) => horizon.submitTransaction(transaction),
+    loadTransaction: (hash) =>
+      horizon.transactions().transaction(hash).call(),
+    networkPassphrase: passphrase,
+  });
 
   return {
     hash: result.hash,

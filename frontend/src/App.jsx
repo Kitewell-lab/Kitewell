@@ -171,6 +171,8 @@ import { decodeTransactionEnvelope } from "./txInspector";
 import TransactionHashLookup from "./TransactionHashLookup";
 import SigningPassphraseConfirmation from "./SigningPassphraseConfirmation";
 import MultisigCosignPanel from "./MultisigCosignPanel";
+import { SUBMIT_EXPIRED_CODE } from "./submitFailure";
+import { subscribeSubmissionEvents } from "./submitRecovery";
 import LabAdminPanel from "./LabAdminPanel";
 import { completeWebAuthChallenge } from "./sep10WebAuth";
 import { loadIssuerCurrencyList } from "./issuerToml";
@@ -485,6 +487,7 @@ export default function App() {
   const [streamState, setStreamState] = useState(null);
   const [txWatch, setTxWatch] = useState(null);
   const [txWatchError, setTxWatchError] = useState(null);
+  const [awaitingSubmit, setAwaitingSubmit] = useState(null);
   const [hashForm, setHashForm] = useState("");
   const [hashError, setHashError] = useState(null);
   const streamSessionRef = useRef(null);
@@ -596,12 +599,26 @@ export default function App() {
     const codes = error?.transactionFailure?.operations?.map(operation => operation.code) ??
       error?.response?.data?.extras?.result_codes?.operations ?? [];
     const safeCodes = (Array.isArray(codes) ? codes : []).filter(code => typeof code === "string" && /^op_[a-z_]+$/.test(code)).slice(0, 3);
-    const result = submitFailureResult(error) === "cancelled" ? "cancelled" :
-      safeCodes.length ? "failed: " + safeCodes.join(", ") : "failed";
+    const failureResult = submitFailureResult(error);
+    const result = failureResult === "cancelled" || failureResult === "expired"
+      ? failureResult
+      : safeCodes.length ? "failed: " + safeCodes.join(", ") : "failed";
     void persistentStore.append("failed", historyKey, {
       operationType, network: networkId, result, time: new Date().toISOString(),
     }).catch(() => {});
   };
+
+  useEffect(() => subscribeSubmissionEvents((event) => {
+    if (event?.type === "pending") {
+      setAwaitingSubmit(event);
+      return;
+    }
+    setAwaitingSubmit((current) => {
+      if (!current) return null;
+      if (!event?.hash || !current.hash || current.hash === event.hash) return null;
+      return current;
+    });
+  }), []);
 
   const trackSubmission = (hash, operationType) => {
     if (!historyKey || typeof hash !== "string" || !/^[0-9a-f]{64}$/i.test(hash)) return;
@@ -1024,6 +1041,14 @@ export default function App() {
 
   const handleSubmitFailure = async (error, existingMessage) => {
     trackFailedSubmit(loading || "submit", error);
+    if (error?.code === SUBMIT_EXPIRED_CODE || error?.outcome === "expired") {
+      showToast(
+        error.message || "The transaction outcome stayed unknown until its time bound passed.",
+        "error",
+        error.explorerUrl || null
+      );
+      return;
+    }
     if (!isTxBadSeqFailure(error)) {
       showToast(existingMessage || error.message || "Transaction failed.", "error");
       return;
@@ -1197,6 +1222,7 @@ export default function App() {
       setOfferWatch(null);
       setOfferWatchError(null);
       setHorizonNotice(null);
+      setAwaitingSubmit(null);
       const next = persist ? setActiveNetwork(id) : getActiveNetwork();
       submitGuardRef.current.reset();
       setNetworkId(id);
@@ -3533,6 +3559,23 @@ export default function App() {
             <a
               className="toast__link"
               href={toast.explorerUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View on explorer ↗
+            </a>
+          )}
+        </div>
+      )}
+
+      {awaitingSubmit && (
+        <div className="awaiting-banner" role="status" aria-live="polite">
+          <span className="eyebrow">Submitted, awaiting confirmation</span>
+          <code>{awaitingSubmit.hash}</code>{" "}
+          {awaitingSubmit.explorerUrl && (
+            <a
+              className="toast__link"
+              href={awaitingSubmit.explorerUrl}
               target="_blank"
               rel="noreferrer"
             >

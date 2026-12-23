@@ -28,7 +28,6 @@ import {
   resolveFederationAddress,
   getAccountAssetBalance,
 } from "./stellar";
-import { getTransactionFailure, parseHorizonError } from "./horizonErrorParse";
 import { formatTrustlineLimit } from "./trustlineLimitFormat";
 import {
   parseSimulationAuthorizationAddresses,
@@ -43,11 +42,8 @@ import {
   minimumBalanceInStroops,
   remainsAboveMinimum,
 } from "./accountReserve";
-import {
-  HORIZON_FAILURE_CODE,
-  freighterCancelledError,
-  horizonFailureError,
-} from "./submitFailure";
+import { freighterCancelledError } from "./submitFailure";
+import { submitClassicTransaction } from "./submitRecovery";
 
 export {
   FREIGHTER_CANCELLED_CODE,
@@ -1078,18 +1074,7 @@ async function signAndSubmit(transaction, publicKey) {
 }
 
 async function submitSignedTransaction(signedTx) {
-  try {
-    return await getServer().submitTransaction(signedTx);
-  } catch (error) {
-    const transactionFailure = getTransactionFailure(error);
-    if (!transactionFailure) throw error;
-
-    const failureError = horizonFailureError(
-      "Transaction failed on the network."
-    );
-    failureError.transactionFailure = transactionFailure;
-    throw failureError;
-  }
+  return submitClassicTransaction(signedTx);
 }
 
 export function buildClaimPredicate(mode, ledgerTime) {
@@ -1307,6 +1292,14 @@ export function buildComposedTransaction(sourceAccount, entries) {
  * compose panel can point the user at the failing step.
  */
 export function getFailedOperationIndex(error) {
+  if (Array.isArray(error?.transactionFailure?.operations)) {
+    const failedOperation = error.transactionFailure.operations.find(
+      (operation) => operation && operation.code
+    );
+    if (failedOperation && Number.isInteger(failedOperation.index)) {
+      return failedOperation.index;
+    }
+  }
   const codes =
     error?.response?.data?.extras?.result_codes?.operations ?? error?.response?.data?.extras?.result_codes?.operations;
   if (Array.isArray(codes)) {
@@ -1344,7 +1337,7 @@ export async function submitComposedOperations(publicKey, entries) {
   const signedTx = await signWithFreighter(tx.toXDR(), publicKey);
 
   try {
-    const result = await getServer().submitTransaction(signedTx);
+    const result = await submitClassicTransaction(signedTx);
     return result;
   } catch (error) {
     const idx = getFailedOperationIndex(error);
@@ -1892,7 +1885,7 @@ export async function feeBumpInnerEnvelopeWithFreighter(publicKey, innerXdr, fee
     currentPassphrase()
   );
   const signed = await signWithFreighter(feeBump.toXDR(), publicKey);
-  return getServer().submitTransaction(signed);
+  return submitClassicTransaction(signed);
 }
 
 /**
@@ -2217,7 +2210,7 @@ export async function sponsorTrustlineWithFreighter({
     );
   }
 
-  return getServer().submitTransaction(fullySigned);
+  return submitClassicTransaction(fullySigned);
 }
 
 /**
@@ -2840,7 +2833,7 @@ export async function sponsorAccountCreationWithFreighter(
   }
 
   const signed = await signWithFreighter(coSignedXdr, publicKey);
-  const result = await getServer().submitTransaction(signed);
+  const result = await submitClassicTransaction(signed);
 
   return {
     hash: result.hash,
@@ -2919,7 +2912,7 @@ export async function confirmPaymentWithFreighter(prepared, publicKey) {
     prepared.transaction.toXDR(),
     publicKey
   );
-  return getServer().submitTransaction(signedTx);
+  return submitClassicTransaction(signedTx);
 }
 
 export function computeWasmHash(wasmBytes) {
