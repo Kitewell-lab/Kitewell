@@ -1,5 +1,10 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
-import { fetchAccountViaApi, fetchPaymentsViaApi } from "./api";
+import {
+  fetchAccountViaApi,
+  fetchPaymentsViaApi,
+  fetchTomlViaApi,
+  fetchFederationViaApi,
+} from "./api";
 import { getActiveNetworkId } from "./network";
 import { normaliseTxHash } from "./txStatusWatch";
 import { mapTransactionFee } from "./historyFee";
@@ -1369,9 +1374,49 @@ export async function fetchTransferServerInfo(transferServerUrl) {
   return response.json();
 }
 
-/** Read stellar.toml plus the anchor transfer server info when present. */
-export async function fetchAnchorInfo(domainOrIssuer) {
-  const toml = await fetchStellarToml(domainOrIssuer);
+/**
+ * Read stellar.toml plus the anchor transfer server info when present.
+ *
+ * For home domains, tries the guarded backend (`GET /api/toml`) first and
+ * falls back to direct browser resolution when the backend is unavailable.
+ * The returned object carries `source: "backend"` or `source: "direct"`.
+ */
+export async function fetchAnchorInfo(domainOrIssuer, options = {}) {
+  const trimmed = typeof domainOrIssuer === "string" ? domainOrIssuer.trim() : "";
+  const isDomainInput =
+    Boolean(trimmed) &&
+    !StellarSdk.StrKey.isValidEd25519PublicKey(trimmed) &&
+    trimmed.includes(".");
+
+  let toml = null;
+  let source = "direct";
+
+  if (isDomainInput && options.useBackend !== false) {
+    try {
+      const viaApi = await fetchTomlViaApi(trimmed, {
+        fetchFn: options.backendFetchFn ?? globalThis.fetch,
+      });
+      toml = {
+        ...(viaApi.fields || {}),
+        ...(viaApi.documentation && Object.keys(viaApi.documentation).length > 0
+          ? { DOCUMENTATION: viaApi.documentation }
+          : {}),
+        ...(Array.isArray(viaApi.currencies) && viaApi.currencies.length > 0
+          ? { CURRENCIES: viaApi.currencies }
+          : {}),
+      };
+      source = "backend";
+    } catch (error) {
+      if (!error?.backendUnavailable) {
+        throw error;
+      }
+    }
+  }
+
+  if (!toml) {
+    toml = await fetchStellarToml(domainOrIssuer);
+    source = "direct";
+  }
 
   let transferServerInfo = null;
   if (toml.TRANSFER_SERVER) {
@@ -1386,6 +1431,7 @@ export async function fetchAnchorInfo(domainOrIssuer) {
   return {
     toml,
     transferServerInfo,
+    source,
   };
 }
 
@@ -1854,8 +1900,10 @@ export function isFederationAddress(destination) {
 /**
  * Resolve a SEP-2 federation address to a Stellar account.
  * Public keys and other strings without an asterisk are returned unchanged.
+ * Tries the guarded backend (`GET /api/federation`) first and falls back to
+ * direct browser lookups when the backend is unavailable.
  */
-export async function resolveFederationAddress(destination) {
+export async function resolveFederationAddress(destination, options = {}) {
   const value = typeof destination === "string" ? destination.trim() : "";
   if (!value) return value;
   if (!isFederationAddress(value)) return value;
@@ -1865,6 +1913,21 @@ export async function resolveFederationAddress(destination) {
   const domain = value.slice(separator + 1).trim();
   if (!name || !domain) {
     throw new Error("Federation address must look like name*domain.");
+  }
+
+  if (options.useBackend !== false) {
+    try {
+      const viaApi = await fetchFederationViaApi(value, {
+        fetchFn: options.backendFetchFn ?? globalThis.fetch,
+      });
+      if (StellarSdk.StrKey.isValidEd25519PublicKey(viaApi.accountId)) {
+        return viaApi.accountId;
+      }
+    } catch (error) {
+      if (!error?.backendUnavailable) {
+        throw error;
+      }
+    }
   }
 
   let tomlResponse;

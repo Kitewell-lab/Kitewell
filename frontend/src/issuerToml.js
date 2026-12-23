@@ -1,5 +1,6 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { getActiveNetwork } from "./network";
+import { fetchTomlViaApi } from "./api";
 
 /**
  * Read an issuer's published stellar.toml (SEP-0001) for the lab panel.
@@ -384,19 +385,28 @@ export function issuerInputKind(accountOrDomain) {
 /**
  * Resolve an issuer account or domain to its published currency list.
  *
+ * Tries the guarded backend (`GET /api/toml`) first and falls back to the
+ * direct browser fetch when the backend is unavailable. The returned object
+ * reports `source: "backend"` or `source: "direct"`.
+ *
  * @param {object} options
  * @param {string} options.accountOrDomain Issuer account (G…) or home domain.
  * @param {(accountId: string) => Promise<object>} [options.loadAccount]
  *   Horizon account loader, for tests.
- * @param {typeof fetch} [options.fetchFn] Injectable fetch, for tests.
+ * @param {typeof fetch} [options.fetchFn] Injectable direct fetch, for tests.
+ * @param {typeof fetch} [options.backendFetchFn] Injectable backend fetch, for tests.
+ * @param {boolean} [options.useBackend] Override backend-first attempt.
  * @returns {Promise<{ kind: string, account: string|null, homeDomain: string,
- *   url: string, documentation: object, orgName: string|null, currencies: object[],
+ *   url: string, source: "backend"|"direct", fetchedAt: string|null,
+ *   documentation: object, orgName: string|null, currencies: object[],
  *   rows: object[], presentation: string[] }>}
  */
 export async function loadIssuerCurrencyList({
   accountOrDomain,
   loadAccount,
-  fetchFn = globalThis.fetch,
+  fetchFn,
+  backendFetchFn,
+  useBackend,
 } = {}) {
   const entered = typeof accountOrDomain === "string" ? accountOrDomain.trim() : "";
   if (!entered) {
@@ -418,13 +428,52 @@ export async function loadIssuerCurrencyList({
     homeDomain = normaliseIssuerDomain(entered);
   }
 
-  const { url, text } = await fetchIssuerToml({ domain: homeDomain, fetchFn });
+  // Try the guarded backend first unless the caller explicitly disabled it or
+  // supplied only a direct `fetchFn` test mock without opting into backend.
+  const shouldTryBackend =
+    useBackend === true ||
+    backendFetchFn !== undefined ||
+    (useBackend !== false && fetchFn === undefined);
+
+  let url;
+  let text;
+  let source = "direct";
+  let fetchedAt = null;
+
+  if (shouldTryBackend) {
+    try {
+      const viaApi = await fetchTomlViaApi(homeDomain, {
+        fetchFn: backendFetchFn ?? fetchFn ?? globalThis.fetch,
+      });
+      url = viaApi.url;
+      text = viaApi.raw;
+      source = "backend";
+      fetchedAt = viaApi.fetchedAt ?? null;
+    } catch (error) {
+      if (!error?.backendUnavailable) {
+        throw error;
+      }
+    }
+  }
+
+  if (text === undefined) {
+    const direct = await fetchIssuerToml({
+      domain: homeDomain,
+      fetchFn: fetchFn ?? globalThis.fetch,
+    });
+    url = direct.url;
+    text = direct.text;
+    source = "direct";
+  }
+
   const parsed = parseStellarToml(text);
   const result = {
     kind,
     account,
     homeDomain,
     url,
+    source,
+    fetchedAt,
     documentation: parsed.tables[DOCUMENTATION_TABLE] ?? {},
     orgName: getOrgName(parsed),
     currencies: parsed.arrays[CURRENCIES_ARRAY] ?? [],

@@ -182,3 +182,130 @@ export async function fetchHorizonRoot(horizonUrl, { timeoutMs = HORIZON_ROOT_TI
   }
   return body;
 }
+
+/**
+ * Fetch a domain's stellar.toml through the guarded backend endpoint
+ * (`GET /api/toml?domain=`).
+ *
+ * Marks transport / service-unavailability errors with `backendUnavailable: true`
+ * so callers can fall back cleanly to direct browser fetches when the backend
+ * is offline.
+ *
+ * @param {string} domain Bare home domain.
+ * @param {{ fetchFn?: typeof fetch, signal?: AbortSignal }} [options]
+ * @returns {Promise<{ domain: string, url: string, fetchedAt: string, raw: string, fields: object, documentation?: object, currencies?: object[] }>}
+ */
+export async function fetchTomlViaApi(
+  domain,
+  { fetchFn = globalThis.fetch, signal } = {}
+) {
+  if (typeof fetchFn !== "function") {
+    const err = new Error("Backend toml endpoint is unavailable.");
+    err.backendUnavailable = true;
+    throw err;
+  }
+
+  const params = new URLSearchParams({ domain });
+  let res;
+  try {
+    res = await fetchFn(
+      `${API_BASE}/api/toml?${params.toString()}`,
+      signal ? { signal } : undefined
+    );
+  } catch (cause) {
+    const err = new Error("Could not reach backend toml endpoint.", { cause });
+    err.backendUnavailable = true;
+    throw err;
+  }
+
+  if (!res || typeof res.json !== "function") {
+    const err = new Error("Backend toml endpoint returned an unexpected response.");
+    err.backendUnavailable = true;
+    throw err;
+  }
+
+  const data = await res.json().catch(() => null);
+  if (res.ok) {
+    if (!data || typeof data.raw !== "string" || typeof data.url !== "string") {
+      const err = new Error("Backend toml endpoint returned an invalid payload.");
+      err.backendUnavailable = true;
+      throw err;
+    }
+    return data;
+  }
+
+  const errObj = data?.error && typeof data.error === "object" ? data.error : null;
+  const code = errObj?.code || null;
+  const message =
+    errObj?.message ||
+    (typeof data?.error === "string" ? data.error : null) ||
+    `Backend toml request failed (${res.status}).`;
+
+  const err = new Error(message);
+  err.status = res.status;
+  err.code = code;
+  // Treat missing backend route or backend gateway unavailability as unavailable.
+  err.backendUnavailable = !code && (res.status >= 500 || res.status === 404);
+  throw err;
+}
+
+/**
+ * Resolve a SEP-2 federation address (`name*domain`) through the guarded
+ * backend endpoint (`GET /api/federation?address=`).
+ *
+ * @param {string} address Federation address (`name*domain`).
+ * @param {{ fetchFn?: typeof fetch, signal?: AbortSignal }} [options]
+ * @returns {Promise<{ stellarAddress: string, accountId: string, memoType: string|null, memo: string|null, federationServer: string, fetchedAt: string }>}
+ */
+export async function fetchFederationViaApi(
+  address,
+  { fetchFn = globalThis.fetch, signal } = {}
+) {
+  if (typeof fetchFn !== "function") {
+    const err = new Error("Backend federation endpoint is unavailable.");
+    err.backendUnavailable = true;
+    throw err;
+  }
+
+  const params = new URLSearchParams({ address });
+  let res;
+  try {
+    res = await fetchFn(
+      `${API_BASE}/api/federation?${params.toString()}`,
+      signal ? { signal } : undefined
+    );
+  } catch (cause) {
+    const err = new Error("Could not reach backend federation endpoint.", { cause });
+    err.backendUnavailable = true;
+    throw err;
+  }
+
+  if (!res || typeof res.json !== "function") {
+    const err = new Error("Backend federation endpoint returned an unexpected response.");
+    err.backendUnavailable = true;
+    throw err;
+  }
+
+  const data = await res.json().catch(() => null);
+  if (res.ok) {
+    if (!data || typeof data.accountId !== "string") {
+      const err = new Error("Backend federation endpoint returned an invalid payload.");
+      err.backendUnavailable = true;
+      throw err;
+    }
+    return data;
+  }
+
+  const errObj = data?.error && typeof data.error === "object" ? data.error : null;
+  const code = errObj?.code || null;
+  const message =
+    errObj?.message ||
+    (typeof data?.error === "string" ? data.error : null) ||
+    `Backend federation request failed (${res.status}).`;
+
+  const err = new Error(message);
+  err.status = res.status;
+  err.code = code;
+  err.backendUnavailable = !code && (res.status >= 500 || res.status === 404);
+  throw err;
+}

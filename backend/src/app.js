@@ -7,6 +7,7 @@ import { resolveNetwork, resolveRequestNetwork } from "./networkConfig.js";
 import { mapTransactionFee } from "./transactionFee.js";
 import { createStreamGateway } from "./streamGateway.js";
 import { contractStatus, createSorobanRpcClient } from "./sorobanRpc.js";
+import { createTomlFederationService } from "./tomlService.js";
 
 const BUILDER_PAGE_MAX = 50;
 
@@ -42,9 +43,17 @@ function readValue(result) {
  * @param {Record<string, string|undefined>} [options.env] Environment source;
  *   defaults to `process.env`.
  * @param {object} [options.streamLimits] Override stream limits for tests.
+ * @param {object} [options.tomlOptions] Override guarded fetcher, cache TTLs, or
+ *   per-client domain budget for `/api/toml` and `/api/federation` (tests).
  * @returns {import("express").Express} The configured app (not listening).
  */
-export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}) {
+export function createApp({
+  horizon,
+  rpc,
+  env = process.env,
+  streamLimits,
+  tomlOptions,
+} = {}) {
   const {
     network: NETWORK,
     passphrase: NETWORK_PASSPHRASE,
@@ -180,6 +189,16 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
   const rateLimit = createRateLimiter({
     windowMs: RATE_LIMIT_WINDOW_MS,
     max: RATE_LIMIT_MAX,
+  });
+
+  const tomlService = createTomlFederationService({
+    ...(env.TOML_POSITIVE_TTL_MS ? { positiveTtlMs: Number(env.TOML_POSITIVE_TTL_MS) } : {}),
+    ...(env.TOML_NEGATIVE_TTL_MS ? { negativeTtlMs: Number(env.TOML_NEGATIVE_TTL_MS) } : {}),
+    ...(env.TOML_DOMAIN_BUDGET_MAX ? { domainBudgetMax: Number(env.TOML_DOMAIN_BUDGET_MAX) } : {}),
+    ...(env.TOML_DOMAIN_BUDGET_WINDOW_MS
+      ? { domainBudgetWindowMs: Number(env.TOML_DOMAIN_BUDGET_WINDOW_MS) }
+      : {}),
+    ...tomlOptions,
   });
 
   app.use(cors({ origin: true }));
@@ -430,6 +449,30 @@ export function createApp({ horizon, rpc, env = process.env, streamLimits } = {}
         detail: err?.message,
       });
     }
+  });
+
+  app.get("/api/toml", async (req, res) => {
+    const clientKey = req.ip || req.socket?.remoteAddress || "unknown";
+    const result = await tomlService.resolveToml({
+      domain: typeof req.query.domain === "string" ? req.query.domain : "",
+      clientKey,
+    });
+    if (result.retryAfterMs != null && result.retryAfterMs > 0) {
+      res.setHeader("Retry-After", String(Math.ceil(result.retryAfterMs / 1000)));
+    }
+    return res.status(result.status).json(result.body);
+  });
+
+  app.get("/api/federation", async (req, res) => {
+    const clientKey = req.ip || req.socket?.remoteAddress || "unknown";
+    const result = await tomlService.resolveFederation({
+      address: typeof req.query.address === "string" ? req.query.address : "",
+      clientKey,
+    });
+    if (result.retryAfterMs != null && result.retryAfterMs > 0) {
+      res.setHeader("Retry-After", String(Math.ceil(result.retryAfterMs / 1000)));
+    }
+    return res.status(result.status).json(result.body);
   });
 
   app.get("/api/stream/account/:address", (req, res) => {

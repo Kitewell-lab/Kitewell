@@ -320,3 +320,103 @@ total, 100 upstream account/type streams, and 64 KiB of queued output per
 client. Forwarded IP headers do not change the peer address used for limits.
 After the last subscriber leaves, an upstream closes after 5 seconds. An
 upstream error triggers reconnects with backoff and a `reconnecting` message.
+
+---
+
+## GET /api/toml?domain=
+
+Fetches a home domain's SEP-1 `stellar.toml` server-side through the guarded
+outbound fetcher (`https://<domain>/.well-known/stellar.toml`), caches both
+positive and negative results, deduplicates concurrent fetches per domain, and
+enforces a per-client distinct outbound domain budget.
+
+**Query params**
+
+| Param | Required | Description |
+|-------|----------|-------------|
+| `domain` | Yes | Bare home domain (ASCII or IDN converted to punycode). Schemes, ports, paths, credentials, IP literals, and trailing dots are refused. |
+
+**Success — 200**
+
+```json
+{
+  "domain": "anchor.example.com",
+  "url": "https://anchor.example.com/.well-known/stellar.toml",
+  "fetchedAt": "2026-01-01T00:00:00.000Z",
+  "raw": "FEDERATION_SERVER=\"https://fed.example.com/federation\"\n...",
+  "fields": {
+    "FEDERATION_SERVER": "https://fed.example.com/federation",
+    "TRANSFER_SERVER": "https://anchor.example.com/sep24"
+  },
+  "documentation": {
+    "ORG_NAME": "Example Anchor"
+  },
+  "currencies": [
+    { "code": "USDC", "issuer": "G..." }
+  ]
+}
+```
+
+---
+
+## GET /api/federation?address=
+
+Resolves a SEP-2 federation address (`name*domain`) by loading the domain's
+`stellar.toml` and querying its published `FEDERATION_SERVER` through the same
+guarded outbound fetcher (re-validating the federation host, DNS records,
+pinning, redirects, byte cap, and timeout).
+
+**Query params**
+
+| Param | Required | Description |
+|-------|----------|-------------|
+| `address` | Yes | SEP-2 address formatted as `name*domain`. |
+
+**Success — 200**
+
+```json
+{
+  "stellarAddress": "alice*example.com",
+  "accountId": "G...",
+  "memoType": "text",
+  "memo": "invoice-42",
+  "federationServer": "https://fed.example.com/federation",
+  "fetchedAt": "2026-01-01T00:00:00.000Z"
+}
+```
+
+`memoType` and `memo` are `null` when omitted by the federation server.
+
+**Guarded fetcher protections & caching**
+
+- **Transport rules**: HTTPS only, port `443` only, no embedded credentials, no IP literals, no trailing dots; IDNs are normalized to ASCII punycode.
+- **DNS vetting & pinning**: Every resolved A/AAAA record is checked against loopback, link-local, RFC 1918 private, CGNAT, cloud metadata (`169.254.0.0/16`), IPv6 ULA (`fc00::/7`), IPv4-mapped IPv6, multicast, and reserved ranges. If any record is restricted, the entire request is refused. Connections are pinned to the vetted IP address so a second DNS lookup cannot differ.
+- **Redirects**: Followed at most `3` times, with full URL, DNS, IP-range, and pinning checks on every hop.
+- **Bounds & media type**: Responses are capped at `100 KiB` and `5 s` total duration across redirects and streaming, and must carry an allowed text/TOML (or JSON for federation) `Content-Type`.
+- **Caching & single-flight**: Positive results are cached for `5 min` and negative results for `30 s` (`TOML_POSITIVE_TTL_MS`, `TOML_NEGATIVE_TTL_MS`). Concurrent requests for one domain share a single outbound fetch.
+- **Distinct domain budget**: Each client IP may trigger outbound fetches to at most `20` distinct domains per `60 s` window (`TOML_DOMAIN_BUDGET_MAX`, `TOML_DOMAIN_BUDGET_WINDOW_MS`) in addition to the general `/api` rate limit.
+
+**Refusal & error codes**
+
+All errors use `{ "error": { "code": "...", "message": "..." } }`:
+
+| Code | Status | Meaning |
+|------|--------|---------|
+| `INVALID_HOSTNAME` | 400 | Empty, malformed, single-label, or trailing-dot hostname |
+| `INVALID_URL` | 400 / 502 | Malformed URL or redirect target |
+| `CREDENTIALS_REFUSED` | 400 | Embedded username/password (`user@host`) in input or redirect |
+| `IP_LITERAL_REFUSED` | 400 | Direct IPv4, IPv6, or numeric IP literal |
+| `INVALID_FEDERATION_ADDRESS` | 400 | Federation address does not match `name*domain` |
+| `NON_HTTPS_REFUSED` | 422 | Non-HTTPS URL or redirect to `http:` |
+| `INVALID_PORT_REFUSED` | 400 / 422 | Non-443 port specified |
+| `PRIVATE_ADDRESS_REFUSED` | 422 | Hostname (or redirect/federation target) resolves to a private, loopback, link-local, metadata, or reserved address |
+| `FEDERATION_SERVER_MISSING` | 404 | `stellar.toml` does not declare `FEDERATION_SERVER` |
+| `DOMAIN_BUDGET_EXCEEDED` | 429 | Per-client distinct outbound domain budget exceeded (`Retry-After` header included) |
+| `DNS_RESOLUTION_FAILED` | 502 | DNS lookup failed or returned no records |
+| `TOO_MANY_REDIRECTS` | 502 | Redirect chain exceeded the maximum hop limit |
+| `UNSUPPORTED_CONTENT_TYPE` | 502 | Response `Content-Type` is not an allowed text/TOML/JSON type |
+| `RESPONSE_TOO_LARGE` | 502 | Response exceeded the byte cap |
+| `UPSTREAM_HTTP_ERROR` | 404 / 502 | Remote host returned a non-2xx HTTP status |
+| `UPSTREAM_NETWORK_ERROR` | 502 | Transport failure contacting the vetted upstream host |
+| `INVALID_FEDERATION_RESPONSE` | 502 | Federation server returned invalid JSON or an invalid Stellar account id |
+| `FETCH_TIMEOUT` | 504 | Total duration limit exceeded (including slow/trickle streams) |

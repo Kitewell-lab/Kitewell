@@ -280,6 +280,7 @@ describe("fetchAnchorInfo", () => {
     expect(result).toEqual({
       toml,
       transferServerInfo: info,
+      source: "direct",
     });
     expect(stellarTomlResolveMock).toHaveBeenCalledWith("anchor.example.com", {
       allowHttp: false,
@@ -292,7 +293,7 @@ describe("fetchAnchorInfo", () => {
       WEB_AUTH_ENDPOINT: "https://anchor.example.com/auth",
       CURRENCIES: [],
     });
-    const fetchSpy = vi.fn();
+    const fetchSpy = vi.fn().mockRejectedValue(new TypeError("Backend offline"));
     vi.stubGlobal("fetch", fetchSpy);
 
     const result = await fetchAnchorInfo("anchor.example.com");
@@ -303,8 +304,9 @@ describe("fetchAnchorInfo", () => {
         CURRENCIES: [],
       },
       transferServerInfo: null,
+      source: "direct",
     });
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining("/info"));
   });
 
   it("returns null transferServerInfo when info endpoint fails", async () => {
@@ -324,6 +326,7 @@ describe("fetchAnchorInfo", () => {
     expect(result).toEqual({
       toml,
       transferServerInfo: null,
+      source: "direct",
     });
   });
 
@@ -337,6 +340,7 @@ describe("fetchAnchorInfo", () => {
     expect(result).toEqual({
       toml,
       transferServerInfo: null,
+      source: "direct",
     });
   });
 
@@ -368,6 +372,7 @@ describe("fetchAnchorInfo", () => {
     expect(result).toEqual({
       toml,
       transferServerInfo: info,
+      source: "direct",
     });
   });
 
@@ -446,10 +451,12 @@ describe("fetchAnchorInfo", () => {
 
     await fetchAnchorInfo("anchor.example.com");
 
-    // We only fetch /info, never POST to /deposit or /withdraw
-    expect(fetch).toHaveBeenCalledOnce();
+    // We only fetch /info on the anchor (after trying /api/toml), never POST to /deposit or /withdraw
     expect(fetch).toHaveBeenCalledWith(
       expect.stringContaining("/info")
+    );
+    expect(fetch).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\/(deposit|withdraw)/)
     );
   });
 
