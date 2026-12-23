@@ -1,6 +1,7 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { signTransaction } from "@stellar/freighter-api";
 import { getActiveNetwork } from "./network";
+import { buildOperationFromEntry } from "./operationRegistry";
 
 /**
  * Ending a sponsorship is a separate transaction, and the lab had no form for
@@ -75,9 +76,14 @@ export function revokeSponsorshipOperation(row) {
   const entry = identifySponsorshipEntry(row);
   if (!entry) throw new Error(UNIDENTIFIED_ENTRY_MESSAGE);
 
-  return StellarSdk.Operation.revokeTrustlineSponsorship({
+  return buildOperationFromEntry({
+    type: "revokeTrustlineSponsorship",
     account: entry.sponsoredAccount,
-    asset: new StellarSdk.Asset(entry.assetCode, entry.assetIssuer),
+    asset: {
+      isNative: false,
+      code: entry.assetCode,
+      issuer: entry.assetIssuer,
+    },
   });
 }
 

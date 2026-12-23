@@ -16,9 +16,6 @@ import {
   sendPaymentWithFreighter,
   confirmPaymentWithFreighter,
   sponsorTrustlineWithFreighter,
-  buildComposedOperation,
-  submitComposedOperations,
-  MAX_COMPOSED_OPERATIONS,
   TRANSACTION_FEE_STROOPS,
   connectFreighterWallet,
   buildPaymentEnvelope,
@@ -176,6 +173,7 @@ import { completeWebAuthChallenge } from "./sep10WebAuth";
 import { loadIssuerCurrencyList } from "./issuerToml";
 import { createPaymentStreamController } from "./paymentStream";
 import LabContractState from "./LabContractState";
+import OperationComposer from "./OperationComposer";
 import {
   normaliseTxHash,
   txStatusPresentation,
@@ -196,6 +194,7 @@ const TABS = [
   "Assets",
   "Send",
   "Path",
+  "Compose",
   "Order",
   "Book",
   "Fees",
@@ -272,13 +271,6 @@ export default function App() {
   const [feeStats, setFeeStats] = useState(null);
   const [feeStatsError, setFeeStatsError] = useState(null);
   const [customNetworkChecking, setCustomNetworkChecking] = useState(false);
-  const [composeForm, setComposeForm] = useState({
-    type: "payment", destination: "", amount: "", assetKey: "native", code: "", issuer: "", limit: "", name: "", value: "",
-  });
-  const [composeOps, setComposeOps] = useState([]);
-  const [composeResult, setComposeResult] = useState(null);
-  const [composeError, setComposeError] = useState(null);
-  const composeId = useRef(0);
   const [publicKey, setPublicKey] = useState(null);
   const [networkId, setNetworkId] = useState(getActiveNetworkId());
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState(null);
@@ -675,7 +667,6 @@ export default function App() {
   const muxedSendBase = StellarSdk.StrKey.isValidMed25519PublicKey(sendForm.destination)
     ? StellarSdk.extractBaseAddress(sendForm.destination) : null;
 
-  const selectedComposeAsset = balances.find((b) => b.key === composeForm.assetKey);
   const configuredContractId = labInfo?.network?.contract?.kitewell;
   // The Lab must know whether the instance entry is live or archived before it
   // offers an RPC call: an archived instance fails every invocation.
@@ -3158,107 +3149,6 @@ export default function App() {
         contractId: err.contractId || null,
       });
       showToast("Contract deploy failed.", "error");
-    } finally {
-      setLoading("");
-    }
-  };
-
-  const handleComposeAdd = (event) => {
-    event.preventDefault();
-    if (composeOps.length >= MAX_COMPOSED_OPERATIONS) {
-      return showToast(
-        `A transaction can contain at most ${MAX_COMPOSED_OPERATIONS} operations.`,
-        "error"
-      );
-    }
-
-    const entry = { type: composeForm.type };
-    if (composeForm.type === "payment") {
-      const selected = balances.find((b) => b.key === composeForm.assetKey);
-      entry.destination = composeForm.destination.trim();
-      entry.amount = composeForm.amount;
-      entry.asset =
-        selected && !selected.isNative
-          ? { isNative: false, code: selected.code, issuer: selected.issuer }
-          : { isNative: true };
-    } else if (composeForm.type === "changeTrust") {
-      entry.code = composeForm.code.trim();
-      entry.issuer = composeForm.issuer.trim();
-      entry.limit = composeForm.limit;
-    } else {
-      entry.name = composeForm.name.trim();
-      entry.value = composeForm.value;
-    }
-
-    try {
-      buildComposedOperation(entry);
-    } catch (err) {
-      return showToast(err.message, "error");
-    }
-
-    composeId.current += 1;
-    setComposeOps((previous) => [...previous, { ...entry, id: composeId.current }]);
-    setComposeForm((previous) => ({
-      ...previous,
-      destination: "",
-      amount: "",
-      code: "",
-      issuer: "",
-      limit: "1000000",
-      name: "",
-      value: "",
-    }));
-    setComposeResult(null);
-    setComposeError(null);
-  };
-
-  const moveComposeOperation = (index, offset) => {
-    setComposeOps((previous) => {
-      const target = index + offset;
-      if (target < 0 || target >= previous.length) return previous;
-      const next = [...previous];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
-    setComposeResult(null);
-    setComposeError(null);
-  };
-
-  const removeComposeOperation = (index) => {
-    setComposeOps((previous) => previous.filter((_, i) => i !== index));
-    setComposeResult(null);
-    setComposeError(null);
-  };
-
-  const handleComposeSubmit = async () => {
-    if (composeOps.length === 0) {
-      setComposeError("Add at least one operation before signing.");
-      return;
-    }
-    if (!publicKey) {
-      return showToast("Connect Freighter first.", "error");
-    }
-
-    setLoading("compose");
-    setComposeError(null);
-    setComposeResult(null);
-    try {
-      const result = await submitComposedOperations(publicKey, composeOps);
-      setComposeResult({
-        hash: result.hash,
-        explorerUrl: explorerTxUrl(result.hash),
-      });
-      setComposeOps([]);
-      showToast(`Composed transaction submitted · ${result.hash.slice(0, 12)}…`);
-      try {
-        const next = await getAccountBalances(publicKey);
-        setBalances(next);
-      } catch {
-        /* balance refresh is best-effort */
-      }
-    } catch (err) {
-      setComposeError(err.message || "Composed transaction failed.");
-      showToast(err.message || "Composed transaction failed.", "error");
     } finally {
       setLoading("");
     }
@@ -5971,6 +5861,14 @@ export default function App() {
             </div>
           )}
 
+          {activeTab === "Compose" && (
+            <OperationComposer
+              publicKey={publicKey}
+              balances={balances}
+              showToast={showToast}
+            />
+          )}
+
           {activeTab === "Lab" && (
             <div className="section">
               <div className="section__row">
@@ -8248,24 +8146,6 @@ function streamStatusLabel(state) {
     return STREAM_CLOSED_LINES[state.reason] ?? "Payments stream closed.";
   }
   return "Payments stream not running.";
-}
-
-function describeComposeOperation(operation) {
-  if (operation.type === "payment") {
-    const asset = operation.asset?.isNative
-      ? "XLM"
-      : `${operation.asset?.code}:${shortenAddress(operation.asset?.issuer)}`;
-    return `Payment · ${operation.amount} ${asset} to ${shortenAddress(
-      operation.destination
-    )}`;
-  }
-
-  if (operation.type === "changeTrust") {
-    return `Change trust · ${operation.code} · limit ${operation.limit}`;
-  }
-
-  const value = operation.value ? ` = ${operation.value}` : " (delete)";
-  return `Manage data · ${operation.name}${value}`;
 }
 
 function formatCreatedAt(value) {
