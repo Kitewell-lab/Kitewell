@@ -14,6 +14,7 @@ import { securityHeaders } from "./securityHeaders.js";
 import { resolveContractIds } from "./contractIds.js";
 import { createSorobanRpcClient, readContractInstance } from "./sorobanRpc.js";
 import { listRegistryEvents } from "./indexer.js";
+import { checkContractStatus } from "./contractStatus.js";
 
 const BUILDER_PAGE_MAX = 50;
 const ACCOUNT_BATCH_MAX = 20;
@@ -225,6 +226,87 @@ export function createApp({
       network: NETWORK,
       horizon: HORIZON_URL,
     });
+  });
+
+  app.get("/api/contract-status", (_req, res) => {
+    const result = checkContractStatus({ network: NETWORK, sorobanRpcUrl: SOROBAN_RPC_URL });
+    res.json({
+      status: result.status,
+      contractId: process.env.KITEWELL_CONTRACT_ID || null,
+      details: result.details,
+    });
+  });
+
+  const VERIFICATION_CACHE_SUCCESS_TTL_MS = 5 * 60 * 1000;
+  const VERIFICATION_CACHE_FAILURE_TTL_MS = 30 * 1000;
+  const verificationCache = new Map();
+  function getVerificationCacheEntry(address) {
+    const entry = verificationCache.get(address);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      verificationCache.delete(address);
+      return null;
+    }
+    return entry;
+  }
+  function setVerificationCacheEntry(address, result) {
+    const ttl = result.status === "verified" || result.status === "mismatched"
+      ? VERIFICATION_CACHE_SUCCESS_TTL_MS
+      : VERIFICATION_CACHE_FAILURE_TTL_MS;
+    verificationCache.set(address, {
+      ...result,
+      checkedAt: new Date().toISOString(),
+      expiresAt: Date.now() + ttl,
+    });
+  }
+
+  app.get("/api/verification", async (req, res) => {
+    const { homeDomain, builderAddress } = req.query;
+    if (!builderAddress || typeof builderAddress !== "string") {
+      return res.status(400).json({ error: "builderAddress is required" });
+    }
+    const cached = getVerificationCacheEntry(builderAddress);
+    if (cached) return res.json(cached);
+    if (!homeDomain || typeof homeDomain !== "string" || !homeDomain.trim()) {
+      const result = { status: "no_home_domain", builderAddress, checkedAt: new Date().toISOString() };
+      setVerificationCacheEntry(builderAddress, result);
+      return res.json(result);
+    }
+    try {
+      const url = `https://${homeDomain.trim()}/.well-known/stellar.toml`;
+      const response = await fetch(url, { method: "GET", headers: { Accept: "text/plain" } });
+      if (!response.ok) {
+        const result = { status: "fetch_failed", builderAddress, homeDomain, error: `HTTP ${response.status}`, checkedAt: new Date().toISOString() };
+        setVerificationCacheEntry(builderAddress, result);
+        return res.json(result);
+      }
+      const text = await response.text();
+      const accounts = [];
+      for (const line of text.split(/\r?\n/)) {
+        const match = /account_id\s*=\s*["']([^"']+)["']/.exec(line);
+        if (match) accounts.push(match[1].trim());
+      }
+      const found = accounts.some((a) => a.toLowerCase() === builderAddress.toLowerCase());
+      const result = {
+        status: found ? "verified" : "mismatched",
+        builderAddress,
+        homeDomain: homeDomain.trim(),
+        accounts,
+        checkedAt: new Date().toISOString(),
+      };
+      setVerificationCacheEntry(builderAddress, result);
+      return res.json(result);
+    } catch (err) {
+      const result = { status: "fetch_failed", builderAddress, homeDomain, error: err?.message, checkedAt: new Date().toISOString() };
+      setVerificationCacheEntry(builderAddress, result);
+      return res.json(result);
+    }
+  });
+
+  app.get("/api/verification/directory", (req, res) => {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(Math.max(1, Number(req.query.limit) || 25), 100);
+    res.json({ page, limit, entries: [], total: 0 });
   });
 
   function sponsorError(res, error, id) {
