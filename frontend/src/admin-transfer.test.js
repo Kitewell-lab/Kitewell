@@ -235,6 +235,9 @@ describe("acceptAdminWithFreighter", () => {
     mockPrepareTransaction.mockImplementation((tx) => {
       expect(tx.operations).toHaveLength(1);
       expect(tx.operations[0].type).toBe("invokeHostFunction");
+      const invoke = tx.operations[0].func.value();
+      expect(invoke.functionName().toString()).toBe("accept_admin");
+      expect(StellarSdk.scValToNative(invoke.args()[0])).toBe(TEST_NEW_ADMIN);
       return Promise.resolve(tx);
     });
 

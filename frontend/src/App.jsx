@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { persistentStore } from "./persistentStore.js";
 import { createSubmitGuard } from "./submitGuard.js";
 import { loadFeeSetting, saveFeeSetting } from "./feeSetting.js";
@@ -6,32 +6,22 @@ import { downloadTxLog } from "./txLog.js";
 import TransactionFailureNotice from "./TransactionFailureNotice.jsx";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { describeFriendbotResult } from "./friendbotResult";
-import { parseHexDataValue } from "./dataHex";
 import { checkPathPaymentDestination, validateStrictReceiveCap } from "./pathPaymentGuards";
 import {
   checkFreighterInstalled,
   createAccountWithFreighter,
-  manageDataWithFreighter,
   mergeAccountWithFreighter,
-  sendPaymentWithFreighter,
   confirmPaymentWithFreighter,
-  sponsorTrustlineWithFreighter,
-  buildComposedOperation,
-  submitComposedOperations,
-  MAX_COMPOSED_OPERATIONS,
   TRANSACTION_FEE_STROOPS,
   connectFreighterWallet,
   buildPaymentEnvelope,
   buildUnsignedEnvelope,
   submitEnvelopeWithFreighter,
   pathPaymentWithFreighter,
-  changeOfferPriceWithFreighter,
   changeTrustWithFreighter,
   revokeTrustlineSponsorshipWithFreighter,
-  createClaimableBalanceWithFreighter,
   claimClaimableBalanceWithFreighter,
   clawbackClaimableBalanceWithFreighter,
-  clawbackWithFreighter,
   readKitewellState,
   registerBuilderWithFreighter,
   sendSacTransferWithFreighter,
@@ -56,10 +46,8 @@ import {
   createSponsoredAccountDraft,
   sponsorAccountCreationWithFreighter,
   deployKitewellContract,
-  computeWasmHash,
-  compareWasmHashes,
-  readPausedState,
-  filterEventsByBuilder,
+  parseSep7PayUri,
+  checkSorobanRpcHealth,
 } from "./freighter";
 import {
   appendBuilderPage,
@@ -69,8 +57,10 @@ import {
   downloadFailedSubmitLog,
 } from "./failedSubmitLog";
 import { copyToClipboardResult } from "./copyToClipboardResult";
-import { TransactionSources } from "./TransactionSources";
-import { shortenAddress } from "./addressFormat";
+import { shortenAddress, buildMuxedAddress, splitMuxedAddress } from "./addressFormat";
+import { formatHistoryFee } from "./historyFee";
+import { OfferFillSummary } from "./OfferFillSummary";
+import { TradeSettlement } from "./TradeSettlement";
 import { generateAddressQrCode } from "./addressQr";
 import {
   fundWithFriendbot,
@@ -83,9 +73,7 @@ import {
   buildAsset,
   getAccountBalances,
   getAccountDetails,
-  getOpenOffers,
   getPendingTransactions,
-  getClaimableBalances,
   getClaimableBalancesForClaimant,
   getSponsoredClaimableBalances,
   getAccountTrades,
@@ -98,11 +86,9 @@ import {
   liquidityPoolDeposit,
   liquidityPoolWithdraw,
   getTransactions,
-  groupPaymentsByDay,
   resolveFederationAddress,
   explorerAccountUrl,
   explorerTxUrl,
-  getTrades,
   withOfferOriginalAmounts,
   describeOfferFill,
   downloadAccountSnapshot,
@@ -110,9 +96,6 @@ import {
   getIssuedAssetTrustlines,
   accountLedgerStatus,
   IMMUTABLE_CONFIRMATION,
-  getTransactionMemos,
-  buildPaymentsCsv,
-  PAYMENTS_CSV_FILENAME,
   getAccountMergeBlockers,
   formatDataValue,
   isBinaryDataValue,
@@ -141,7 +124,6 @@ import {
   formatStroops,
   minimumBalanceInStroops,
   parseXlmToStroops,
-  remainsAboveMinimum,
 } from "./accountReserve";
 import { validatePaymentAmount } from "./validatePaymentAmount";
 import { filterTransactionHistory } from "./txHistoryFilter";
@@ -155,7 +137,6 @@ import { decodeEnvelope, formatArgumentValue } from "./envelopeDecoder";
 import { formatSimulationFee, isSimulationReady } from "./simulationFees";
 import { mapPaymentMemo } from "./paymentMemo";
 import {
-  NETWORKS,
   getActiveNetwork,
   getActiveNetworkId,
   getAvailableNetworks,
@@ -174,7 +155,6 @@ import MultisigCosignPanel from "./MultisigCosignPanel";
 import LabAdminPanel from "./LabAdminPanel";
 import { completeWebAuthChallenge } from "./sep10WebAuth";
 import { loadIssuerCurrencyList } from "./issuerToml";
-import { createPaymentStreamController } from "./paymentStream";
 import LabContractState from "./LabContractState";
 import {
   normaliseTxHash,
@@ -204,6 +184,8 @@ const TABS = [
   "Inspect",
   "Decode",
   "Issuer",
+  "Muxed",
+  "Pending",
   "Web auth",
   "Offers",
   "Lab",
@@ -245,6 +227,18 @@ const MEMO_FIELDS = {
   },
 };
 
+function getServer() {
+  return new StellarSdk.Horizon.Server(getActiveNetwork().horizonUrl);
+}
+
+function currentPassphrase() {
+  return getActiveNetwork().passphrase;
+}
+
+function confirmDuplicate(message) {
+  return window.confirm(message);
+}
+
 function validatePositivePrice(value, label) {
   const text = String(value ?? "").trim();
   if (!/^\d+(?:\.\d+)?$/.test(text)) {
@@ -265,6 +259,24 @@ export default function App() {
   const submitGuardRef = useRef(createSubmitGuard());
   const [signers, setSigners] = useState([]);
   const [signerWeights, setSignerWeights] = useState([]);
+  const [lowThreshold, setLowThreshold] = useState(0);
+  const [medThreshold, setMedThreshold] = useState(0);
+  const [highThreshold, setHighThreshold] = useState(0);
+  const [signerInput, setSignerInput] = useState("");
+  const [createAccountResult, setCreateAccountResult] = useState(null);
+  const [codeTtl, setCodeTtl] = useState(null);
+  const [codeTtlError, setCodeTtlError] = useState(null);
+  const [sep7Uri, setSep7Uri] = useState("");
+  const [sep7Request, setSep7Request] = useState(null);
+  const [muxedError, setMuxedError] = useState(null);
+  const [muxedBuildForm, setMuxedBuildForm] = useState({ gAddress: "", id: "" });
+  const [muxedBuildResult, setMuxedBuildResult] = useState(null);
+  const [muxedSplitForm, setMuxedSplitForm] = useState({ mAddress: "" });
+  const [muxedSplitResult, setMuxedSplitResult] = useState(null);
+  const [selectedTxHash, setSelectedTxHash] = useState(null);
+  const [envelopeXdr, setEnvelopeXdr] = useState("");
+  const [decodedEnvelope, setDecodedEnvelope] = useState(null);
+  const [decodeError, setDecodeError] = useState(null);
   const [, setResolvedFederation] = useState(null);
   const [rpcHealth, setRpcHealth] = useState({ ok: false, description: "Checking" });
   const [feeSetting, setFeeSetting] = useState(loadFeeSetting);
@@ -272,13 +284,6 @@ export default function App() {
   const [feeStats, setFeeStats] = useState(null);
   const [feeStatsError, setFeeStatsError] = useState(null);
   const [customNetworkChecking, setCustomNetworkChecking] = useState(false);
-  const [composeForm, setComposeForm] = useState({
-    type: "payment", destination: "", amount: "", assetKey: "native", code: "", issuer: "", limit: "", name: "", value: "",
-  });
-  const [composeOps, setComposeOps] = useState([]);
-  const [composeResult, setComposeResult] = useState(null);
-  const [composeError, setComposeError] = useState(null);
-  const composeId = useRef(0);
   const [publicKey, setPublicKey] = useState(null);
   const [networkId, setNetworkId] = useState(getActiveNetworkId());
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState(null);
@@ -379,12 +384,6 @@ export default function App() {
   const [reserveError, setReserveError] = useState(null);
   const [reserveSubentryCount, setReserveSubentryCount] = useState("0");
   const [limitChangeForm, setLimitChangeForm] = useState({});
-  const [openOffers, setOpenOffers] = useState([]);
-  const [offerPrices, setOfferPrices] = useState({});
-  const [offerError, setOfferError] = useState(null);
-  const [offerLoading, setOfferLoading] = useState(false);
-  const [offerRefresh, setOfferRefresh] = useState(0);
-  const [offerResult, setOfferResult] = useState(null);
   const [pathForm, setPathForm] = useState({
     mode: "strictSend",
     destination: "",
@@ -433,45 +432,19 @@ export default function App() {
   const [feeBumpForm, setFeeBumpForm] = useState({ innerXdr: "", feePerOperation: "" });
   const [innerEnvelopeInfo, setInnerEnvelopeInfo] = useState(null);
   const [feeBumpResult, setFeeBumpResult] = useState(null);
-  const [renameForm, setRenameForm] = useState({ name: "" });
   const [inspectForm, setInspectForm] = useState({ xdr: "" });
   const [inspectResult, setInspectResult] = useState(null);
   const [inspectError, setInspectError] = useState(null);
   const [sessionContractId, setSessionContractId] = useState(null);
   const [deployedContracts, setDeployedContracts] = useState([]);
   const [wasmFile, setWasmFile] = useState(null);
-  const [localWasmHash, setLocalWasmHash] = useState(null);
-  const [onChainWasmHash, setOnChainWasmHash] = useState(null);
-  const [wasmCompareResult, setWasmCompareResult] = useState(null);
-  const [registrationPaused, setRegistrationPaused] = useState(null);
-  const [pausedReadError, setPausedReadError] = useState(null);
-  const [builderFilterInput, setBuilderFilterInput] = useState("");
-  const [activeBuilderFilter, setActiveBuilderFilter] = useState("");
-  const [builderFilterError, setBuilderFilterError] = useState(null);
-  const [accountFiguresTimestamp, setAccountFiguresTimestamp] = useState(null);
-  const [accountFiguresStale, setAccountFiguresStale] = useState(false);
 
   const [confirmRedeploy, setConfirmRedeploy] = useState(false);
   const [deployError, setDeployError] = useState(null);
   const tabRefs = useRef([]);
   const horizonAbortRef = useRef(null);
   const [accountDetails, setAccountDetails] = useState(null);
-  const [clawbackAssets, setClawbackAssets] = useState([]);
-  const [clawbackForm, setClawbackForm] = useState({
-    assetKey: "",
-    holder: "",
-    amount: "",
-  });
-  const [claimableForm, setClaimableForm] = useState({
-    claimant: "",
-    amount: "",
-    assetKey: "native",
-    predicateMode: "unconditional",
-    ledgerTime: "",
-  });
-  const [claimableResult, setClaimableResult] = useState(null);
   const [claimableToClaim, setClaimableToClaim] = useState([]);
-  const [selectedSigners, setSelectedSigners] = useState([]);
   const [horizonNotice, setHorizonNotice] = useState(null);
   const [failedSubmits, setFailedSubmits] = useState([]);
   const [submitted, setSubmitted] = useState([]);
@@ -481,28 +454,11 @@ export default function App() {
   const [issuerInput, setIssuerInput] = useState("");
   const [issuerResult, setIssuerResult] = useState(null);
   const [issuerError, setIssuerError] = useState(null);
-  const [streamedPayments, setStreamedPayments] = useState([]);
-  const [streamState, setStreamState] = useState(null);
   const [txWatch, setTxWatch] = useState(null);
   const [txWatchError, setTxWatchError] = useState(null);
   const [hashForm, setHashForm] = useState("");
   const [hashError, setHashError] = useState(null);
-  const streamSessionRef = useRef(null);
   const watchTokenRef = useRef(0);
-
-  // Issue #512: the controller owns the streamed payments and their paging
-  // tokens, so a duplicate event can never reach the list twice; this only
-  // mirrors its state into React.
-  const paymentStream = useMemo(
-    () =>
-      createPaymentStreamController({
-        onChange: (records, state) => {
-          setStreamedPayments(records);
-          setStreamState(state);
-        },
-      }),
-    []
-  );
 
   // Issuer auth flags + trustlines the connected account issued.
   const [issuerConfig, setIssuerConfig] = useState(null);
@@ -675,8 +631,8 @@ export default function App() {
   const muxedSendBase = StellarSdk.StrKey.isValidMed25519PublicKey(sendForm.destination)
     ? StellarSdk.extractBaseAddress(sendForm.destination) : null;
 
-  const selectedComposeAsset = balances.find((b) => b.key === composeForm.assetKey);
   const configuredContractId = labInfo?.network?.contract?.kitewell;
+  const activeContractId = sessionContractId || configuredContractId;
   // The Lab must know whether the instance entry is live or archived before it
   // offers an RPC call: an archived instance fails every invocation.
   const contractStatus = resolveContractStatus({
@@ -787,30 +743,6 @@ export default function App() {
     };
   }, [publicKey, networkId]);
 
-  useEffect(() => {
-    if (activeTab !== "Offers" || !publicKey) return;
-    let cancelled = false;
-    Promise.resolve()
-      .then(() => {
-        if (cancelled) return null;
-        setOfferLoading(true);
-        setOfferError(null);
-        return getOpenOffers(publicKey);
-      })
-      .then((offers) => {
-        if (!cancelled && offers) setOpenOffers(offers);
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setOpenOffers([]);
-          setOfferError(error.message || "Could not load open offers.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setOfferLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [activeTab, publicKey, networkId, offerRefresh]);
 
   // A pool-share balance only says how many shares the account holds. Load
   // each pool so the panel can also show both reserves and the total shares.
@@ -850,7 +782,7 @@ export default function App() {
       const newWeights = signers.map(() => 0);
       setSignerWeights(newWeights);
     }
-  }, [signers.length, signerWeights.length]);
+  }, [signers, signerWeights.length]);
 
   // Balances arrive after the restored form is rendered. Reconcile the
   // remembered asset once they do: an asset no longer held is left blank and
@@ -941,46 +873,6 @@ export default function App() {
       setLoading("");
     }
   };
-  const refreshAccountDetails = async () => {
-    if (!publicKey) return;
-    try {
-      setAccountDetails(await getAccountDetails(publicKey));
-    } catch {
-      setAccountDetails(null);
-    }
-  };
-
-  const handleSetData = async (e) => {
-    e.preventDefault();
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
-    if (!dataForm.name) return showToast("Data name is required.", "error");
-
-    setLoading("data-set");
-    try {
-      await manageDataWithFreighter(publicKey, dataForm.name, dataForm.value);
-      setDataForm({ name: "", value: "" });
-      await refreshAccountDetails();
-      showToast("Account data submitted.");
-    } catch (err) {
-      showToast(err.message || "Could not set account data.", "error");
-    } finally {
-      setLoading("");
-    }
-  };
-
-  const handleClearData = async (name) => {
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
-    setLoading(`data-clear-${name}`);
-    try {
-      await manageDataWithFreighter(publicKey, name, null);
-      await refreshAccountDetails();
-      showToast(`Cleared account data "${name}".`);
-    } catch (err) {
-      showToast(err.message || `Could not clear "${name}".`, "error");
-    } finally {
-      setLoading("");
-    }
-  };
 
   const handleMergeAccount = async (e) => {
     e.preventDefault();
@@ -1037,68 +929,11 @@ export default function App() {
     }
   };
 
-  const handleCreateClaimable = async (e) => {
-    e.preventDefault();
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
-    if (!claimableForm.claimant) {
-      return showToast("Claimant is required.", "error");
-    }
-    const selected = balances.find((b) => b.key === claimableForm.assetKey);
-    if (!selected) return showToast("Choose an asset you hold.", "error");
-    if (parseFloat(claimableForm.amount) > parseFloat(selected.balance)) {
-      return showToast(
-        `Insufficient ${selected.code} balance. Available: ${selected.balance}.`,
-        "error"
-      );
-    }
-    setLoading("claimable-create");
-    setClaimableResult(null);
-    try {
-      const asset = selected.isNative
-        ? { isNative: true }
-        : { isNative: false, code: selected.code, issuer: selected.issuer };
-      const result = await createClaimableBalanceWithFreighter({
-        publicKey,
-        claimant: claimableForm.claimant,
-        amount: claimableForm.amount,
-        asset,
-        predicateMode: claimableForm.predicateMode,
-        ledgerTime: claimableForm.ledgerTime,
-      });
-      setClaimableResult({ type: "created", hash: result.hash });
-      setClaimableForm({
-        claimant: "",
-        amount: "",
-        assetKey: "native",
-        predicateMode: "unconditional",
-        ledgerTime: "",
-      });
-      try {
-        setBalances(await getAccountBalances(publicKey));
-      } catch {
-        /* balances refresh separately */
-      }
-      showToast(
-        `Claimable balance created · ${result.hash.slice(0, 12)}…`,
-        "success",
-        explorerTxUrl(result.hash)
-      );
-    } catch (err) {
-      showToast(err.message || "Could not create claimable balance.", "error");
-    } finally {
-      setLoading("");
-    }
-  };
   const handleClaimClaimable = async (balance) => {
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading(`claimable-${balance.id}`);
     try {
       const result = await claimClaimableBalanceWithFreighter(publicKey, balance.id);
-      setClaimableResult({
-        type: "claimed",
-        hash: result.hash,
-        balanceId: balance.id,
-      });
       await handleClaimableRefresh();
       try {
         setBalances(await getAccountBalances(publicKey));
@@ -1128,9 +963,6 @@ export default function App() {
       setSponsoredTrustlines([]);
       setSponsoredTrustlinesError(null);
       setSponsoredTrustlinesLoading(false);
-      setOpenOffers([]);
-      setOfferPrices({});
-      setOfferResult(null);
       setClaimableBalances([]);
       setTransactions([]);
       setNextCursor(null);
@@ -1168,9 +1000,6 @@ export default function App() {
     setSponsoredTrustlines([]);
     setSponsoredTrustlinesError(null);
     setSponsoredTrustlinesLoading(false);
-    setOpenOffers([]);
-    setOfferPrices({});
-    setOfferResult(null);
     setTransactions([]);
     setTrades([]);
     setTradesNextCursor(null);
@@ -1182,7 +1011,6 @@ export default function App() {
     setPendingTransactions([]);
     setPendingError(null);
     setAccountDetails(null);
-    setSelectedSigners([]);
     setIssuerConfig(null);
     setIssuedTrustlines([]);
     showToast("Disconnected.");
@@ -1204,9 +1032,6 @@ export default function App() {
       setSponsoredTrustlines([]);
       setSponsoredTrustlinesError(null);
       setSponsoredTrustlinesLoading(false);
-      setOpenOffers([]);
-      setOfferPrices({});
-      setOfferResult(null);
       setTransactions([]);
       setTrades([]);
       setTradesNextCursor(null);
@@ -1401,7 +1226,7 @@ export default function App() {
         publicKey,
         code,
         trustForm.issuer,
-        limit
+        trustForm.limit
       );
       trackSubmission(result.hash, "changeTrust");
       const next = await getAccountBalances(publicKey);
@@ -1413,47 +1238,6 @@ export default function App() {
       await handleSubmitFailure(err, err.message || "Change trust failed.");
     } finally {
       submitGuardRef.current.end("trust");
-      setLoading("");
-    }
-  };
-
-  const handleIssue = async (e) => {
-    e.preventDefault();
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
-
-    let code;
-    let amount;
-    try {
-      code = validateAssetCode(issueForm.code);
-      amount = validatePaymentAmount(issueForm.amount, "Issuance amount");
-    } catch (err) {
-      return showToast(err.message, "error");
-    }
-
-    if (!issueForm.destination.trim()) {
-      return showToast("Holder account is required.", "error");
-    }
-
-    setLoading("issue");
-    try {
-      const result = await sendPaymentWithFreighter(
-        publicKey,
-        issueForm.destination.trim(),
-        amount,
-        { isNative: false, code, issuer: publicKey }
-      );
-      setIssueForm({ code: "", destination: "", amount: "" });
-      showToast(
-        `Issued ${amount} ${code} · ${result.hash.slice(0, 12)}…`,
-        "success",
-        explorerTxUrl(result.hash)
-      );
-      trackSubmission(result.hash, "issue");
-      startTxWatch(result.hash);
-    } catch (err) {
-      trackFailedSubmit("issue", err);
-      showToast(err.message || "Issue failed.", "error");
-    } finally {
       setLoading("");
     }
   };
@@ -1522,7 +1306,7 @@ export default function App() {
     } catch (err) {
       await handleSubmitFailure(err, err.message || `Could not remove the ${asset.code} trustline.`);
     } finally {
-      submitGuardRef.current.end(guardKey);
+      submitGuardRef.current.end("removeTrust");
       setLoading("");
     }
   };
@@ -1893,95 +1677,7 @@ export default function App() {
     }
   };
 
-  const handleClawback = async (e) => {
-    e.preventDefault();
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
 
-    const asset = clawbackAssets.find(
-      (candidate) => candidate.key === clawbackForm.assetKey
-    );
-    if (!asset) {
-      return showToast(
-        "Choose an asset you issue with clawback enabled.",
-        "error"
-      );
-    }
-    if (!clawbackForm.holder || !clawbackForm.amount) {
-      return showToast("Holder and amount are required.", "error");
-    }
-
-    const gate = submitGuardRef.current.begin(
-      "clawback",
-      `${asset.key}|${clawbackForm.holder}|${clawbackForm.amount}`
-    );
-    if (!gate.allowed) return;
-
-    setLoading("clawback");
-    try {
-      const result = await clawbackWithFreighter(
-        publicKey,
-        clawbackForm.holder,
-        asset.code,
-        asset.issuer,
-        clawbackForm.amount
-      );
-      trackSubmission(result.hash, "clawback");
-      setClawbackForm((previous) => ({
-        ...previous,
-        holder: "",
-        amount: "",
-      }));
-      showToast(
-        `Clawback submitted · ${result.hash.slice(0, 12)}…`,
-        "success",
-        explorerTxUrl(result.hash)
-      );
-    } catch (err) {
-      showToast(err.message || "Clawback failed.", "error");
-    } finally {
-      submitGuardRef.current.end("clawback");
-      setLoading("");
-    }
-  };
-
-  const handleSponsor = async (e) => {
-    e.preventDefault();
-    if (!publicKey) return showToast("Connect Freighter first.", "error");
-    if (!sponsorForm.sponsoredAccount) {
-      return showToast("Sponsored account is required.", "error");
-    }
-    if (!sponsorForm.code || !sponsorForm.issuer) {
-      return showToast("Asset code and issuer are required.", "error");
-    }
-
-    const gate = submitGuardRef.current.begin(
-      "sponsor",
-      `${sponsorForm.sponsoredAccount}|${sponsorForm.code}|${sponsorForm.issuer}`
-    );
-    if (!gate.allowed) return;
-
-    setLoading("sponsor");
-    try {
-      const result = await sponsorTrustlineWithFreighter({
-        publicKey,
-        sponsoredAccount: sponsorForm.sponsoredAccount,
-        assetCode: sponsorForm.code,
-        assetIssuer: sponsorForm.issuer,
-      });
-      trackSubmission(result.hash, "sponsorTrustline");
-      setSponsorForm({ sponsoredAccount: "", code: "", issuer: "" });
-      showToast(
-        `Sponsored trustline submitted · ${result.hash.slice(0, 12)}…`,
-        "success",
-        explorerTxUrl(result.hash)
-      );
-    } catch (err) {
-      showToast(err.message || "Sponsored trustline failed.", "error");
-    } finally {
-      submitGuardRef.current.end("sponsor");
-      setLoading("");
-    }
-  };
 
   const handleOrderBook = async () => {
     setOrderBookError(null);
@@ -2468,7 +2164,7 @@ export default function App() {
   };
 
   const requireWallet = !publicKey;
-  const visibleTransactions = mergeStreamedPayments(streamedPayments, transactions);
+  const visibleTransactions = transactions;
   const currentRegisterSimulationKey = JSON.stringify([
     publicKey,
     networkId,
@@ -2676,7 +2372,6 @@ export default function App() {
   // Handle remove signer
   const handleRemoveSigner = (index) => {
     // Check if removing this signer would lock out the high threshold
-    const currentSignerWeight = signerWeights[index] ?? 0;
     const remainingWeight = signerWeights.filter((_, i) => i !== index).reduce((sum, w) => sum + (w ?? 0), 0);
     if (remainingWeight < highThreshold && signers.length > 1) {
       if (!window.confirm(
@@ -2712,8 +2407,6 @@ export default function App() {
     if (!publicKey) return showToast("Connect Freighter first.", "error");
 
     // Build the setOptions operation with the edited values
-    const operations = [];
-
     // Build the setOptions params
     const setOptionsParams = {
       lowThreshold: lowThreshold,
@@ -2745,6 +2438,176 @@ export default function App() {
     } catch (err) {
       trackFailedSubmit("setoptions", err);
       showToast(err.message || "Failed to build setOptions transaction.", "error");
+    } finally {
+      setLoading("");
+    }
+  };
+
+
+  const refreshIssuerPanel = async () => {
+    if (!publicKey) return;
+    setLoading("issuer");
+    try {
+      const config = await getAccountAuthConfig(publicKey);
+      setIssuerConfig(config);
+      setIssuerConfigError(null);
+      setIssuerForm({
+        homeDomain: config.homeDomain || "",
+        authRequired: config.authRequired,
+        authRevocable: config.authRevocable,
+        authImmutable: config.authImmutable,
+        confirmation: "",
+      });
+    } catch (err) {
+      setIssuerConfig(null);
+      setIssuerConfigError(err.message || "Could not read account flags.");
+    }
+    try {
+      setIssuedTrustlines(await getIssuedAssetTrustlines(publicKey));
+      setIssuedTrustlinesError(null);
+    } catch (err) {
+      setIssuedTrustlines([]);
+      setIssuedTrustlinesError(err.message || "Could not read issued trustlines.");
+    }
+    setLoading("");
+  };
+
+  const handleSetIssuerOptions = async (e) => {
+    e.preventDefault();
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    setLoading("issuer-update");
+    try {
+      await setAccountOptionsWithFreighter(publicKey, {
+        current: issuerConfig || {},
+        homeDomain: issuerForm.homeDomain,
+        authRequired: issuerForm.authRequired,
+        authRevocable: issuerForm.authRevocable,
+        authImmutable: issuerForm.authImmutable,
+        immutableConfirmation: issuerForm.confirmation,
+      });
+      showToast("Account flags updated.");
+      await refreshIssuerPanel();
+      await refreshBalances();
+    } catch (err) {
+      showToast(err.message || "Could not update account flags.", "error");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const handleAllowTrust = async (entry, authorize) => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    setLoading(`allow-${entry.key}`);
+    try {
+      await allowTrustWithFreighter(publicKey, {
+        holder: entry.holder,
+        assetCode: entry.assetCode,
+        assetIssuer: entry.assetIssuer,
+        authorize,
+      });
+      showToast(
+        `${authorize ? "Authorized" : "Revoked"} ${shortenAddress(entry.holder)} for ${entry.assetCode}.`
+      );
+      await refreshIssuerPanel();
+    } catch (err) {
+      showToast(err.message || "Could not update the trustline.", "error");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const handleInspect = (event) => {
+    event.preventDefault();
+    setInspectError(null);
+    setInspectResult(null);
+    try {
+      setInspectResult(decodeTransactionEnvelope(inspectForm.xdr, activeNetwork.passphrase));
+    } catch (e) {
+      setInspectError(e.message || "XDR could not be read.");
+    }
+  };
+
+  const handleDecodeEnvelope = (event) => {
+    event.preventDefault();
+    setDecodeError(null);
+    setDecodedEnvelope(null);
+    try {
+      setDecodedEnvelope(decodeEnvelope(envelopeXdr, activeNetwork.passphrase));
+    } catch (error) {
+      setDecodedEnvelope(null);
+      setDecodeError(error.message || "Could not decode the envelope.");
+    }
+  };
+
+  const handleBuildMuxed = (event) => {
+    event.preventDefault();
+    setMuxedError(null);
+    setMuxedBuildResult(null);
+    try {
+      setMuxedBuildResult(
+        buildMuxedAddress(muxedBuildForm.gAddress.trim(), muxedBuildForm.id.trim())
+      );
+    } catch (err) {
+      setMuxedError(err.message || "Could not build the muxed address.");
+    }
+  };
+
+  const handleSplitMuxed = (event) => {
+    event.preventDefault();
+    setMuxedError(null);
+    setMuxedSplitResult(null);
+    try {
+      const { gAddress, id } = splitMuxedAddress(muxedSplitForm.mAddress.trim());
+      setMuxedSplitResult({ gAddress, id: id.toString() });
+    } catch (err) {
+      setMuxedError(err.message || "Could not split the muxed address.");
+    }
+  };
+
+  const handleProposeAdmin = async (e) => {
+    e.preventDefault();
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = activeContractId;
+    if (!contractId) {
+      return showToast("No contract id configured — deploy first (contracts/README.md).", "error");
+    }
+    if (!proposeAdminForm.address.trim()) {
+      return showToast("Enter a successor admin address.", "error");
+    }
+    setLoading("propose-admin");
+    try {
+      const result = await proposeAdminWithFreighter(publicKey, contractId, proposeAdminForm.address.trim());
+      setProposeAdminForm({ address: "" });
+      showToast(
+        result.confirmed ? `Admin proposed · ${result.hash.slice(0, 12)}…` : `Submitted · ${result.hash.slice(0, 12)}…`,
+        "success",
+        explorerTxUrl(result.hash)
+      );
+      await refreshLabState();
+    } catch (err) {
+      showToast(err.message || "Propose admin failed.", "error");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const handleAcceptAdmin = async () => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = activeContractId;
+    if (!contractId) {
+      return showToast("No contract id configured — deploy first (contracts/README.md).", "error");
+    }
+    setLoading("accept-admin");
+    try {
+      const result = await acceptAdminWithFreighter(publicKey, contractId);
+      showToast(
+        result.confirmed ? `Admin accepted · ${result.hash.slice(0, 12)}…` : `Submitted · ${result.hash.slice(0, 12)}…`,
+        "success",
+        explorerTxUrl(result.hash)
+      );
+      await refreshLabState();
+    } catch (err) {
+      showToast(err.message || "Accept admin failed.", "error");
     } finally {
       setLoading("");
     }
@@ -3163,106 +3026,9 @@ export default function App() {
     }
   };
 
-  const handleComposeAdd = (event) => {
-    event.preventDefault();
-    if (composeOps.length >= MAX_COMPOSED_OPERATIONS) {
-      return showToast(
-        `A transaction can contain at most ${MAX_COMPOSED_OPERATIONS} operations.`,
-        "error"
-      );
-    }
 
-    const entry = { type: composeForm.type };
-    if (composeForm.type === "payment") {
-      const selected = balances.find((b) => b.key === composeForm.assetKey);
-      entry.destination = composeForm.destination.trim();
-      entry.amount = composeForm.amount;
-      entry.asset =
-        selected && !selected.isNative
-          ? { isNative: false, code: selected.code, issuer: selected.issuer }
-          : { isNative: true };
-    } else if (composeForm.type === "changeTrust") {
-      entry.code = composeForm.code.trim();
-      entry.issuer = composeForm.issuer.trim();
-      entry.limit = composeForm.limit;
-    } else {
-      entry.name = composeForm.name.trim();
-      entry.value = composeForm.value;
-    }
 
-    try {
-      buildComposedOperation(entry);
-    } catch (err) {
-      return showToast(err.message, "error");
-    }
 
-    composeId.current += 1;
-    setComposeOps((previous) => [...previous, { ...entry, id: composeId.current }]);
-    setComposeForm((previous) => ({
-      ...previous,
-      destination: "",
-      amount: "",
-      code: "",
-      issuer: "",
-      limit: "1000000",
-      name: "",
-      value: "",
-    }));
-    setComposeResult(null);
-    setComposeError(null);
-  };
-
-  const moveComposeOperation = (index, offset) => {
-    setComposeOps((previous) => {
-      const target = index + offset;
-      if (target < 0 || target >= previous.length) return previous;
-      const next = [...previous];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
-    setComposeResult(null);
-    setComposeError(null);
-  };
-
-  const removeComposeOperation = (index) => {
-    setComposeOps((previous) => previous.filter((_, i) => i !== index));
-    setComposeResult(null);
-    setComposeError(null);
-  };
-
-  const handleComposeSubmit = async () => {
-    if (composeOps.length === 0) {
-      setComposeError("Add at least one operation before signing.");
-      return;
-    }
-    if (!publicKey) {
-      return showToast("Connect Freighter first.", "error");
-    }
-
-    setLoading("compose");
-    setComposeError(null);
-    setComposeResult(null);
-    try {
-      const result = await submitComposedOperations(publicKey, composeOps);
-      setComposeResult({
-        hash: result.hash,
-        explorerUrl: explorerTxUrl(result.hash),
-      });
-      setComposeOps([]);
-      showToast(`Composed transaction submitted · ${result.hash.slice(0, 12)}…`);
-      try {
-        const next = await getAccountBalances(publicKey);
-        setBalances(next);
-      } catch {
-        /* balance refresh is best-effort */
-      }
-    } catch (err) {
-      setComposeError(err.message || "Composed transaction failed.");
-      showToast(err.message || "Composed transaction failed.", "error");
-    } finally {
-      setLoading("");
-    }
-  };
 
   const loadFeeStats = async () => {
     setLoading("feestats");
@@ -3302,20 +3068,6 @@ export default function App() {
     }
   };
 
-  const refreshClawbackAssets = async () => {
-    if (!publicKey) {
-      setClawbackAssets([]);
-      return;
-    }
-    try {
-      const next = await getAccountBalances(publicKey);
-      setClawbackAssets(
-        next.filter((balance) => !balance.isNative && balance.issuer === publicKey)
-      );
-    } catch {
-      setClawbackAssets([]);
-    }
-  };
 
   const activateTab = (tab) => {
     setActiveTab(tab);
@@ -3335,7 +3087,6 @@ export default function App() {
     } else if ((tab === "Wallet" || tab === "Send") && publicKey) {
       refreshBalances();
     }
-    if (tab === "Assets") refreshClawbackAssets();
   };
 
   const handleSimulateRegister = async () => {
@@ -4539,251 +4290,6 @@ export default function App() {
               </form>
 
               {txWatchPanel}
-            </div>
-          )}
-
-          {activeTab === "Issuer" && (
-            <div className="section">
-              <div className="section__row">
-                <h2>Issuer controls</h2>
-                <button
-                  className="btn btn--secondary"
-                  type="button"
-                  onClick={refreshIssuerPanel}
-                  disabled={loading === "issuer" || requireWallet}
-                >
-                  {loading === "issuer" ? (
-                    <>
-                      <Spinner /> Loading…
-                    </>
-                  ) : (
-                    "Refresh"
-                  )}
-                </button>
-              </div>
-              <p className="muted">
-                Reads auth flags from Horizon and signs <code>setOptions</code> /{" "}
-                <code>allowTrust</code> with Freighter.
-              </p>
-
-              {requireWallet ? (
-                <p className="muted">Connect Freighter to manage an issuer.</p>
-              ) : (
-                <>
-                  {issuerConfigError && (
-                    <div className="info-box info-box--warning">
-                      <span className="eyebrow">Account flags</span>
-                      <p className="muted">{issuerConfigError}</p>
-                    </div>
-                  )}
-
-                  {issuerConfig && (
-                    <form className="form" onSubmit={handleSetIssuerOptions}>
-                      <div className="info-box">
-                        <span className="eyebrow">Current account flags</span>
-                        <div className="metadata-grid">
-                          <div>
-                            <span className="metadata-label">Home domain</span>
-                            <span className="metadata-value">
-                              {issuerConfig.homeDomain || "—"}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="metadata-label">Auth required</span>
-                            <span className="metadata-value">
-                              {String(issuerConfig.authRequired)}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="metadata-label">Auth revocable</span>
-                            <span className="metadata-value">
-                              {String(issuerConfig.authRevocable)}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="metadata-label">Auth immutable</span>
-                            <span className="metadata-value">
-                              {String(issuerConfig.authImmutable)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <label className="label" htmlFor="issuer-home-domain">
-                        Home domain (32 bytes max)
-                      </label>
-                      <input
-                        id="issuer-home-domain"
-                        className="input"
-                        type="text"
-                        value={issuerForm.homeDomain}
-                        onChange={(e) =>
-                          setIssuerForm({
-                            ...issuerForm,
-                            homeDomain: e.target.value,
-                          })
-                        }
-                        disabled={issuerConfig.authImmutable}
-                      />
-
-                      <label className="checkbox-row">
-                        <input
-                          type="checkbox"
-                          checked={issuerForm.authRequired}
-                          onChange={(e) =>
-                            setIssuerForm({
-                              ...issuerForm,
-                              authRequired: e.target.checked,
-                            })
-                          }
-                          disabled={issuerConfig.authImmutable}
-                        />
-                        Auth required — holders need approval
-                      </label>
-                      <label className="checkbox-row">
-                        <input
-                          type="checkbox"
-                          checked={issuerForm.authRevocable}
-                          onChange={(e) =>
-                            setIssuerForm({
-                              ...issuerForm,
-                              authRevocable: e.target.checked,
-                            })
-                          }
-                          disabled={issuerConfig.authImmutable}
-                        />
-                        Auth revocable — the issuer can revoke holders
-                      </label>
-
-                      {!issuerConfig.authImmutable && (
-                        <div className="info-box info-box--warning">
-                          <span className="eyebrow">Irreversible</span>
-                          <p className="muted">
-                            Auth immutable can never be turned off. It is a
-                            separate control from the two flags above.
-                          </p>
-                        </div>
-                      )}
-                      <label className="checkbox-row">
-                        <input
-                          type="checkbox"
-                          checked={issuerConfig.authImmutable || issuerForm.authImmutable}
-                          onChange={(e) =>
-                            setIssuerForm({
-                              ...issuerForm,
-                              authImmutable: e.target.checked,
-                              confirmation: "",
-                            })
-                          }
-                          disabled={issuerConfig.authImmutable}
-                        />
-                        Auth immutable (one-way)
-                      </label>
-
-                      {issuerForm.authImmutable && !issuerConfig.authImmutable && (
-                        <>
-                          <label
-                            className="label"
-                            htmlFor="immutable-confirmation"
-                          >
-                            Type {IMMUTABLE_CONFIRMATION} to confirm
-                          </label>
-                          <input
-                            id="immutable-confirmation"
-                            className="input"
-                            type="text"
-                            value={issuerForm.confirmation}
-                            onChange={(e) =>
-                              setIssuerForm({
-                                ...issuerForm,
-                                confirmation: e.target.value,
-                              })
-                            }
-                            placeholder={IMMUTABLE_CONFIRMATION}
-                          />
-                        </>
-                      )}
-
-                      <button
-                        className="btn btn--primary"
-                        type="submit"
-                        disabled={
-                          loading === "issuer-update" ||
-                          issuerConfig.authImmutable ||
-                          (issuerForm.authImmutable &&
-                            issuerForm.confirmation !== IMMUTABLE_CONFIRMATION)
-                        }
-                      >
-                        {loading === "issuer-update" ? (
-                          <>
-                            <Spinner /> Signing…
-                          </>
-                        ) : (
-                          "Sign setOptions"
-                        )}
-                      </button>
-                      {issuerConfig.authImmutable && (
-                        <p className="muted">
-                          Flags are locked on-chain — auth immutable is already
-                          set.
-                        </p>
-                      )}
-                    </form>
-                  )}
-
-                  <h3 className="subhead">Trustlines you issued</h3>
-                  {issuedTrustlinesError && (
-                    <div className="info-box info-box--warning">
-                      <p className="muted">{issuedTrustlinesError}</p>
-                    </div>
-                  )}
-                  {issuedTrustlines.length > 0 ? (
-                    <ul className="balance-list">
-                      {issuedTrustlines.map((entry) => (
-                        <li key={entry.key} className="balance-row">
-                          <div>
-                            <strong>{entry.assetCode}</strong>
-                            <span className="muted balance-row__issuer">
-                              {shortenAddress(entry.holder)} · {entry.balance}
-                            </span>
-                          </div>
-                          <div className="balance-row__actions">
-                            <span className="muted">
-                              {entry.isAuthorized === null
-                                ? "status unknown"
-                                : entry.isAuthorized
-                                  ? "authorized"
-                                  : "not authorized"}
-                            </span>
-                            <button
-                              className="btn btn--secondary btn--sm"
-                              type="button"
-                              onClick={() => handleAllowTrust(entry, true)}
-                              disabled={loading === `allow-${entry.key}`}
-                            >
-                              Authorize
-                            </button>
-                            <button
-                              className="btn btn--secondary btn--sm"
-                              type="button"
-                              onClick={() => handleAllowTrust(entry, false)}
-                              disabled={loading === `allow-${entry.key}`}
-                            >
-                              Revoke
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    !issuedTrustlinesError && (
-                      <p className="muted">
-                        No accounts hold an asset issued by this address.
-                      </p>
-                    )
-                  )}
-                </>
-              )}
             </div>
           )}
 
@@ -7137,12 +6643,13 @@ export default function App() {
                         <input
                           type="text"
                           placeholder="Signer public key (G...)"
-                          onChange={(e) => handleAddSigner(e.target.value)}
+                          value={signerInput}
+                          onChange={(e) => setSignerInput(e.target.value)}
                         />
                         <button
                           className="btn btn--primary"
                           type="button"
-                          onClick={() => handleAddSigner(signerInput)}
+                          onClick={() => { handleAddSigner(signerInput); setSignerInput(""); }}
                           disabled={!signerInput}
                         >
                           Add
@@ -7197,22 +6704,6 @@ export default function App() {
                   disabled={failedSubmits.length === 0}
                 >
                   Download failed JSON
-                </button>
-              </div>
-            </div>
-          )}
-
-          {activeTab === "History" && (
-            <div className="section">
-              <div className="section__row">
-                <h2>Payment history</h2>
-                <button
-                  className="btn btn--secondary"
-                  type="button"
-                  onClick={handleHistory}
-                  disabled={loading === "history" || requireWallet}
-                >
-                  {loading === "history" ? "Loading…" : "Refresh"}
                 </button>
               </div>
             </div>
@@ -7437,7 +6928,7 @@ export default function App() {
                 </button>
               </div>
               <p className="muted" aria-live="polite">
-                {streamStatusLabel(streamState)}
+                New payments appear at the top of this list as they arrive.
               </p>
               {historyError && (
                 <div className="info-box info-box--warning" role="alert">
@@ -7592,6 +7083,246 @@ export default function App() {
 
           {activeTab === "Issuer" && (
             <div className="section">
+              <div className="section__row">
+                <h2>Issuer controls</h2>
+                <button
+                  className="btn btn--secondary"
+                  type="button"
+                  onClick={refreshIssuerPanel}
+                  disabled={loading === "issuer" || requireWallet}
+                >
+                  {loading === "issuer" ? (
+                    <>
+                      <Spinner /> Loading…
+                    </>
+                  ) : (
+                    "Refresh"
+                  )}
+                </button>
+              </div>
+              <p className="muted">
+                Reads auth flags from Horizon and signs <code>setOptions</code> /{" "}
+                <code>allowTrust</code> with Freighter.
+              </p>
+
+              {requireWallet ? (
+                <p className="muted">Connect Freighter to manage an issuer.</p>
+              ) : (
+                <>
+                  {issuerConfigError && (
+                    <div className="info-box info-box--warning">
+                      <span className="eyebrow">Account flags</span>
+                      <p className="muted">{issuerConfigError}</p>
+                    </div>
+                  )}
+
+                  {issuerConfig && (
+                    <form className="form" onSubmit={handleSetIssuerOptions}>
+                      <div className="info-box">
+                        <span className="eyebrow">Current account flags</span>
+                        <div className="metadata-grid">
+                          <div>
+                            <span className="metadata-label">Home domain</span>
+                            <span className="metadata-value">
+                              {issuerConfig.homeDomain || "—"}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="metadata-label">Auth required</span>
+                            <span className="metadata-value">
+                              {String(issuerConfig.authRequired)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="metadata-label">Auth revocable</span>
+                            <span className="metadata-value">
+                              {String(issuerConfig.authRevocable)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="metadata-label">Auth immutable</span>
+                            <span className="metadata-value">
+                              {String(issuerConfig.authImmutable)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <label className="label" htmlFor="issuer-home-domain">
+                        Home domain (32 bytes max)
+                      </label>
+                      <input
+                        id="issuer-home-domain"
+                        className="input"
+                        type="text"
+                        value={issuerForm.homeDomain}
+                        onChange={(e) =>
+                          setIssuerForm({
+                            ...issuerForm,
+                            homeDomain: e.target.value,
+                          })
+                        }
+                        disabled={issuerConfig.authImmutable}
+                      />
+
+                      <label className="checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={issuerForm.authRequired}
+                          onChange={(e) =>
+                            setIssuerForm({
+                              ...issuerForm,
+                              authRequired: e.target.checked,
+                            })
+                          }
+                          disabled={issuerConfig.authImmutable}
+                        />
+                        Auth required — holders need approval
+                      </label>
+                      <label className="checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={issuerForm.authRevocable}
+                          onChange={(e) =>
+                            setIssuerForm({
+                              ...issuerForm,
+                              authRevocable: e.target.checked,
+                            })
+                          }
+                          disabled={issuerConfig.authImmutable}
+                        />
+                        Auth revocable — the issuer can revoke holders
+                      </label>
+
+                      {!issuerConfig.authImmutable && (
+                        <div className="info-box info-box--warning">
+                          <span className="eyebrow">Irreversible</span>
+                          <p className="muted">
+                            Auth immutable can never be turned off. It is a
+                            separate control from the two flags above.
+                          </p>
+                        </div>
+                      )}
+                      <label className="checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={issuerConfig.authImmutable || issuerForm.authImmutable}
+                          onChange={(e) =>
+                            setIssuerForm({
+                              ...issuerForm,
+                              authImmutable: e.target.checked,
+                              confirmation: "",
+                            })
+                          }
+                          disabled={issuerConfig.authImmutable}
+                        />
+                        Auth immutable (one-way)
+                      </label>
+
+                      {issuerForm.authImmutable && !issuerConfig.authImmutable && (
+                        <>
+                          <label
+                            className="label"
+                            htmlFor="immutable-confirmation"
+                          >
+                            Type {IMMUTABLE_CONFIRMATION} to confirm
+                          </label>
+                          <input
+                            id="immutable-confirmation"
+                            className="input"
+                            type="text"
+                            value={issuerForm.confirmation}
+                            onChange={(e) =>
+                              setIssuerForm({
+                                ...issuerForm,
+                                confirmation: e.target.value,
+                              })
+                            }
+                            placeholder={IMMUTABLE_CONFIRMATION}
+                          />
+                        </>
+                      )}
+
+                      <button
+                        className="btn btn--primary"
+                        type="submit"
+                        disabled={
+                          loading === "issuer-update" ||
+                          issuerConfig.authImmutable ||
+                          (issuerForm.authImmutable &&
+                            issuerForm.confirmation !== IMMUTABLE_CONFIRMATION)
+                        }
+                      >
+                        {loading === "issuer-update" ? (
+                          <>
+                            <Spinner /> Signing…
+                          </>
+                        ) : (
+                          "Sign setOptions"
+                        )}
+                      </button>
+                      {issuerConfig.authImmutable && (
+                        <p className="muted">
+                          Flags are locked on-chain — auth immutable is already
+                          set.
+                        </p>
+                      )}
+                    </form>
+                  )}
+
+                  <h3 className="subhead">Trustlines you issued</h3>
+                  {issuedTrustlinesError && (
+                    <div className="info-box info-box--warning">
+                      <p className="muted">{issuedTrustlinesError}</p>
+                    </div>
+                  )}
+                  {issuedTrustlines.length > 0 ? (
+                    <ul className="balance-list">
+                      {issuedTrustlines.map((entry) => (
+                        <li key={entry.key} className="balance-row">
+                          <div>
+                            <strong>{entry.assetCode}</strong>
+                            <span className="muted balance-row__issuer">
+                              {shortenAddress(entry.holder)} · {entry.balance}
+                            </span>
+                          </div>
+                          <div className="balance-row__actions">
+                            <span className="muted">
+                              {entry.isAuthorized === null
+                                ? "status unknown"
+                                : entry.isAuthorized
+                                  ? "authorized"
+                                  : "not authorized"}
+                            </span>
+                            <button
+                              className="btn btn--secondary btn--sm"
+                              type="button"
+                              onClick={() => handleAllowTrust(entry, true)}
+                              disabled={loading === `allow-${entry.key}`}
+                            >
+                              Authorize
+                            </button>
+                            <button
+                              className="btn btn--secondary btn--sm"
+                              type="button"
+                              onClick={() => handleAllowTrust(entry, false)}
+                              disabled={loading === `allow-${entry.key}`}
+                            >
+                              Revoke
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    !issuedTrustlinesError && (
+                      <p className="muted">
+                        No accounts hold an asset issued by this address.
+                      </p>
+                    )
+                  )}
+                </>
+              )}
               <h2>Issuer stellar.toml</h2>
               <p className="muted">
                 An issuer account is looked up for the home domain it publishes, then that
@@ -7707,6 +7438,41 @@ export default function App() {
                     <p className="muted">No CURRENCIES rows are published.</p>
                   )}
                 </>
+              )}
+            </div>
+          )}
+
+          {activeTab === "Pending" && (
+            <div className="section">
+              <div className="section__row">
+                <h2>Pending transactions</h2>
+                <button
+                  className="btn btn--secondary"
+                  type="button"
+                  onClick={refreshPending}
+                  disabled={!publicKey}
+                >
+                  Refresh
+                </button>
+              </div>
+              {!publicKey ? (
+                <p className="muted">Connect Freighter to read the pending transaction queue.</p>
+              ) : pendingError ? (
+                <div className="info-box info-box--warning" role="alert">
+                  <span className="eyebrow">Pending queue</span>
+                  <p className="muted">{pendingError}</p>
+                </div>
+              ) : pendingTransactions.length ? (
+                <ul className="balance-list">
+                  {pendingTransactions.map((tx) => (
+                    <li key={tx.hash} className="balance-row">
+                      <code>{tx.hash}</code>
+                      <span className="muted">Fee {tx.fee || "—"} · {tx.status}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">No pending transactions.</p>
               )}
             </div>
           )}
@@ -8222,50 +7988,6 @@ function TransactionDetails({ transaction }) {
 
 function tabSlug(tab) {
   return tab.toLowerCase().replace(/\s+/g, "-");
-}
-
-/**
- * Issue #512: a payment the stream already prepended stays at the top when a
- * manual refresh re-reads it, so the paged rows drop any id the stream showed.
- */
-function mergeStreamedPayments(streamed, paged) {
-  const streamedIds = new Set(streamed.map((tx) => tx.id));
-  return [...streamed, ...paged.filter((tx) => !streamedIds.has(tx.id))];
-}
-
-const STREAM_CLOSED_LINES = {
-  disconnect: "Payments stream closed: the wallet was disconnected.",
-  "network-change": "Payments stream closed: the network changed.",
-  "tab-hidden": "Payments stream closed: this tab was left.",
-};
-
-/** Issue #512: what the history tab says about its own stream. */
-function streamStatusLabel(state) {
-  if (!state) return "New payments appear at the top of this list as they arrive.";
-  if (state.failure) return state.failure;
-  if (state.status === "open") return "Streaming new payments into the top of the list.";
-  if (state.status === "closed") {
-    return STREAM_CLOSED_LINES[state.reason] ?? "Payments stream closed.";
-  }
-  return "Payments stream not running.";
-}
-
-function describeComposeOperation(operation) {
-  if (operation.type === "payment") {
-    const asset = operation.asset?.isNative
-      ? "XLM"
-      : `${operation.asset?.code}:${shortenAddress(operation.asset?.issuer)}`;
-    return `Payment · ${operation.amount} ${asset} to ${shortenAddress(
-      operation.destination
-    )}`;
-  }
-
-  if (operation.type === "changeTrust") {
-    return `Change trust · ${operation.code} · limit ${operation.limit}`;
-  }
-
-  const value = operation.value ? ` = ${operation.value}` : " (delete)";
-  return `Manage data · ${operation.name}${value}`;
 }
 
 function formatCreatedAt(value) {
