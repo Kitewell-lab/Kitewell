@@ -3,6 +3,15 @@ dist
 dist-ssr
 *.local
 target
+frontend/coverage
+backend/coverage
+coverage/*
+!coverage/baseline.json
+
+# Local environment files (created from .env.example by the bootstrap script)
+.env
+backend/.env
+frontend/.env
 backend/sponsor.sqlite*
 
 # Editor directories and files

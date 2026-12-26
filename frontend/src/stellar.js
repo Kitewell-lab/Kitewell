@@ -2,6 +2,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { fetchAccountViaApi, fetchPaymentsViaApi } from "./api";
 import { getActiveNetworkId } from "./network";
+import { capabilities } from "./capabilities";
 import { normaliseTxHash } from "./txStatusWatch";
 import { mapTransactionFee, mapTransactionSources } from "./historyFee";
 import { rowsToCsv } from "./csvExport";
@@ -10,11 +11,23 @@ import {
   isFriendbotAvailable,
   getNetworkById,
 } from "./network";
-import { formatStroops, parseXlmToStroops } from "./accountReserve";
+import {
+  DEFAULT_BASE_RESERVE_STROOPS,
+  formatStroops,
+  parseXlmToStroops,
+} from "./accountReserve";
 import { paymentMemoFields } from "./paymentMemo";
 import { ORDER_BOOK_LEVELS, orderBookView } from "./orderBook";
-import { mapOutgoingSponsorships } from "./outgoingSponsorships";
-
+import {
+  groupOutgoingSponsorships,
+  mapOutgoingSponsorships,
+} from "./outgoingSponsorships";
+import {
+  describePredicate,
+  evaluatePredicate,
+  predicateFromHorizonJson,
+  predicateTreeLines,
+} from "./claimPredicate";
 /** Shown in the lab panel when Horizon asks the client to slow down. */
 export const HORIZON_SLOWDOWN_MESSAGE =
   "The network asked the lab to slow down.";
@@ -233,9 +246,12 @@ export async function getAccountMergeBlockers(publicKey) {
 
   let account;
   if (backendIsUsable()) {
+    const network = getActiveNetworkId();
     try {
-      account = await fetchAccountViaApi(publicKey, getActiveNetworkId());
-    } catch {
+      account = await fetchAccountViaApi(publicKey, network);
+      if (getActiveNetworkId() !== network) throw new Error("Network changed while reading the account.");
+    } catch (error) {
+      if (getActiveNetworkId() === network) capabilities.recordFailure(error);
       account = await getServer().loadAccount(publicKey);
     }
   } else {
@@ -316,6 +332,21 @@ export function mapAccountAuthConfig(account = {}) {
     authRevocable: Boolean(flags.auth_revocable ?? flags.authRevocable),
     authImmutable: Boolean(flags.auth_immutable ?? flags.authImmutable),
     homeDomain: account.home_domain ?? account.homeDomain ?? "",
+    ...(typeof (flags.clawback_enabled ?? flags.clawbackEnabled) === "boolean"
+      ? {
+          clawbackEnabled: Boolean(
+            flags.clawback_enabled ?? flags.clawbackEnabled
+          ),
+        }
+      : {}),
+    ...(account.subentry_count != null &&
+    Number.isInteger(Number(account.subentry_count))
+      ? { subentryCount: Number(account.subentry_count) }
+      : {}),
+    ...(account.thresholds?.master_weight != null &&
+    Number.isInteger(Number(account.thresholds.master_weight))
+      ? { masterWeight: Number(account.thresholds.master_weight) }
+      : {}),
   };
 }
 
@@ -410,10 +441,80 @@ export function buildSetOptionsBody({
  * `assetCode` is omitted the issuer's asset codes are discovered from that
  * stats endpoint, then each code is resolved through accounts-for-asset.
  */
-export async function getIssuedAssetTrustlines(publicKey, assetCode) {
+export async function getIssuedAssetTrustlines(
+  publicKey,
+  assetCode,
+  { signal, onProgress } = {}
+) {
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
     throw new Error("Connect a valid Freighter address first.");
   }
+
+  const rows = [];
+  const mapHolder = (account, code) => {
+    const holder = account.account_id ?? account.id;
+    const balance = (account.balances || []).find(
+      (entry) =>
+        entry.asset_code === code && entry.asset_issuer === publicKey
+    );
+    return {
+      key: `${code}:${holder}`,
+      assetCode: code,
+      assetIssuer: publicKey,
+      holder,
+      balance: balance?.balance ?? "0",
+      limit: balance?.limit ?? null,
+      isAuthorized:
+        typeof balance?.is_authorized === "boolean"
+          ? balance.is_authorized
+          : null,
+      ...(typeof balance?.is_authorized_to_maintain_liabilities === "boolean"
+        ? {
+            isAuthorizedToMaintainLiabilities:
+              balance.is_authorized_to_maintain_liabilities,
+          }
+        : {}),
+      ...(typeof balance?.is_clawback_enabled === "boolean"
+        ? { isClawbackEnabled: balance.is_clawback_enabled }
+        : {}),
+      ...(balance?.selling_liabilities !== undefined
+        ? { sellingLiabilities: balance.selling_liabilities }
+        : {}),
+      ...(balance?.buying_liabilities !== undefined
+        ? { buyingLiabilities: balance.buying_liabilities }
+        : {}),
+      ...(balance?.sponsor !== undefined ? { sponsor: balance.sponsor } : {}),
+    };
+  };
+  const readAllPages = async (builder, code, onPage) => {
+    if (signal?.aborted) {
+      throw new DOMException("Holder loading was cancelled.", "AbortError");
+    }
+    let page = await builder.limit(200).call();
+    const records = [];
+    let pageNumber = 0;
+    while (page) {
+      if (signal?.aborted) {
+        throw new DOMException("Holder loading was cancelled.", "AbortError");
+      }
+      const currentRecords = page.records || [];
+      records.push(...currentRecords);
+      pageNumber += 1;
+      const progress = {
+        assetCode: code,
+        page: pageNumber,
+        loaded: records.length,
+      };
+      onPage?.(currentRecords, progress);
+      if (!onPage) onProgress?.(progress);
+      if (signal?.aborted) {
+        throw new DOMException("Holder loading was cancelled.", "AbortError");
+      }
+      if (typeof page.next !== "function" || currentRecords.length === 0) break;
+      page = await page.next();
+    }
+    return records;
+  };
 
   let codes;
   if (assetCode !== undefined && assetCode !== null) {
@@ -425,45 +526,28 @@ export async function getIssuedAssetTrustlines(publicKey, assetCode) {
     }
     codes = [normalized];
   } else {
-    const response = await getServer()
-      .assets()
-      .forIssuer(publicKey)
-      .limit(200)
-      .call();
+    const records = await readAllPages(
+      getServer().assets().forIssuer(publicKey),
+      null
+    );
     codes = [
-      ...new Set((response.records || []).map((record) => record.asset_code)),
+      ...new Set(records.map((record) => record.asset_code)),
     ];
   }
 
-  const rows = [];
   for (const code of codes) {
-    const asset = new StellarSdk.Asset(code, publicKey);
-    const response = await getServer()
-      .accounts()
-      .forAsset(asset)
-      .limit(200)
-      .call();
-
-    for (const account of response.records || []) {
-      const holder = account.account_id ?? account.id;
-      const balance = (account.balances || []).find(
-        (entry) =>
-          entry.asset_code === code && entry.asset_issuer === publicKey
-      );
-
-      rows.push({
-        key: `${code}:${holder}`,
-        assetCode: code,
-        assetIssuer: publicKey,
-        holder,
-        balance: balance?.balance ?? "0",
-        limit: balance?.limit ?? null,
-        isAuthorized:
-          typeof balance?.is_authorized === "boolean"
-            ? balance.is_authorized
-            : null,
-      });
+    if (signal?.aborted) {
+      throw new DOMException("Holder loading was cancelled.", "AbortError");
     }
+    const asset = new StellarSdk.Asset(code, publicKey);
+    await readAllPages(
+      getServer().accounts().forAsset(asset),
+      code,
+      (accounts, progress) => {
+        rows.push(...accounts.map((account) => mapHolder(account, code)));
+        onProgress?.({ ...progress, rows: [...rows] });
+      }
+    );
   }
 
   return rows;
@@ -692,6 +776,7 @@ function mapClaimableBalance(record, publicKey) {
     clawbackEnabled: Boolean(record.asset && issuer && record.flags?.auth_clawback_enabled),
     claimants: record.claimants || [],
     createdAt: record.last_modified_time || null,
+    sponsor: record.sponsor || null,
   };
 }
 
@@ -735,10 +820,14 @@ export async function getSponsoredClaimableBalances(publicKey) {
 /** Prefer the Kitewell backend on Testnet; otherwise read Horizon directly. */
 export async function getAccountBalances(publicKey, options = {}) {
   if (backendIsUsable()) {
+    const network = getActiveNetworkId();
     try {
-      const data = await fetchAccountViaApi(publicKey, getActiveNetworkId());
+      const data = await fetchAccountViaApi(publicKey, network);
+      // A network switch while the request was in flight makes this answer stale.
+      if (getActiveNetworkId() !== network) throw new Error("Network changed while reading balances.");
       return data.balances;
-    } catch {
+    } catch (error) {
+      if (getActiveNetworkId() === network) capabilities.recordFailure(error);
       /* fall back to direct Horizon */
     }
   }
@@ -798,9 +887,13 @@ export async function getSponsoredTrustlines(publicKey, options = {}) {
 
 export async function getAccountDetails(publicKey, options = {}) {
   if (backendIsUsable()) {
+    const network = getActiveNetworkId();
     try {
-      return await fetchAccountViaApi(publicKey, getActiveNetworkId());
-    } catch {
+      const details = await fetchAccountViaApi(publicKey, network);
+      if (getActiveNetworkId() !== network) throw new Error("Network changed while reading account details.");
+      return details;
+    } catch (error) {
+      if (getActiveNetworkId() === network) capabilities.recordFailure(error);
       /* fall back to direct Horizon */
     }
   }
@@ -849,56 +942,71 @@ function offerAssetDescriptor(asset) {
 }
 
 /**
- * Classify a claim predicate for display.
+ * Classify a claim predicate for display, on the full predicate
+ * evaluator (#776): every grammar node (unconditional, absolute and
+ * relative time, not/and/or) is understood; `unknown` remains only for
+ * malformed input, or a relative predicate whose balance creation time
+ * is not known. An unreadable predicate must never be offered a claim
+ * button.
  *
- * Returns `claimable` when the predicate can be satisfied now, `not-yet` when
- * it is gated behind a future absolute time (with `opensAt` set to that ISO
- * time), and `unknown` for any predicate this lab cannot read. An unreadable
- * predicate must never be offered a claim button.
- *
- * @param {object|null|undefined} predicate Horizon claim predicate.
+ * @param {object|null|undefined} predicate Horizon claim predicate JSON,
+ *   or a claimPredicate model node.
  * @param {number} [nowMs] Current time in ms (injectable for tests).
- * @returns {{ status: "claimable"|"not-yet"|"unknown", opensAt: string|null }}
+ * @param {number|string|null} [createdAtSec] Balance creation ledger
+ *   time in unix seconds, needed for relative predicates.
+ * @returns {{ status: "claimable"|"not-yet"|"expired"|"unknown",
+ *   opensAt: string|null, closesAt: string|null,
+ *   description: string|null, tree: string[] }}
  */
-export function classifyClaimPredicate(predicate, nowMs = Date.now()) {
-  if (!predicate || typeof predicate !== "object") {
-    return { status: "unknown", opensAt: null };
+export function classifyClaimPredicate(predicate, nowMs = Date.now(), createdAtSec = null) {
+  const model =
+    predicate && typeof predicate === "object" && "type" in predicate
+      ? predicate
+      : predicateFromHorizonJson(predicate);
+  if (!model) {
+    return { status: "unknown", opensAt: null, closesAt: null, description: null, tree: [] };
   }
+  let description;
+  let tree;
+  try {
+    description = describePredicate(model);
+    tree = predicateTreeLines(model);
+  } catch {
+    return { status: "unknown", opensAt: null, closesAt: null, description: null, tree: [] };
+  }
+  const result = evaluatePredicate(model, Math.floor(nowMs / 1000), createdAtSec);
+  if (result.status === "unknown") {
+    return { status: "unknown", opensAt: null, closesAt: null, description, tree };
+  }
+  if (result.status === "never") {
+    return { status: "expired", opensAt: null, closesAt: result.until, description, tree };
+  }
+  if (result.claimableNow) {
+    return { status: "claimable", opensAt: null, closesAt: result.until, description, tree };
+  }
+  return { status: "not-yet", opensAt: result.from, closesAt: result.until, description, tree };
+}
 
-  if (predicate.unconditional === true) {
-    return { status: "claimable", opensAt: null };
-  }
-  // not-before: { not: { abs_before: ISO } } opens once that time passes.
-  if (
-    predicate.not &&
-    typeof predicate.not === "object" &&
-    predicate.not.abs_before
-  ) {
-    const opensMs = Date.parse(predicate.not.abs_before);
-    if (Number.isNaN(opensMs)) return { status: "unknown", opensAt: null };
-    return opensMs <= nowMs
-      ? { status: "claimable", opensAt: null }
-      : { status: "not-yet", opensAt: new Date(opensMs).toISOString() };
-  }
-
-  // before-absolute: { abs_before: ISO } claimable only until that time.
-  if (predicate.abs_before) {
-    const closesMs = Date.parse(predicate.abs_before);
-    if (Number.isNaN(closesMs)) return { status: "unknown", opensAt: null };
-    return closesMs > nowMs
-      ? { status: "claimable", opensAt: null }
-      : { status: "unknown", opensAt: null };
-  }
-
-  return { status: "unknown", opensAt: null };
+/** Creation ledger time (unix seconds) for a Horizon balance record. */
+export function claimableCreatedAtSec(balance) {
+  const raw = balance?.createdAt ?? balance?.last_modified_time ?? null;
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? null : Math.floor(ms / 1000);
 }
 
 /** Resolve the connected account's claimant predicate status for a balance. */
 export function claimStatusForAccount(balance, publicKey, nowMs = Date.now()) {
   const claimants = Array.isArray(balance?.claimants) ? balance.claimants : [];
   const claimant = claimants.find((entry) => entry?.destination === publicKey);
-  if (!claimant) return { status: "unknown", opensAt: null };
-  return classifyClaimPredicate(claimant.predicate, nowMs);
+  if (!claimant) {
+    return { status: "unknown", opensAt: null, closesAt: null, description: null, tree: [] };
+  }
+  return classifyClaimPredicate(
+    claimant.predicate,
+    nowMs,
+    claimableCreatedAtSec(balance)
+  );
 }
 
 export async function getClaimableBalancesForClaimant(publicKey) {
@@ -914,7 +1022,8 @@ export async function getClaimableBalancesForClaimant(publicKey) {
     .call();
 
   return (page.records || []).map((balance) => {
-    const { status, opensAt } = claimStatusForAccount(balance, publicKey);
+    const { status, opensAt, closesAt, description, tree } =
+      claimStatusForAccount(balance, publicKey);
     return {
       id: balance.id,
       asset:
@@ -928,6 +1037,10 @@ export async function getClaimableBalancesForClaimant(publicKey) {
       sponsor: balance.sponsor || null,
       claimStatus: status,
       claimOpensAt: opensAt,
+      claimClosesAt: closesAt,
+      predicateDescription: description,
+      predicateTree: tree,
+      createdAt: balance.last_modified_time || null,
     };
   });
 }
@@ -1095,13 +1208,44 @@ export function buildManageSellOffer({
 /**
  * Load the reserves this account is sponsoring for other accounts and
  * entries. Horizon indexes the operation history, so the read stays a plain
- * read-only pagination; the mapper turns each sponsoring transaction into one
- * row and drops sponsorships this account received from someone else.
+ * read-only pagination; the mapper groups sponsoring transactions by
+ * sponsored account with locked reserve totals and drops sponsorships this
+ * account received from someone else.
  *
  * @param {string} publicKey connected account (G…)
- * @returns {Promise<Array<{ sponsoredAccount: string, entryType: string }>>}
+ * @param {{ baseReserveInStroops?: string|number }} [options]
+ * @returns {Promise<Array<{ sponsoredAccount: string, entries: Array<object>,
+ *   entryCount: number, lockedReserveInStroops: string,
+ *   lockedReserveXlm: string }>>}
  */
-export async function getOutgoingSponsorships(publicKey) {
+export async function getOutgoingSponsorships(publicKey, options = {}) {
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+
+  const page = await getServer()
+    .operations()
+    .forAccount(publicKey)
+    .order("desc")
+    .limit(200)
+    .call();
+
+  let baseReserveInStroops = options.baseReserveInStroops;
+  if (baseReserveInStroops === undefined || baseReserveInStroops === null) {
+    try {
+      baseReserveInStroops = await getLatestBaseReserve();
+    } catch {
+      baseReserveInStroops = DEFAULT_BASE_RESERVE_STROOPS;
+    }
+  }
+
+  return groupOutgoingSponsorships(page.records || [], publicKey, {
+    baseReserveInStroops,
+  });
+}
+
+/** Flat outgoing sponsorship rows for callers that do not need grouping. */
+export async function getOutgoingSponsorshipRows(publicKey) {
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
     throw new Error("Connect a valid Freighter address first.");
   }
@@ -1152,8 +1296,123 @@ export async function getClaimableBalances(publicKey) {
       amount: balance.amount,
       claimants: balance.claimants || [],
       sponsor: balance.sponsor || null,
+      createdAt: balance.last_modified_time || null,
     };
   });
+}
+
+/**
+ * Load recent account effects on demand (#775 fallback when no stream
+ * is running; #770's shared stream manager will replace the source).
+ */
+export async function getAccountEffects(publicKey, limit = 100) {
+  const page = await getServer()
+    .effects()
+    .forAccount(publicKey)
+    .limit(limit)
+    .order("desc")
+    .call();
+  return page.records || [];
+}
+
+/**
+ * Stream account effects. Returns a close function. This is the
+ * self-contained source until #770's shared Horizon stream manager
+ * lands; callers consume the same effect records either way.
+ */
+export function streamAccountEffects(publicKey, onEffect, onError) {
+  const close = getServer()
+    .effects()
+    .forAccount(publicKey)
+    .cursor("now")
+    .stream({
+      // Effect records carry no transaction hash; read it from the operation
+      // so alerts can tell the account's own transactions apart.
+      onmessage: (effect) => {
+        if (effect?.transaction_hash || typeof effect?.operation !== "function") {
+          onEffect(effect);
+          return;
+        }
+        effect
+          .operation()
+          .then(
+            (operation) => onEffect({ ...effect, transaction_hash: operation?.transaction_hash ?? null }),
+            () => onEffect(effect)
+          );
+      },
+      onerror: (error) => onError?.(error),
+    });
+  return typeof close === "function" ? close : () => {};
+}
+
+/** Load a Horizon account record (batch destination pre-checks, #778). */
+export async function loadHorizonAccount(publicKey) {
+  return getServer().loadAccount(publicKey);
+}
+
+/**
+ * Whether a submitted transaction was applied. A transaction Horizon does not
+ * know yet can still apply until its time bound passes, so a 404 means
+ * "not-applied" only after `maxTime` (Unix seconds) plus a margin for clock
+ * drift; without a known `maxTime` it stays "unknown".
+ */
+export async function checkTransactionApplied(hash, { maxTime = null, nowSec } = {}) {
+  try {
+    const record = await getServer().transactions().transaction(hash).call();
+    return record?.successful === false ? "not-applied" : "applied";
+  } catch (error) {
+    if (error?.response?.status === 404 || error?.name === "NotFoundError") {
+      const bound = Number(maxTime);
+      const now = nowSec ?? Math.floor(Date.now() / 1000);
+      return Number.isFinite(bound) && bound > 0 && now > bound + 60 ? "not-applied" : "unknown";
+    }
+    return "unknown";
+  }
+}
+
+/** Fetch one claimable balance by id; null when Horizon has no record. */
+export async function getClaimableBalanceById(balanceId) {
+  try {
+    const record = await getServer()
+      .claimableBalances()
+      .claimableBalance(balanceId)
+      .call();
+    return record
+      ? {
+          id: record.id,
+          amount: record.amount,
+          asset: record.asset === "native" ? "XLM" : record.asset,
+          code: record.asset_code || "XLM",
+          issuer: record.asset_issuer || null,
+          claimants: record.claimants || [],
+          sponsor: record.sponsor || null,
+          createdAt: record.last_modified_time || null,
+        }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Operation history touching a claimable balance (claim/clawback evidence). */
+export async function getClaimableBalanceHistory(balanceId) {
+  try {
+    const page = await getServer()
+      .operations()
+      .forClaimableBalance(balanceId)
+      .limit(200)
+      .order("desc")
+      .call();
+    return (page.records || []).map((op) => ({
+      type: op.type,
+      source_account: op.source_account,
+      transaction_hash: op.transaction_hash,
+      balance_id: op.balance_id || balanceId,
+      created_at: op.created_at,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export const listClaimableBalances = getClaimableBalances;
@@ -1481,13 +1740,16 @@ export async function getAccountAssetBalance(
 }
 
 export async function getTransactions(publicKey, limit = 15, cursor, options = {}) {
-  if (backendIsUsable()) {
+  if (backendIsUsable("payments")) {
+    const network = getActiveNetworkId();
     try {
-      const network = getActiveNetworkId();
-      return options.signal
+      const page = options.signal
         ? await fetchPaymentsViaApi(publicKey, limit, cursor, options)
         : await fetchPaymentsViaApi(publicKey, limit, cursor, network);
-    } catch {
+      if (getActiveNetworkId() !== network) throw new Error("Network changed while reading payments.");
+      return page;
+    } catch (error) {
+      if (getActiveNetworkId() === network) capabilities.recordFailure(error);
       /* fall back to direct Horizon */
     }
   }
@@ -1938,6 +2200,19 @@ export {
   summarizeEnvelopeSignatures,
 } from "./multisigEnvelope";
 
+export {
+  MEMO_REQUIRED_DATA_KEY,
+  MEMO_REQUIRED_VALUE,
+  MEMO_REQUIRED_BASE64,
+  MEMO_REQUIRED_CACHE_TTL_MS,
+  MemoRequiredError,
+  checkMemoRequired,
+  clearMemoRequiredCache,
+  hasTransactionMemo,
+  isMemoRequiredDataValue,
+  resolveCheckableDestination,
+} from "./memoRequired";
+
 function getServer() {
   return new StellarSdk.Horizon.Server(getActiveNetwork().horizonUrl);
 }
@@ -2074,11 +2349,13 @@ export async function resolveFederationAddress(destination) {
 }
 
 export const resolvePaymentDestination = resolveFederationAddress;
-/** The Kitewell backend is configured for Testnet, so skip it elsewhere. */
-function backendIsUsable() {
-  // The backend serves payments and account details for every network we
-  // support, including TESTNET and FUTURENET.
-  return true;
+/**
+ * Whether the recorded backend capability state allows a backend read for
+ * `feature` on the active network (#831). Before the first probe this is
+ * optimistic; after a probe the recorded routes and network decide.
+ */
+function backendIsUsable(feature = "account") {
+  return capabilities.can(feature, { networkId: getActiveNetworkId() });
 }
 
 export function explorerAccountUrl(publicKey) {
@@ -2099,7 +2376,8 @@ export function explorerTxUrl(hash) {
  * Read Horizon's `/fee_stats` and expose the last ledger's charged-fee mode and
  * the p10/p99 percentiles used by the fee selector.
  *
- * @returns {Promise<{mode: string, p10: string, p99: string, lastLedger: string|null}>}
+ * @returns {Promise<{mode: string, p10: string, p99: string,
+ *   baseFee: string, lastLedger: string|null}>}
  */
 export async function getFeeStats() {
   const stats = await getServer().feeStats();
@@ -2112,6 +2390,7 @@ export async function getFeeStats() {
     mode: String(charged.mode ?? fallback),
     p10: String(charged.p10 ?? fallback),
     p99: String(charged.p99 ?? fallback),
+    baseFee: fallback,
     lastLedger: stats?.last_ledger ? String(stats.last_ledger) : null,
   };
 }
