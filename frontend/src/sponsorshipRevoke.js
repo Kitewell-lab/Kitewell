@@ -14,6 +14,7 @@ import {
   reserveUnitsForEntry,
 } from "./accountReserve";
 import { getLatestBaseReserve } from "./stellar";
+import { submitClassicTransaction as submitWithRecovery } from "./submitRecovery";
 
 /**
  * Ending a sponsorship is a separate transaction, and the lab had no form for
@@ -583,7 +584,12 @@ export async function reclaimAccountSponsorshipsWithFreighter(
       signed,
       accountId: sponsor,
       networkId,
-      submit: (envelope) => horizon.submitTransaction(envelope),
+      submit: (envelope) =>
+        submitWithRecovery(envelope, {
+          submit: (tx) => horizon.submitTransaction(tx),
+          loadTransaction: (hash) => horizon.transactions().transaction(hash).call(),
+          networkPassphrase: passphrase || network.passphrase,
+        }),
     });
 
     const results = plan.entries.map((entry) =>
@@ -677,7 +683,12 @@ export async function endSponsorshipWithFreighter(
     signed,
     accountId: sponsor,
     networkId,
-    submit: (envelope) => horizon.submitTransaction(envelope),
+    submit: (envelope) =>
+      submitWithRecovery(envelope, {
+        submit: (tx) => horizon.submitTransaction(tx),
+        loadTransaction: (hash) => horizon.transactions().transaction(hash).call(),
+        networkPassphrase: passphrase || network.passphrase,
+      }),
   });
 
   return {

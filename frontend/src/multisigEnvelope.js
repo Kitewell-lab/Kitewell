@@ -339,7 +339,17 @@ export async function submitMultisigEnvelope(envelopeXdr) {
     signed,
     accountId: signed.source,
     networkId: lab.id,
-    submit: (envelope) => getServer().submitTransaction(envelope),
+    submit: async (envelope) => {
+      const server = getServer();
+      // Imported on demand: a static import here folds this module's shared
+      // chunk into the entry chunk and breaks the bundle budget.
+      const { submitClassicTransaction: submitWithRecovery } = await import("./submitRecovery");
+      return submitWithRecovery(envelope, {
+        submit: (tx) => server.submitTransaction(tx),
+        loadTransaction: (hash) => server.transactions().transaction(hash).call(),
+        networkPassphrase: lab.passphrase,
+      });
+    },
   });
 }
 
