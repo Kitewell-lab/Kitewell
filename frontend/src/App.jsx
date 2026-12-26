@@ -374,6 +374,7 @@ const HOLDERS_PER_PAGE = 100;
 const ComposePanel = lazy(() => import("./ComposePanel"));
 const TransactionHashLookup = lazy(() => import("./TransactionHashLookup"));
 const MultisigCosignPanel = lazy(() => import("./MultisigCosignPanel"));
+const SignerPlanPanel = lazy(() => import("./SignerPlanPanel"));
 const LabAdminPanel = lazy(() => import("./LabAdminPanel"));
 const LabContractState = lazy(() => import("./LabContractState"));
 const AccountPortfolio = lazy(() => import("./AccountPortfolio"));
@@ -11717,10 +11718,21 @@ export default function App() {
                 <div className="section__row">
                   <h2>Signer weights & thresholds</h2>
                   <p className="muted">
-                    Manage account thresholds and signer weights. Weights are 0–255.
-                    A weight of 0 removes a signer.
+                    Plan signer, master-weight and threshold changes as one change. It is
+                    checked before signing, ordered safely, and can pre-authorise a recovery.
+                    Weights are 0–255; a weight of 0 removes a signer.
                   </p>
                 </div>
+                <PanelBoundary name="Signer plan" networkId={networkId}>
+                  <SignerPlanPanel
+                    publicKey={publicKey}
+                    accountDetails={accountDetails}
+                    baseReserveInStroops={baseReserveInStroops}
+                    networkPassphrase={activeNetwork.passphrase}
+                    onToast={showToast}
+                    onApplied={refreshAccountDetails}
+                  />
+                </PanelBoundary>
                 {accountDetails ? (
                   <div className="metadata-grid">
                     <div>
