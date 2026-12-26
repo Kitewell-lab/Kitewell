@@ -10,8 +10,8 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^16.0.1",
+    "@stellar/stellar-sdk": "^17.5.0",
     "cors": "^2.8.5",
-    "express": "^5.1.0"
+    "express": "^5.3.0"
   }
 }
