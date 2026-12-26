@@ -1,6 +1,7 @@
 import { getActiveNetworkId } from "./network";
 import { requireApiBase } from "./config";
 import { getBackendToken } from "./backendSessionStore";
+import { createTraceparent, rememberTraceId } from "./tracing";
 
 /** Fetch a Kitewell backend URL, attaching the in-memory bearer token when present. */
 async function backendFetch(url, options) {
@@ -25,6 +26,34 @@ export function backendErrorMessage(body, fallback) {
  * `networkOrOptions` accepts either a network id string or an options object
  * whose `network` property carries the network id.
  */
+
+/** Add a fresh W3C traceparent header to a backend call and remember the
+ * trace id: the server echoes its own traceparent, or we keep ours. */
+export async function tracedFetch(url, options = {}) {
+  const trace = createTraceparent();
+  const headers = { ...(options.headers || {}), traceparent: trace.header };
+  // Through backendFetch, so the bearer token is still attached.
+  const res = await backendFetch(url, { ...options, headers });
+  let traceId = trace.traceId;
+  try {
+    const serverTraceId = rememberTraceId(res?.headers?.get?.("traceparent"));
+    if (serverTraceId) traceId = serverTraceId;
+  } catch {
+    /* a response without headers still carries the client trace id */
+  }
+  return { res, traceId };
+}
+
+function withTrace(error, traceId) {
+  try {
+    error.traceId = traceId;
+  } catch {
+    /* frozen error objects keep their message only */
+  }
+  return error;
+}
+
+
 export function networkParam(networkOrOptions) {
   if (networkOrOptions == null) return null;
   if (typeof networkOrOptions === "object" && !Array.isArray(networkOrOptions)) {
@@ -43,8 +72,8 @@ export function networkParam(networkOrOptions) {
 /** Network configuration for `network`, or for the server's own when omitted. */
 export async function fetchNetworkInfo(network) {
   const query = network ? `?${new URLSearchParams({ network })}` : "";
-  const res = await backendFetch(`${requireApiBase()}/api/network${query}`);
-  if (!res.ok) throw new Error("Backend network endpoint failed");
+  const { res, traceId } = await tracedFetch(`${requireApiBase()}/api/network${query}`);
+  if (!res.ok) throw withTrace(new Error("Backend network endpoint failed"), traceId);
   const data = await res.json();
   if (data && typeof data === "object") data.arrivedAt = Date.now();
   return data;
@@ -53,19 +82,23 @@ export async function fetchNetworkInfo(network) {
 /** Read the configured registry and the viewer's nickname from the backend. */
 export async function fetchRegistryViaApi(contractId, viewerAddress, network) {
   const query = new URLSearchParams({ network });
-  const res = await backendFetch(`${requireApiBase()}/api/registry?${query}`);
+  const registry = await tracedFetch(`${requireApiBase()}/api/registry?${query}`);
+  const res = registry.res;
   const state = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(backendErrorMessage(state, "Registry fetch failed"));
-  if (state.contractId !== contractId) throw new Error("Backend serves another contract");
+  if (!res.ok) throw withTrace(new Error(backendErrorMessage(state, "Registry fetch failed")), registry.traceId);
+  if (state.contractId !== contractId) {
+    throw withTrace(new Error("Backend serves another contract"), registry.traceId);
+  }
 
   let builder = null;
   if (viewerAddress) {
-    const builderRes = await backendFetch(
+    const builderResult = await tracedFetch(
       `${requireApiBase()}/api/registry/builders/${encodeURIComponent(viewerAddress)}?${query}`
     );
+    const builderRes = builderResult.res;
     if (builderRes.status !== 404) {
       const row = await builderRes.json().catch(() => ({}));
-      if (!builderRes.ok) throw new Error(backendErrorMessage(row, "Builder fetch failed"));
+      if (!builderRes.ok) throw withTrace(new Error(backendErrorMessage(row, "Builder fetch failed")), builderResult.traceId);
       builder = row.name;
     }
   }
@@ -81,8 +114,8 @@ export async function fetchRegistryViaApi(contractId, viewerAddress, network) {
 }
 
 export async function fetchHealth() {
-  const res = await backendFetch(`${requireApiBase()}/health`);
-  if (!res.ok) throw new Error("Backend health check failed");
+  const { res, traceId } = await tracedFetch(`${requireApiBase()}/health`);
+  if (!res.ok) throw withTrace(new Error("Backend health check failed"), traceId);
   return res.json();
 }
 
@@ -128,11 +161,12 @@ export async function fetchAccountViaApi(publicKey, network, options = {}) {
 
   const url = `${requireApiBase()}/api/account/${publicKey}` +
     (params.toString() ? `?${params.toString()}` : "");
-  const res = options.signal
-    ? await backendFetch(url, { signal: options.signal })
-    : await backendFetch(url);
+  const { res, traceId } = await tracedFetch(
+    url,
+    options.signal ? { signal: options.signal } : {}
+  );
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(backendErrorMessage(data, "Account fetch failed"));
+  if (!res.ok) throw withTrace(new Error(backendErrorMessage(data, "Account fetch failed")), traceId);
   if (data && typeof data === "object") data.arrivedAt = Date.now();
   return data;
 }
@@ -275,11 +309,12 @@ export async function fetchPaymentsViaApi(publicKey, limit = 15, cursor, network
   if (network != null) params.set("network", network);
 
   const url = `${requireApiBase()}/api/payments/${publicKey}?${params.toString()}`;
-  const res = options.signal
-    ? await backendFetch(url, { signal: options.signal })
-    : await backendFetch(url);
+  const { res, traceId } = await tracedFetch(
+    url,
+    options.signal ? { signal: options.signal } : {}
+  );
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(backendErrorMessage(data, "Payments fetch failed"));
+  if (!res.ok) throw withTrace(new Error(backendErrorMessage(data, "Payments fetch failed")), traceId);
   return { records: data.records || [], nextCursor: data.nextCursor ?? null };
 }
 

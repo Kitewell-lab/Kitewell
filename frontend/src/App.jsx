@@ -136,6 +136,7 @@ import {
   downloadFailedSubmitLog,
 } from "./failedSubmitLog";
 import { copyToClipboardResult } from "./copyToClipboardResult";
+import { getCurrentTraceId } from "./tracing";
 import { TransactionSources } from "./TransactionSources";
 import { SponsorRefusalNotice } from "./SponsorRefusalNotice";
 import { OfferFillSummary } from "./OfferFillSummary";
@@ -983,9 +984,10 @@ export default function App() {
   const offerWatchTokenRef = useRef(0);
 
   const showToast = (message, type = "success", explorerUrl = null) => {
-    setToast({ message, type, explorerUrl });
+    const traceId = type === "error" ? getCurrentTraceId() : null;
+    setToast({ message, type, explorerUrl, traceId });
     announce(message, { politeness: type === "error" ? "assertive" : "polite" });
-    setTimeout(() => setToast(null), 4200);
+    setTimeout(() => setToast(null), traceId ? 15000 : 4200);
   };
 
   const beginHorizonRead = () => {
@@ -6363,6 +6365,18 @@ export default function App() {
             >
               View on explorer ↗
             </a>
+          )}
+          {toast.traceId && (
+            <span className="toast__trace">
+              Trace <code>{toast.traceId}</code>{" "}
+              <button
+                type="button"
+                className="toast__copy"
+                onClick={() => { void copyToClipboardResult(toast.traceId); }}
+              >
+                Copy trace id
+              </button>
+            </span>
           )}
         </div>
       )}

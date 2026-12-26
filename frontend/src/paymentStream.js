@@ -5,6 +5,7 @@ import { paymentMemoFields } from "./paymentMemo";
 import { requireApiBase } from "./config";
 import { capabilities } from "./capabilities";
 import { createStreamManager } from "./streamManager";
+import { createTraceparent } from "./tracing";
 
 /**
  * Stream payments for the connected account while the history tab is open.
@@ -75,6 +76,9 @@ export function gatewayPaymentsStreamUrl(publicKey, networkId, { cursor } = {}) 
   url.searchParams.set("network", networkId);
   url.searchParams.set("types", "payments");
   if (cursor) url.searchParams.set("cursor", cursor);
+  // Browser EventSource cannot send custom headers, so the W3C traceparent
+  // travels as a query parameter; the backend accepts it there for streams.
+  url.searchParams.set("traceparent", createTraceparent().header);
   return url.toString();
 }
 

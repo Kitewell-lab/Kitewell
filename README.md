@@ -146,6 +146,10 @@ with secrets redacted with `node backend/src/index.js --print-config`.
 | `AUTH_TOKEN_TTL_SEC` | `900` | No | Seconds an issued bearer token stays valid |
 | `AUDIT_OPERATORS` | `(unset)` | No | Comma-separated accounts allowed to read the audit log |
 | `AUDIT_RETENTION` | `10000` | No | Audit entries kept before pruning |
+| `TRACE_EXPORTER` | `noop` | No | Span exporter: `noop`, `console` or `otlp` |
+| `TRACE_SAMPLING_RATIO` | `1` | No | Fraction of root requests sampled, from 0 to 1; errors are always exported |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `(unset)` | No | OTLP/HTTP collector base URL or full `/v1/traces` endpoint |
+| `OTEL_SERVICE_NAME` | `kitewell-backend` | No | Service name reported on exported spans |
 
 ## Frontend configuration
 

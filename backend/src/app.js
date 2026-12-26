@@ -43,6 +43,12 @@ import {
   parseIncludeEvents,
   parseTimeValue,
 } from "./balanceHistory.js";
+import {
+  createTracer,
+  hostOf,
+  tracingMiddleware,
+  TRACEPARENT_HEADER,
+} from "./tracing.js";
 
 const ACCOUNT_BATCH_MAX = 20;
 
@@ -88,8 +94,18 @@ export function createApp({
   rateLimit: rateLimitOverrides,
   auth: authOverrides,
   transactions: transactionOptions,
+  tracer,
+  exporter,
+  samplingRatio,
 } = {}) {
   const cfg = config ?? loadConfigOrThrow(env);
+  const activeTracer =
+    tracer ??
+    createTracer({
+      exporter,
+      samplingRatio,
+      env,
+    });
   const {
     network: NETWORK,
     passphrase: NETWORK_PASSPHRASE,
@@ -123,6 +139,68 @@ export function createApp({
       }));
     }
     return rpcByNetwork.get(network);
+  }
+
+  /** Trace-aware Soroban RPC client for one request: every read is a short
+   * client span with the target host, operation, duration and outcome. */
+  function tracedRpcFor(req, network) {
+    const base = rpcFor(network);
+    const targetHost = hostOf(
+      networkConfigFor(network).sorobanRpcUrl,
+    );
+    const parent = req?.trace ?? null;
+    const wrap = (name, attributes, run) =>
+      parent
+        ? activeTracer.withSpan(parent, name, "CLIENT", attributes, run)
+        : run();
+    return {
+      simulateRead: (contractId, method, args) =>
+        wrap(
+          `soroban.rpc.simulateRead ${method}`,
+          {
+            "server.address": targetHost,
+            "rpc.system": "soroban",
+            "rpc.service": contractId,
+            "rpc.method": method,
+          },
+          () => base.simulateRead(contractId, method, args),
+        ),
+      getLedgerEntries: (...keys) =>
+        wrap(
+          "soroban.rpc.getLedgerEntries",
+          { "server.address": targetHost, "rpc.system": "soroban", "rpc.method": "getLedgerEntries" },
+          () => base.getLedgerEntries(...keys),
+        ),
+      getLatestLedger: () =>
+        wrap(
+          "soroban.rpc.getLatestLedger",
+          { "server.address": targetHost, "rpc.system": "soroban", "rpc.method": "getLatestLedger" },
+          () => base.getLatestLedger(),
+        ),
+      getEvents: (request) =>
+        wrap(
+          "soroban.rpc.getEvents",
+          { "server.address": targetHost, "rpc.system": "soroban", "rpc.method": "getEvents" },
+          () => base.getEvents(request),
+        ),
+    };
+  }
+
+  function horizonHostFor(network) {
+    return hostOf(networkConfigFor(network).horizonUrl);
+  }
+
+  function traceHorizon(req, name, network, operation, run) {
+    const parent = req?.trace ?? null;
+    const attributes = {
+      "server.address": horizonHostFor(network),
+      "http.method": "GET",
+      "horizon.operation": operation,
+      ...(req?.params?.address ? { "stellar.account": req.params.address } : {}),
+    };
+    return parent
+      ? activeTracer.withSpan(parent, name, "CLIENT", attributes, run)
+      : run();
   }
 
   function serverFor(network) {
@@ -270,6 +348,8 @@ export function createApp({
   const gateway = createStreamGateway({
     serverFor,
     limits: streamLimits,
+    tracer: activeTracer,
+    targetHostFor: horizonHostFor,
     invalidate(network, account) {
       const owner = accountKey(network, account);
       if (!cacheVersion.has(owner) && cacheVersion.size >= 5000) {
@@ -282,25 +362,9 @@ export function createApp({
   });
   app.locals.closeStreams = gateway.shutdown;
 
-  /** One JSON log line per request: method, path, status, ms */
-  function requestLogger(req, res, next) {
-    const start = process.hrtime.bigint();
-    res.on("finish", () => {
-      const ms =
-        Math.round((Number(process.hrtime.bigint() - start) / 1e6) * 10) / 10;
-      console.log(
-        JSON.stringify({
-          ts: new Date().toISOString(),
-          requestId: req.requestId ?? null,
-          method: req.method,
-          path: req.originalUrl,
-          status: res.statusCode,
-          ms,
-        }),
-      );
-    });
-    next();
-  }
+  /** Issue #861: W3C trace context + one trace-aware JSON log line per
+   * request, carrying the request id. Replaces the old inline requestLogger. */
+  const requestLogger = tracingMiddleware({ tracer: activeTracer });
 
   /** Token buckets per client and route group (own store per app) */
   const { maxEntries, ...rateLimitOptions } = rateLimitOptionsFromEnv(env);
@@ -312,7 +376,9 @@ export function createApp({
 
   app.disable("x-powered-by");
   app.use(securityHeaders);
-  app.use(cors({ origin: true }));
+  // Request headers are reflected from the preflight, so traceparent and the
+  // Authorization header are both allowed; only the exposed list is fixed.
+  app.use(cors({ origin: true, exposedHeaders: [TRACEPARENT_HEADER, "X-Request-Id"] }));
   app.use(express.json({ limit: "1mb" }));
   app.use(createRequestIdMiddleware({ logger: () => {} }));
   app.use(requestLogger);
@@ -595,7 +661,7 @@ export function createApp({
     let instance = { status: contractId ? "configured" : "not_deployed", wasmHash: null };
     if (contractId) {
       try {
-        instance = await readContractInstance(rpcFor(network.network), contractId);
+        instance = await readContractInstance(tracedRpcFor(req, network.network), contractId);
       } catch {
         // Keep network configuration available during RPC outages.
       }
@@ -635,7 +701,7 @@ export function createApp({
     if (!parsed) return;
     const network = registryRequest(applyNetworkOverrides(parsed.network), res);
     if (!network) return;
-    const client = rpcFor(network.network);
+    const client = tracedRpcFor(req, network.network);
     const { contractId } = network;
     try {
       const [labName, builderCount, paused, admin, pendingAdmin] = await Promise.all([
@@ -666,7 +732,7 @@ export function createApp({
     const network = registryRequest(applyNetworkOverrides(parsed.network), res);
     if (!network) return;
     const { start, limit } = parsed.query;
-    const client = rpcFor(network.network);
+    const client = tracedRpcFor(req, network.network);
     const { contractId } = network;
     try {
       // The contract itself enforces a 50-address cap. Count determines whether
@@ -694,7 +760,7 @@ export function createApp({
     if (!network) return;
     const { address } = parsed.params;
     try {
-      const name = readValue(await rpcFor(network.network)
+      const name = readValue(await tracedRpcFor(req, network.network)
         .simulateRead(network.contractId, "get_builder", [address]));
       if (name === null) return res.status(404).json({ error: "Builder not found" });
       res.json({ address, name });
@@ -715,7 +781,9 @@ export function createApp({
     if (hit) return res.json(hit);
 
     try {
-      const account = await serverFor(network.network).loadAccount(address);
+      const account = await traceHorizon(req, "horizon.loadAccount", network.network, "loadAccount", () =>
+        serverFor(network.network).loadAccount(address),
+      );
       const balances = mapBalances(account.balances);
 
       res.json(save(key, {
@@ -908,7 +976,9 @@ export function createApp({
       // Paging backwards from the caller's cursor; omit it for the first page.
       if (cursor) request = request.cursor(cursor);
 
-      const payments = await request.call();
+      const payments = await traceHorizon(req, "horizon.payments", network.network, "payments", () =>
+        request.call(),
+      );
 
       const records = payments.records
         .filter((p) => p.type === "payment")

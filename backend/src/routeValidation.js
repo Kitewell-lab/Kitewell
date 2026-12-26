@@ -65,6 +65,8 @@ export const ROUTE_SCHEMAS = Object.freeze([
       network: { type: "network" },
       types: { type: "streamTypes" },
       cursor: { type: "streamCursor" },
+      // EventSource cannot send headers; tracing.js parses the value strictly.
+      traceparent: { type: "string", minLength: 55, maxLength: 55 },
     },
   }),
 ]);
