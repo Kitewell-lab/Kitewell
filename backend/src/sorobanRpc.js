@@ -14,7 +14,7 @@ export function createSorobanRpcClient({ rpcUrl, passphrase, server } = {}) {
     )
       .addOperation(contract.call(method, ...args.map((arg) => {
         if (typeof arg === "number") return StellarSdk.nativeToScVal(arg, { type: "u32" });
-        if (StellarSdk.StrKey.isValidEd25519PublicKey(arg)) {
+        if (StellarSdk.StrKey.isValidEd25519PublicKey(arg) || StellarSdk.StrKey.isValidContract(arg)) {
           return StellarSdk.nativeToScVal(arg, { type: "address" });
         }
         throw new Error("Invalid contract read argument");
@@ -34,6 +34,8 @@ export function createSorobanRpcClient({ rpcUrl, passphrase, server } = {}) {
     getLedgerEntries: (...keys) => rpc.getLedgerEntries(...keys),
     getLatestLedger: () => rpc.getLatestLedger(),
     getEvents: (request) => rpc.getEvents(request),
+    sendTransaction: (transaction) => rpc.sendTransaction(transaction),
+    getTransaction: (hash) => rpc.getTransaction(hash),
   };
 }
 
@@ -47,10 +49,26 @@ export function contractInstanceKey(contractId) {
   );
 }
 
-/** Only the instance key determines contract status; builder entries may expire separately. */
-export async function contractStatus(client, contractId) {
+/** Hex hash of the Wasm an instance entry runs, or `null` when it cannot be read. */
+function instanceWasmHash(entry) {
+  try {
+    const executable = entry.val.contractData().val().instance().executable();
+    return Buffer.from(executable.wasmHash()).toString("hex");
+  } catch {
+    return null;
+  }
+}
+
+/** The instance's status and installed Wasm hash, from one ledger read. */
+export async function readContractInstance(client, contractId) {
   const response = await client.getLedgerEntries(contractInstanceKey(contractId));
-  if (response.entries?.length) return "configured";
+  const [entry] = response.entries ?? [];
+  if (entry) return { status: "configured", wasmHash: instanceWasmHash(entry) };
+  return { status: await missingInstanceStatus(client, contractId), wasmHash: null };
+}
+
+/** Only the instance key determines contract status; builder entries may expire separately. */
+async function missingInstanceStatus(client, contractId) {
   try {
     await client.simulateRead(contractId, "lab_name");
     return "configured";

@@ -25,6 +25,11 @@ describe("normalizeBuilderAddress", () => {
     expect(normalizeBuilderAddress(`  ${REGISTERED}  `)).toBe(REGISTERED);
   });
 
+  it("accepts a contract account's C… address", () => {
+    const contract = "CAVBHYLI2EWICEZLMDDO5YYRSGDXFFHMDODMRXOXNGI2W7GDD4FIXJYZ";
+    expect(normalizeBuilderAddress(contract)).toBe(contract);
+  });
+
   it("rejects anything that is not a Stellar public key before the call", () => {
     expect(() => normalizeBuilderAddress("")).toThrow(/public key/);
     expect(() => normalizeBuilderAddress("CAAAA")).toThrow(/public key/);
@@ -76,5 +81,29 @@ describe("lookupRegisteredBuilder", () => {
 
   it("labels a builder whose stored name is blank as unregistered", () => {
     expect(describeBuilderLookup(REGISTERED, "   ").label).toBe("Not registered");
+  });
+
+  it("shows removed by moderator with the reason for a blocked address", async () => {
+    const simulate = vi.fn(async () => noName());
+    const simulateRemoval = vi.fn(async () =>
+      StellarSdk.nativeToScVal([
+        {
+          moderator: REGISTERED,
+          reason: 2,
+          ledger: 1234,
+        },
+      ])
+    );
+
+    const result = await lookupRegisteredBuilder(
+      simulate,
+      UNREGISTERED,
+      simulateRemoval
+    );
+
+    expect(result.registered).toBe(false);
+    expect(result.blocked).toBe(true);
+    expect(result.reason).toBe(2);
+    expect(result.label).toBe("removed by moderator (reason 2)");
   });
 });

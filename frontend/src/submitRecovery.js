@@ -1,5 +1,5 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
-import { getActiveNetwork, getActiveNetworkId } from "./network";
+import { captureNetworkContext, isNetworkContextCurrent } from "./networkContext";
 import { getTransactionFailure, parseTransactionFailure } from "./horizonErrorParse";
 import {
   SUBMIT_EXPIRED_CODE,
@@ -190,9 +190,11 @@ async function submitWithBusyRetry(
   }
 }
 
-function rejectedError(transactionFailure, hash) {
-  const error = horizonFailureError("Transaction failed on the network.");
+function rejectedError(transactionFailure, hash, cause) {
+  const error = horizonFailureError("Transaction failed on the network.", cause);
   error.transactionFailure = transactionFailure;
+  // Callers still read Horizon's result codes from the original response.
+  if (cause?.response) error.response = cause.response;
   error.outcome = SUBMIT_OUTCOMES.REJECTED;
   if (hash) error.hash = hash;
   return error;
@@ -255,6 +257,7 @@ async function watchAndResubmit({
   maxBusyRetries,
   resubmitDelayMs,
   detectNetworkChange,
+  startContext,
   onUpdate,
 }) {
   let hash = validHash(initialHash);
@@ -269,14 +272,13 @@ async function watchAndResubmit({
     ? { envelopeXdr, networkPassphrase }
     : {};
 
-  const startNetworkId = networkId;
   let resubmits = 0;
   let nextResubmitAt = nowMs() + resubmitDelayMs;
 
   emit(pendingEvent(hash, explorerUrl, networkId));
 
   const onPending = async () => {
-    if (detectNetworkChange && getActiveNetworkId() !== startNetworkId) {
+    if (detectNetworkChange && !isNetworkContextCurrent(startContext)) {
       const error = new Error(
         `The network changed while the submission outcome was unknown. Check hash ${hash} on the original network.`
       );
@@ -321,7 +323,7 @@ async function watchAndResubmit({
         throw new SettledSignal(
           SUBMIT_OUTCOMES.REJECTED,
           null,
-          rejectedError(failure, hash)
+          rejectedError(failure, hash, error)
         );
       }
 
@@ -459,8 +461,11 @@ async function watchAndResubmit({
  * @returns {Promise<object>} Horizon result (or the recovered applied result).
  */
 export async function submitClassicTransaction(signedTx, options = {}) {
-  const network = options.network ?? getActiveNetwork();
-  const networkId = options.networkId ?? network.id ?? getActiveNetworkId();
+  // The network is captured once, at submit time, so the watch and the
+  // explorer link stay on it if the header switches during the wait.
+  const startContext = captureNetworkContext();
+  const network = options.network ?? startContext;
+  const networkId = options.networkId ?? network.id ?? startContext.id;
   const networkPassphrase = options.networkPassphrase ?? network.passphrase;
   const server =
     options.server ??
@@ -495,7 +500,7 @@ export async function submitClassicTransaction(signedTx, options = {}) {
   } catch (error) {
     const transactionFailure = getTransactionFailure(error);
     if (transactionFailure) {
-      const failureError = rejectedError(transactionFailure, envelopeHash);
+      const failureError = rejectedError(transactionFailure, envelopeHash, error);
       failureError.explorerUrl = envelopeHash
         ? explorerUrlFor(envelopeHash, networkId)
         : null;
@@ -521,6 +526,7 @@ export async function submitClassicTransaction(signedTx, options = {}) {
         maxBusyRetries,
         resubmitDelayMs,
         detectNetworkChange,
+        startContext,
         onUpdate: options.onUpdate,
       });
     }
