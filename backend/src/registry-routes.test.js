@@ -13,7 +13,8 @@ test.beforeEach((t) => t.mock.method(console, "log", () => {}));
 async function boot(t, rpc, configured = true) {
   const app = createApp({ rpc, env: {
     NETWORK: "TESTNET",
-    KITEWELL_CONTRACT_ID: configured ? contractId : "",
+    KITEWELL_CONTRACT_ID_TESTNET: configured ? contractId : "",
+    KITEWELL_CONTRACT_ID_FUTURENET: configured ? contractId : "",
   } });
   const server = await new Promise((resolve) => {
     const listener = app.listen(0, () => resolve(listener));
@@ -67,6 +68,11 @@ test("builder pages and single lookups return names, cursor, and stable 404", as
   assert.deepEqual(await get(`/api/registry/builders/${other}`), {
     status: 404, body: { error: "Builder not found" },
   });
+  // A contract account (C-address) is a valid builder address on this route.
+  assert.deepEqual(await get(`/api/registry/builders/${contractId}`), {
+    status: 404, body: { error: "Builder not found" },
+  });
+  assert.equal((await get(`/api/account/${contractId}`)).status, 400);
 });
 
 test("bad pagination and address parameters are rejected", async (t) => {

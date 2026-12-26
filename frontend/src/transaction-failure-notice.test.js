@@ -49,6 +49,34 @@ describe("TransactionFailureNotice", () => {
     ).toBe("");
   });
 
+  it("shows a decoded Soroban failure and keeps diagnostics behind details", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TransactionFailureNotice, {
+        failure: {
+          soroban: {
+            message: "Registration is paused by the lab admin. Unpause it to register.",
+            contractId: "CCWLNS5HECRJ2GM3Q6JZZDV334ZXYO6EKZLFPLQRXO6SUDAKMS4U3E3X",
+            functionName: "register",
+            diagnostics: [
+              {
+                contractId: "CCWLNS5HECRJ2GM3Q6JZZDV334ZXYO6EKZLFPLQRXO6SUDAKMS4U3E3X",
+                topics: ["error"],
+                data: { type: "contract", code: 4 },
+              },
+            ],
+          },
+        },
+      })
+    );
+
+    expect(markup).toContain(
+      "Registration is paused by the lab admin. Unpause it to register."
+    );
+    expect(markup).toContain("<details>");
+    expect(markup).toContain("details");
+    expect(markup).toContain("register");
+  });
+
   it("marks a failure without operation results as transaction-level", () => {
     const markup = renderToStaticMarkup(
       createElement(TransactionFailureNotice, {
@@ -64,5 +92,37 @@ describe("TransactionFailureNotice", () => {
       "Transaction-level failure; no operation index was returned."
     );
     expect(markup).toContain("tx_insufficient_fee");
+  });
+});
+
+describe("TransactionFailureNotice network health link", () => {
+  it("links a stale-sequence failure to the network health panel", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TransactionFailureNotice, {
+        failure: {
+          operations: [{ index: 0, code: "op_bad_seq", explanation: "Sequence is stale." }],
+          transactionCode: "tx_bad_seq",
+        },
+      })
+    );
+    expect(markup).toContain("Check network health");
+  });
+
+  it("links a Soroban simulation failure to the network health panel", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TransactionFailureNotice, {
+        failure: { soroban: { message: "Simulation failed.", diagnostics: [] } },
+      })
+    );
+    expect(markup).toContain("Check network health");
+  });
+
+  it("does not link an unrelated failure", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TransactionFailureNotice, {
+        failure: { operations: [{ index: 0, code: "op_underfunded", explanation: null }], transactionCode: "tx_failed" },
+      })
+    );
+    expect(markup).not.toContain("Check network health");
   });
 });

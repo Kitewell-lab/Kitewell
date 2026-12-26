@@ -369,6 +369,7 @@ export function tracingMiddleware({ tracer, logger = console } = {}) {
       try {
         const line = JSON.stringify({
           ts: new Date().toISOString(),
+          requestId: req.requestId ?? null,
           method: req.method,
           path: req.originalUrl ?? req.url,
           route,

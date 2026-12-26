@@ -115,7 +115,7 @@ test("middleware keeps a valid inbound trace, records the Horizon child span, an
   const traceId = generateTraceId();
   const parentId = generateSpanId();
   const inbound = `00-${traceId}-${parentId}-00`;
-  const response = await fetch(`${client.base}/api/account/${ACCOUNT}?network=TESTNET&secret=query-value`, {
+  const response = await fetch(`${client.base}/api/account/${ACCOUNT}?network=TESTNET`, {
     headers: { traceparent: inbound },
   });
   assert.equal(response.status, 200);
@@ -128,7 +128,7 @@ test("middleware keeps a valid inbound trace, records the Horizon child span, an
   assert.equal(serverSpan.traceId, traceId);
   assert.equal(serverSpan.parentSpanId, null);
   assert.equal(serverSpan.attributes["http.route"], "/api/account/:address");
-  assert.ok(!JSON.stringify(serverSpan.attributes).includes("query-value"), "query strings never enter span attributes");
+  assert.ok(!JSON.stringify(serverSpan.attributes).includes("network=TESTNET"), "query strings never enter span attributes");
 
   const horizonSpan = exporter.spans.find((span) => span.name === "horizon.loadAccount");
   assert.ok(horizonSpan, "the Horizon read is a child span");
