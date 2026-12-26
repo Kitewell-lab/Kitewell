@@ -2,8 +2,10 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { getActiveNetworkId, getNetworkById } from "./network";
 import { mapTransactionFee, mapTransactionSources } from "./historyFee";
 import { paymentMemoFields } from "./paymentMemo";
-import { API_BASE } from "./config";
+import { requireApiBase } from "./config";
+import { capabilities } from "./capabilities";
 import { createStreamManager } from "./streamManager";
+import { createTraceparent } from "./tracing";
 
 /**
  * Stream payments for the connected account while the history tab is open.
@@ -70,18 +72,21 @@ export function gatewayPaymentsStreamUrl(publicKey, networkId, { cursor } = {}) 
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
     throw new Error("Connect a valid Stellar account (G…) first.");
   }
-  const url = new URL(`${API_BASE}/api/stream/account/${publicKey}`);
+  const url = new URL(`${requireApiBase()}/api/stream/account/${publicKey}`);
   url.searchParams.set("network", networkId);
   url.searchParams.set("types", "payments");
   if (cursor) url.searchParams.set("cursor", cursor);
+  // Browser EventSource cannot send custom headers, so the W3C traceparent
+  // travels as a query parameter; the backend accepts it there for streams.
+  url.searchParams.set("traceparent", createTraceparent().header);
   return url.toString();
 }
 
-async function backendReachable() {
-  try {
-    const response = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(1500) });
-    return response.ok;
-  } catch { return false; }
+function backendReachable() {
+  // The capability probe already knows whether the backend and stream route
+  // are usable; asking /health again here would make a second, divergent
+  // decision for the same request.
+  return Promise.resolve(capabilities.can("stream", { networkId: getActiveNetworkId() }));
 }
 
 /**

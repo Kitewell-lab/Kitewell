@@ -1,11 +1,59 @@
 import { getActiveNetworkId } from "./network";
-import { API_BASE } from "./config";
+import { requireApiBase } from "./config";
+import { getBackendToken } from "./backendSessionStore";
+import { createTraceparent, rememberTraceId } from "./tracing";
+
+/** Fetch a Kitewell backend URL, attaching the in-memory bearer token when present. */
+async function backendFetch(url, options) {
+  const token = getBackendToken();
+  // A route-specific token (sponsor session) must not be replaced.
+  if (!token || options?.headers?.Authorization) {
+    return options === undefined ? fetch(url) : fetch(url, options);
+  }
+  const headers = { ...(options?.headers || {}), Authorization: `Bearer ${token}` };
+  return fetch(url, { ...options, headers });
+}
+
+/** Read an error message from either the shared object shape or a plain string. */
+export function backendErrorMessage(body, fallback) {
+  if (typeof body?.error === "string") return body.error;
+  if (typeof body?.error?.message === "string") return body.error.message;
+  return fallback;
+}
 
 /**
  * Build the network query parameter for backend calls.
  * `networkOrOptions` accepts either a network id string or an options object
  * whose `network` property carries the network id.
  */
+
+/** Add a fresh W3C traceparent header to a backend call and remember the
+ * trace id: the server echoes its own traceparent, or we keep ours. */
+export async function tracedFetch(url, options = {}) {
+  const trace = createTraceparent();
+  const headers = { ...(options.headers || {}), traceparent: trace.header };
+  // Through backendFetch, so the bearer token is still attached.
+  const res = await backendFetch(url, { ...options, headers });
+  let traceId = trace.traceId;
+  try {
+    const serverTraceId = rememberTraceId(res?.headers?.get?.("traceparent"));
+    if (serverTraceId) traceId = serverTraceId;
+  } catch {
+    /* a response without headers still carries the client trace id */
+  }
+  return { res, traceId };
+}
+
+function withTrace(error, traceId) {
+  try {
+    error.traceId = traceId;
+  } catch {
+    /* frozen error objects keep their message only */
+  }
+  return error;
+}
+
+
 export function networkParam(networkOrOptions) {
   if (networkOrOptions == null) return null;
   if (typeof networkOrOptions === "object" && !Array.isArray(networkOrOptions)) {
@@ -24,8 +72,8 @@ export function networkParam(networkOrOptions) {
 /** Network configuration for `network`, or for the server's own when omitted. */
 export async function fetchNetworkInfo(network) {
   const query = network ? `?${new URLSearchParams({ network })}` : "";
-  const res = await fetch(`${API_BASE}/api/network${query}`);
-  if (!res.ok) throw new Error("Backend network endpoint failed");
+  const { res, traceId } = await tracedFetch(`${requireApiBase()}/api/network${query}`);
+  if (!res.ok) throw withTrace(new Error("Backend network endpoint failed"), traceId);
   const data = await res.json();
   if (data && typeof data === "object") data.arrivedAt = Date.now();
   return data;
@@ -34,19 +82,23 @@ export async function fetchNetworkInfo(network) {
 /** Read the configured registry and the viewer's nickname from the backend. */
 export async function fetchRegistryViaApi(contractId, viewerAddress, network) {
   const query = new URLSearchParams({ network });
-  const res = await fetch(`${API_BASE}/api/registry?${query}`);
+  const registry = await tracedFetch(`${requireApiBase()}/api/registry?${query}`);
+  const res = registry.res;
   const state = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(state.error || "Registry fetch failed");
-  if (state.contractId !== contractId) throw new Error("Backend serves another contract");
+  if (!res.ok) throw withTrace(new Error(backendErrorMessage(state, "Registry fetch failed")), registry.traceId);
+  if (state.contractId !== contractId) {
+    throw withTrace(new Error("Backend serves another contract"), registry.traceId);
+  }
 
   let builder = null;
   if (viewerAddress) {
-    const builderRes = await fetch(
-      `${API_BASE}/api/registry/builders/${encodeURIComponent(viewerAddress)}?${query}`
+    const builderResult = await tracedFetch(
+      `${requireApiBase()}/api/registry/builders/${encodeURIComponent(viewerAddress)}?${query}`
     );
+    const builderRes = builderResult.res;
     if (builderRes.status !== 404) {
       const row = await builderRes.json().catch(() => ({}));
-      if (!builderRes.ok) throw new Error(row.error || "Builder fetch failed");
+      if (!builderRes.ok) throw withTrace(new Error(backendErrorMessage(row, "Builder fetch failed")), builderResult.traceId);
       builder = row.name;
     }
   }
@@ -62,31 +114,31 @@ export async function fetchRegistryViaApi(contractId, viewerAddress, network) {
 }
 
 export async function fetchHealth() {
-  const res = await fetch(`${API_BASE}/health`);
-  if (!res.ok) throw new Error("Backend health check failed");
+  const { res, traceId } = await tracedFetch(`${requireApiBase()}/health`);
+  if (!res.ok) throw withTrace(new Error("Backend health check failed"), traceId);
   return res.json();
 }
 
 /** Open a short lived wallet session and submit an already signed inner envelope. */
 export async function requestSponsoredFeeBump(publicKey, innerXdr, network, signChallenge, { submit = true } = {}) {
-  const challengeResponse = await fetch(`${API_BASE}/api/sponsor/challenge/${encodeURIComponent(publicKey)}`);
+  const challengeResponse = await backendFetch(`${requireApiBase()}/api/sponsor/challenge/${encodeURIComponent(publicKey)}`);
   const challenge = await challengeResponse.json().catch(() => ({}));
-  if (!challengeResponse.ok) throw new Error(challenge.error || "Sponsorship is unavailable.");
+  if (!challengeResponse.ok) throw new Error(backendErrorMessage(challenge, "Sponsorship is unavailable."));
   const signedChallenge = await signChallenge(challenge.xdr);
-  const sessionResponse = await fetch(`${API_BASE}/api/sponsor/session`, {
+  const sessionResponse = await backendFetch(`${requireApiBase()}/api/sponsor/session`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: challenge.id, xdr: signedChallenge }),
   });
   const session = await sessionResponse.json().catch(() => ({}));
-  if (!sessionResponse.ok) throw new Error(session.error || "Could not open a sponsor session.");
-  const response = await fetch(`${API_BASE}/api/sponsor/fee-bump`, {
+  if (!sessionResponse.ok) throw new Error(backendErrorMessage(session, "Could not open a sponsor session."));
+  const response = await backendFetch(`${requireApiBase()}/api/sponsor/fee-bump`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.token}` },
     body: JSON.stringify({ innerXdr, network, submit }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error(data.error || "Sponsor refused the transaction.");
+    const error = new Error(backendErrorMessage(data, "Sponsor refused the transaction."));
     error.rule = data.rule;
     throw error;
   }
@@ -107,13 +159,14 @@ export async function fetchAccountViaApi(publicKey, network, options = {}) {
   const params = new URLSearchParams();
   if (network != null) params.set("network", network);
 
-  const url = `${API_BASE}/api/account/${publicKey}` +
+  const url = `${requireApiBase()}/api/account/${publicKey}` +
     (params.toString() ? `?${params.toString()}` : "");
-  const res = options.signal
-    ? await fetch(url, { signal: options.signal })
-    : await fetch(url);
+  const { res, traceId } = await tracedFetch(
+    url,
+    options.signal ? { signal: options.signal } : {}
+  );
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Account fetch failed");
+  if (!res.ok) throw withTrace(new Error(backendErrorMessage(data, "Account fetch failed")), traceId);
   if (data && typeof data === "object") data.arrivedAt = Date.now();
   return data;
 }
@@ -124,7 +177,7 @@ export async function fetchAccountsViaApi(addresses, network, options = {}) {
   const params = new URLSearchParams({ addresses: unique.join(",") });
   if (network != null) params.set("network", network);
 
-  const response = await fetch(`${API_BASE}/api/accounts?${params}`, {
+  const response = await backendFetch(`${requireApiBase()}/api/accounts?${params}`, {
     ...(options.signal ? { signal: options.signal } : {}),
   });
   if (response.status === 404 || response.status === 405) {
@@ -138,7 +191,7 @@ export async function fetchAccountsViaApi(addresses, network, options = {}) {
     }));
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Batch account fetch failed");
+  if (!response.ok) throw new Error(backendErrorMessage(data, "Batch account fetch failed"));
   if (!Array.isArray(data.results)) throw new Error("Batch account response is invalid");
   return data.results;
 }
@@ -238,13 +291,13 @@ export async function fetchBalanceHistory(
   if (params.events === true || params.includeEvents === true) query.set("events", "true");
   if (network != null) query.set("network", network);
 
-  const url = `${API_BASE}/api/account/${publicKey}/balance-history` +
+  const url = `${requireApiBase()}/api/account/${publicKey}/balance-history` +
     (query.toString() ? `?${query.toString()}` : "");
   const res = options.signal
-    ? await fetch(url, { signal: options.signal })
-    : await fetch(url);
+    ? await backendFetch(url, { signal: options.signal })
+    : await backendFetch(url);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Balance history fetch failed");
+  if (!res.ok) throw new Error(backendErrorMessage(data, "Balance history fetch failed"));
   return data;
 }
 
@@ -255,12 +308,13 @@ export async function fetchPaymentsViaApi(publicKey, limit = 15, cursor, network
   if (cursor) params.set("cursor", cursor);
   if (network != null) params.set("network", network);
 
-  const url = `${API_BASE}/api/payments/${publicKey}?${params.toString()}`;
-  const res = options.signal
-    ? await fetch(url, { signal: options.signal })
-    : await fetch(url);
+  const url = `${requireApiBase()}/api/payments/${publicKey}?${params.toString()}`;
+  const { res, traceId } = await tracedFetch(
+    url,
+    options.signal ? { signal: options.signal } : {}
+  );
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Payments fetch failed");
+  if (!res.ok) throw withTrace(new Error(backendErrorMessage(data, "Payments fetch failed")), traceId);
   return { records: data.records || [], nextCursor: data.nextCursor ?? null };
 }
 
@@ -339,4 +393,182 @@ export async function fetchHorizonRoot(horizonUrl, { timeoutMs = HORIZON_ROOT_TI
     throw new Error("That URL did not answer like a Horizon server. Nothing was saved.");
   }
   return body;
+}
+
+/**
+ * Submit a signed envelope through the backend's idempotent transaction route.
+ *
+ * Returns the stored record on HTTP 200 (final) or 202 (pending). A transport
+ * failure, or a backend that does not serve the route (404/405) or is
+ * unavailable (502/503/504), marks `error.backendUnreachable = true` so the
+ * caller can fall back to direct submission before the request was accepted.
+ * Any other HTTP response (including a 400 rejection) is final and must not
+ * fall back.
+ */
+export async function submitTransactionViaBackend(
+  envelopeXdr,
+  network = getActiveNetworkId(),
+  { idempotencyKey, signal } = {},
+) {
+  const headers = { "Content-Type": "application/json" };
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  let response;
+  try {
+    response = await backendFetch(`${requireApiBase()}/api/transactions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ envelopeXdr, network }),
+      ...(signal ? { signal } : {}),
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    const wrapped = new Error("The backend is unreachable.");
+    wrapped.backendUnreachable = true;
+    wrapped.cause = error;
+    throw wrapped;
+  }
+  if ([404, 405, 502, 503, 504].includes(response.status)) {
+    const unavailable = new Error("The backend submission route is unavailable.");
+    unavailable.backendUnreachable = true;
+    unavailable.status = response.status;
+    throw unavailable;
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const resultCodes = payload?.error?.resultCodes ?? null;
+    const message =
+      payload?.error?.message ||
+      (typeof payload?.error === "string" ? payload.error : null) ||
+      "The backend rejected the transaction.";
+    const error = new Error(message);
+    error.status = response.status;
+    error.code = payload?.error?.code ?? null;
+    error.resultCodes = resultCodes;
+    error.response = {
+      status: response.status,
+      data: {
+        title: message,
+        detail: message,
+        result_codes: resultCodes ?? undefined,
+        error: payload,
+      },
+    };
+    throw error;
+  }
+  return payload;
+}
+
+/**
+ * Read one normalised transaction status from the backend.
+ *
+ * `options.waitSeconds` long-polls the backend route. Transport failure or an
+ * unavailable route sets `error.backendUnavailable = true` so callers can fall
+ * back to direct Horizon reads.
+ */
+export async function fetchTransactionStatus(
+  hash,
+  { network = getActiveNetworkId(), waitSeconds, signal } = {},
+) {
+  const params = new URLSearchParams();
+  if (network != null) params.set("network", network);
+  if (waitSeconds != null) params.set("wait", String(waitSeconds));
+  const query = params.toString();
+  let response;
+  try {
+    response = await backendFetch(
+      `${requireApiBase()}/api/transactions/${encodeURIComponent(hash)}${query ? `?${query}` : ""}`,
+      { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) },
+    );
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    const wrapped = new Error("The backend is unreachable.");
+    wrapped.backendUnavailable = true;
+    wrapped.cause = error;
+    throw wrapped;
+  }
+  if ([404, 405, 502, 503, 504].includes(response.status)) {
+    const unavailable = new Error("The backend status route is unavailable.");
+    unavailable.backendUnavailable = true;
+    unavailable.status = response.status;
+    throw unavailable;
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(
+      payload?.error?.message ||
+        (typeof payload?.error === "string" ? payload.error : null) ||
+        `The backend answered ${response.status}.`,
+    );
+    error.status = response.status;
+    error.code = payload?.error?.code ?? null;
+    throw error;
+  }
+  return payload;
+}
+
+async function multisigRequest(path, { token, method = "GET", body } = {}) {
+  const response = await fetch(`${requireApiBase()}/api/multisig${path}`, {
+    method,
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const data = response.status === 204
+    ? null
+    : await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data?.error || "Multisig proposal request failed.");
+  }
+  return data;
+}
+
+export function createMultisigAuthChallenge(account, network) {
+  return multisigRequest("/auth/challenge", {
+    method: "POST",
+    body: { account, network },
+  });
+}
+
+export function openMultisigAuthSession(id, xdr) {
+  return multisigRequest("/auth/session", {
+    method: "POST",
+    body: { id, xdr },
+  });
+}
+
+export function fetchMultisigProposals(token) {
+  return multisigRequest("/proposals", { token });
+}
+
+export function createMultisigProposal(token, { xdr, description = "", network }) {
+  return multisigRequest("/proposals", {
+    token,
+    method: "POST",
+    body: { xdr, description, network },
+  });
+}
+
+export function addMultisigProposalSignature(token, id, { xdr, signature }) {
+  return multisigRequest(`/proposals/${encodeURIComponent(id)}/signatures`, {
+    token,
+    method: "POST",
+    body: { ...(xdr ? { xdr } : {}), ...(signature ? { signature } : {}) },
+  });
+}
+
+export function submitMultisigProposal(token, id) {
+  return multisigRequest(`/proposals/${encodeURIComponent(id)}/submit`, {
+    token,
+    method: "POST",
+    body: {},
+  });
+}
+
+export function deleteMultisigProposal(token, id) {
+  return multisigRequest(`/proposals/${encodeURIComponent(id)}`, {
+    token,
+    method: "DELETE",
+  });
 }

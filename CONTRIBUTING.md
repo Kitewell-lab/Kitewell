@@ -10,16 +10,31 @@ Thanks for helping grow Kitewell. This monorepo has three contribution surfaces:
 
 ## Local setup
 
+One command checks Node 22.13+, Rust, the `wasm32v1-none` target and Stellar CLI
+25.2+, creates `backend/.env` and `frontend/.env` from the examples without
+overwriting existing files, and installs nothing secretly:
+
 ```bash
+bash scripts/dev-bootstrap.sh
 npm install
 npm run dev:backend   # :8787
 npm run dev:frontend  # :5173
 ```
 
-Contract tests:
+To also build the Wasm, create a funded Testnet identity, deploy the registry,
+run `init(admin)` and write `KITEWELL_CONTRACT_ID` into `backend/.env`, use
+`bash scripts/dev-bootstrap.sh --deploy`. Add `--dry-run` to print the actions
+without changes. The script needs bash (Linux, macOS, Windows Git Bash/WSL).
+
+Manual fallback: copy `backend/.env.example` to `backend/.env` and
+`frontend/.env.example` to `frontend/.env`, then run `npm install` and the two
+dev commands. For a manual contract deploy, follow
+[contracts/README.md](./contracts/README.md).
+
+Contract tests (same workspace command CI runs):
 
 ```bash
-cargo test --manifest-path contracts/kitewell/Cargo.toml
+cargo test --manifest-path contracts/Cargo.toml --workspace --locked
 ```
 
 ## Frontend flow tests
@@ -43,6 +58,31 @@ bounds. Do not use a live wallet or public Horizon/RPC endpoints in flow tests.
 npm test -w frontend -- .test.jsx                 # mounted DOM flows
 npm test -w frontend -- --exclude '**/*.test.jsx' # node tests
 ```
+
+## Per-file coverage ratchet
+
+CI runs frontend coverage with Vitest's V8 provider, backend coverage with
+`c8`/Node 22.13's V8 coverage, and contract coverage with `cargo llvm-cov`.
+It normalizes line counts for each source file, uploads the three raw reports,
+and fails when a changed existing file drops more than two percentage points
+below its baseline. A new covered source file must reach 20% line coverage.
+The report and line coverage must be reviewed together; this is not a global
+percentage target.
+
+Run the reports locally and intentionally refresh the committed baseline after
+reviewing the results:
+
+```bash
+npm ci
+npm run test:coverage -w frontend
+npm run test:coverage -w backend
+cargo llvm-cov --manifest-path contracts/Cargo.toml --workspace --json --output-path coverage/contracts.json
+npm run coverage:baseline
+```
+
+The baseline lives at `coverage/baseline.json`. CI compares only source files
+listed by `git diff` for the pull request, and skips deleted or renamed-away
+paths. Frontend test files and harness files are excluded from coverage.
 
 ## PR guidelines
 
