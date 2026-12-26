@@ -290,8 +290,6 @@ import {
   walletOptions,
 } from "./walletRegistry";
 import { getWalletAdapter } from "./walletAdapter";
-import MultisigCosignPanel from "./MultisigCosignPanel";
-import SignerPlanPanel from "./SignerPlanPanel";
 import PasskeyPanel from "./PasskeyPanel";
 import { PASSKEY_ACCOUNT_WASM_HASH } from "./passkeyAccount";
 import { signTransactionWithWallet } from "./walletAdapter";
@@ -373,6 +371,7 @@ const HOLDERS_PER_PAGE = 100;
 const ComposePanel = lazy(() => import("./ComposePanel"));
 const TransactionHashLookup = lazy(() => import("./TransactionHashLookup"));
 const MultisigCosignPanel = lazy(() => import("./MultisigCosignPanel"));
+const SignerPlanPanel = lazy(() => import("./SignerPlanPanel"));
 const LabAdminPanel = lazy(() => import("./LabAdminPanel"));
 const LabContractState = lazy(() => import("./LabContractState"));
 const AccountPortfolio = lazy(() => import("./AccountPortfolio"));
@@ -1574,6 +1573,15 @@ export default function App() {
       cancelled = true;
     };
   }, [balances]);
+
+  // Keep signerWeights in sync with signers
+  useEffect(() => {
+    if (signers.length !== signerWeights.length) {
+      // Initialize or trim weights to match signers count
+      const newWeights = signers.map(() => 0);
+      setSignerWeights(newWeights);
+    }
+  }, [signers.length, signerWeights.length]);
 
   // Balances arrive after the restored form is rendered. Reconcile the
   // remembered asset once they do: an asset no longer held is left blank and
@@ -11658,14 +11666,16 @@ export default function App() {
                     Weights are 0–255; a weight of 0 removes a signer.
                   </p>
                 </div>
-                <SignerPlanPanel
-                  publicKey={publicKey}
-                  accountDetails={accountDetails}
-                  baseReserveInStroops={baseReserveInStroops}
-                  networkPassphrase={activeNetwork.passphrase}
-                  onToast={showToast}
-                  onApplied={refreshAccountDetails}
-                />
+                <PanelBoundary name="Signer plan" networkId={networkId}>
+                  <SignerPlanPanel
+                    publicKey={publicKey}
+                    accountDetails={accountDetails}
+                    baseReserveInStroops={baseReserveInStroops}
+                    networkPassphrase={activeNetwork.passphrase}
+                    onToast={showToast}
+                    onApplied={refreshAccountDetails}
+                  />
+                </PanelBoundary>
                 {accountDetails ? (
                   <div className="metadata-grid">
                     <div>

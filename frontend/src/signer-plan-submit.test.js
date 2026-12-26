@@ -5,17 +5,15 @@ const { horizonServerMock, signTransactionMock } = vi.hoisted(() => ({
   signTransactionMock: vi.fn(),
 }));
 
-vi.mock("@stellar/freighter-api", () => ({
+// The stub wallet follows the Lab's selected network and signs for the
+// requested account, as the wallet adapter boundary requires.
+const { installWalletStub } = await import("./walletTestUtils");
+installWalletStub({
   isConnected: vi.fn(),
   setAllowed: vi.fn(),
   getAddress: vi.fn(),
-  getNetwork: vi.fn(async () => {
-    const { getActiveNetwork } = await import("./network");
-    const active = getActiveNetwork();
-    return { network: active.id, networkPassphrase: active.passphrase };
-  }),
   signTransaction: signTransactionMock,
-}));
+});
 
 vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
   const actual = await importOriginal();
