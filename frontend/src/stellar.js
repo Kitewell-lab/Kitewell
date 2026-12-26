@@ -1182,22 +1182,10 @@ export async function getAccountOffers(publicKey, options = {}) {
   }, options);
 }
 
-function positivePricePart(value, label) {
-  const text = String(value ?? "").trim();
-  if (!/^\d+$/.test(text)) {
-    throw new Error(`${label} must be a positive integer.`);
-  }
-  const number = Number(text);
-  if (!Number.isSafeInteger(number) || number > 2147483647) {
-    throw new Error(`${label} exceeds the Stellar price limit.`);
-  }
-  if (number < 1) throw new Error(`${label} must be a positive integer.`);
-  return number;
-}
-
 /**
  * Build a manageSellOffer operation, including the zero-amount form used to
- * cancel an existing offer by its offer ID.
+ * cancel an existing offer by its offer ID. Construction and validation go
+ * through the shared operation registry.
  */
 export function buildManageSellOffer({
   selling,
@@ -1207,20 +1195,12 @@ export function buildManageSellOffer({
   priceDenominator,
   offerId = "0",
 } = {}) {
-  const sellingAsset = buildAsset(selling);
-  const buyingAsset = buildAsset(buying);
-  if (sellingAsset.toString() === buyingAsset.toString()) {
-    throw new Error("Selling and buying assets must be different.");
-  }
-
-  return StellarSdk.Operation.manageSellOffer({
-    selling: sellingAsset,
-    buying: buyingAsset,
-    amount: String(amount ?? ""),
-    price: {
-      n: positivePricePart(priceNumerator, "Price numerator"),
-      d: positivePricePart(priceDenominator, "Price denominator"),
-    },
+  return buildOperationFromEntry({
+    type: "manageSellOffer",
+    selling,
+    buying,
+    amount,
+    price: { n: priceNumerator, d: priceDenominator },
     offerId: String(offerId),
   });
 }
@@ -1451,13 +1431,6 @@ export async function getLiquidityPool(poolId) {
   return getServer().liquidityPools().liquidityPoolId(poolId).call();
 }
 
-function validateLiquidityPoolId(poolId) {
-  if (typeof poolId !== "string" || !/^[0-9a-f]{64}$/i.test(poolId)) {
-    throw new Error("Pool ID must be 64 hexadecimal characters.");
-  }
-  return poolId.toLowerCase();
-}
-
 /**
  * Build a constant-product liquidity pool deposit operation.
  *
@@ -1475,8 +1448,9 @@ export function liquidityPoolDeposit(
   minPrice,
   maxPrice
 ) {
-  return StellarSdk.Operation.liquidityPoolDeposit({
-    liquidityPoolId: validateLiquidityPoolId(poolId),
+  return buildOperationFromEntry({
+    type: "liquidityPoolDeposit",
+    liquidityPoolId: poolId,
     maxAmountA,
     maxAmountB,
     minPrice,
@@ -1494,8 +1468,9 @@ export function liquidityPoolDeposit(
  * @returns {StellarSdk.xdr.Operation} The liquidity pool withdrawal operation.
  */
 export function liquidityPoolWithdraw(poolId, amount, minAmountA, minAmountB) {
-  return StellarSdk.Operation.liquidityPoolWithdraw({
-    liquidityPoolId: validateLiquidityPoolId(poolId),
+  return buildOperationFromEntry({
+    type: "liquidityPoolWithdraw",
+    liquidityPoolId: poolId,
     amount,
     minAmountA,
     minAmountB,

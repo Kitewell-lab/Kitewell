@@ -351,6 +351,7 @@ const TABS = [
   "Contacts",
   "Compose",
   "Path",
+  "Compose",
   "Order",
   "Book",
   "Fees",
@@ -10231,6 +10232,14 @@ export default function App() {
                 </div>
               )}
             </div>
+          )}
+
+          {activeTab === "Compose" && (
+            <OperationComposer
+              publicKey={publicKey}
+              balances={balances}
+              showToast={showToast}
+            />
           )}
 
           {activeTab === "Lab" && (

@@ -21,8 +21,6 @@ import {
   normalizeBuilderAddress,
 } from "./builderLookup";
 import {
-  buildAsset,
-  parsePathAssets,
   buildSetOptionsBody,
   MAX_ASSET_CODE_LENGTH,
   validateDataName,
@@ -2587,11 +2585,6 @@ export async function clawbackClaimableBalanceWithFreighter(publicKey, balanceId
   return signAndSubmit(transaction, publicKey);
 }
 
-/** Hard cap on the number of operations in one composed transaction. */
-export const MAX_COMPOSED_OPERATIONS = 100;
-const MAX_MANAGE_DATA_NAME_BYTES = 64;
-const MAX_MANAGE_DATA_VALUE_BYTES = 64;
-
 function assertComposedEntries(entries) {
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error("Add at least one operation before signing.");
@@ -2686,12 +2679,28 @@ export function buildComposedOperation(entry = {}) {
 /** Build a multi-operation transaction from composer entries. */
 export function buildComposedTransaction(sourceAccount, entries) {
   assertComposedEntries(entries);
+  const transactionSource =
+    typeof sourceAccount?.accountId === "function"
+      ? sourceAccount.accountId()
+      : sourceAccount?.id;
+  validateCompositionStructure(entries, { source: transactionSource });
 
   return buildClassic(
     sourceAccount,
     entries.map((entry) => buildComposedOperation(entry)),
     { timeout: 180 }
   );
+}
+
+/** Load the sequence and build the unsigned composed envelope XDR. */
+export async function buildComposedEnvelope(publicKey, entries) {
+  if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
+    throw new Error("Connect a valid Freighter address first.");
+  }
+  assertComposedEntries(entries);
+  validateCompositionStructure(entries, { source: publicKey });
+  const sourceAccount = await getServer().loadAccount(publicKey);
+  return buildComposedTransaction(sourceAccount, entries).toXDR();
 }
 
 /**
@@ -3092,7 +3101,8 @@ export async function buildPaymentEnvelope(
   return buildUnsignedEnvelope(
     publicKey,
     [
-      StellarSdk.Operation.payment({
+      buildOperationFromEntry({
+        type: "payment",
         destination,
         asset: paymentAsset,
         amount: amount.toString(),
@@ -3253,21 +3263,23 @@ export async function pathPaymentWithFreighter({
   const resolvedDestination = await resolveFederationAddress(destination);
 
   const operation = isStrictReceive
-    ? StellarSdk.Operation.pathPaymentStrictReceive({
-        sendAsset: sourceAsset,
+    ? buildOperationFromEntry({
+        type: "pathPaymentStrictReceive",
+        sendAsset,
         sendMax: boundValue,
         destination: resolvedDestination,
-        destAsset: destinationAsset,
+        destAsset,
         destAmount: amountValue,
-        path: intermediatePath,
+        path,
       })
-    : StellarSdk.Operation.pathPaymentStrictSend({
-        sendAsset: sourceAsset,
+    : buildOperationFromEntry({
+        type: "pathPaymentStrictSend",
+        sendAsset,
         sendAmount: amountValue,
         destination: resolvedDestination,
-        destAsset: destinationAsset,
+        destAsset,
         destMin: boundValue,
-        path: intermediatePath,
+        path,
       });
 
   const server = getServer();
@@ -3305,20 +3317,19 @@ export async function changeOfferPriceWithFreighter(publicKey, offer, newPrice) 
     throw new Error("This offer is no longer open for the connected account.");
   }
 
-  const selling = buildAsset({
-    isNative: currentOffer.selling.asset_type === "native",
-    code: currentOffer.selling.asset_code,
-    issuer: currentOffer.selling.asset_issuer,
-  });
-  const buying = buildAsset({
-    isNative: currentOffer.buying.asset_type === "native",
-    code: currentOffer.buying.asset_code,
-    issuer: currentOffer.buying.asset_issuer,
-  });
+  const toDescriptor = (asset) =>
+    asset.asset_type === "native"
+      ? { isNative: true }
+      : {
+          isNative: false,
+          code: asset.asset_code,
+          issuer: asset.asset_issuer,
+        };
   const amount = normalizeAmount(currentOffer.amount, "Remaining offer amount");
-  const operation = StellarSdk.Operation.manageSellOffer({
-    selling,
-    buying,
+  const operation = buildOperationFromEntry({
+    type: "manageSellOffer",
+    selling: toDescriptor(currentOffer.selling),
+    buying: toDescriptor(currentOffer.buying),
     amount,
     price,
     offerId: String(offer.id),
@@ -3582,7 +3593,6 @@ export async function changeTrustWithFreighter(
     throw new Error("Issuer must be a valid Stellar public key (G…).");
   }
 
-  const asset = new StellarSdk.Asset(assetCode.toUpperCase(), assetIssuer);
   // Load the account immediately before building so a stale sequence is refused.
   return withClassicSource(publicKey, async (sourceAccount) => {
   if (limit !== "0") {
@@ -3654,7 +3664,7 @@ export async function revokeTrustlineSponsorshipWithFreighter(
   const transaction = buildClassic(sourceAccount, [
       StellarSdk.Operation.revokeTrustlineSponsorship({
         account: trustlineAccount,
-        asset,
+        asset: { isNative: false, code: assetCode, issuer: assetIssuer },
       })
     ], { timeout: 180 });
 

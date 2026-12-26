@@ -984,6 +984,30 @@ body {
   }
 }
 
+.compose-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.compose-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  flex-wrap: wrap;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
 /* Respect the user's reduced-motion preference: keep the toast and spinner
    from animating while leaving their layout and meaning unchanged. */
 @media (prefers-reduced-motion: reduce) {
