@@ -1,0 +1,1451 @@
+{
+  "schemaVersion": 1,
+  "files": {
+    "frontend/pwa/sw.js": {
+      "lines": {
+        "total": 33,
+        "covered": 0
+      }
+    },
+    "frontend/src/AccessibleDialog.jsx": {
+      "lines": {
+        "total": 45,
+        "covered": 29
+      }
+    },
+    "frontend/src/AccountOperationExport.jsx": {
+      "lines": {
+        "total": 111,
+        "covered": 0
+      }
+    },
+    "frontend/src/AccountPortfolio.jsx": {
+      "lines": {
+        "total": 111,
+        "covered": 0
+      }
+    },
+    "frontend/src/AddressDisplay.jsx": {
+      "lines": {
+        "total": 11,
+        "covered": 11
+      }
+    },
+    "frontend/src/Announcer.jsx": {
+      "lines": {
+        "total": 3,
+        "covered": 3
+      }
+    },
+    "frontend/src/App.jsx": {
+      "lines": {
+        "total": 3262,
+        "covered": 866
+      }
+    },
+    "frontend/src/BalanceHistoryChart.jsx": {
+      "lines": {
+        "total": 21,
+        "covered": 15
+      }
+    },
+    "frontend/src/BatchPayoutPanel.jsx": {
+      "lines": {
+        "total": 74,
+        "covered": 20
+      }
+    },
+    "frontend/src/BrowserStorageSettings.jsx": {
+      "lines": {
+        "total": 45,
+        "covered": 0
+      }
+    },
+    "frontend/src/CapabilityStatusChip.jsx": {
+      "lines": {
+        "total": 8,
+        "covered": 8
+      }
+    },
+    "frontend/src/ClaimableCreatePanel.jsx": {
+      "lines": {
+        "total": 30,
+        "covered": 0
+      }
+    },
+    "frontend/src/CommitRevealPanel.jsx": {
+      "lines": {
+        "total": 127,
+        "covered": 0
+      }
+    },
+    "frontend/src/ComposePanel.jsx": {
+      "lines": {
+        "total": 72,
+        "covered": 0
+      }
+    },
+    "frontend/src/ContactsPanel.jsx": {
+      "lines": {
+        "total": 115,
+        "covered": 1
+      }
+    },
+    "frontend/src/ContractInspector.jsx": {
+      "lines": {
+        "total": 131,
+        "covered": 0
+      }
+    },
+    "frontend/src/DestinationPicker.jsx": {
+      "lines": {
+        "total": 43,
+        "covered": 12
+      }
+    },
+    "frontend/src/ErrorBoundary.jsx": {
+      "lines": {
+        "total": 44,
+        "covered": 34
+      }
+    },
+    "frontend/src/EscrowPanel.jsx": {
+      "lines": {
+        "total": 91,
+        "covered": 0
+      }
+    },
+    "frontend/src/LabAdminPanel.jsx": {
+      "lines": {
+        "total": 76,
+        "covered": 25
+      }
+    },
+    "frontend/src/LabContractState.jsx": {
+      "lines": {
+        "total": 1,
+        "covered": 1
+      }
+    },
+    "frontend/src/LabField.jsx": {
+      "lines": {
+        "total": 5,
+        "covered": 5
+      }
+    },
+    "frontend/src/LatestLedgerHeader.jsx": {
+      "lines": {
+        "total": 47,
+        "covered": 47
+      }
+    },
+    "frontend/src/LedgerAccountPicker.jsx": {
+      "lines": {
+        "total": 27,
+        "covered": 25
+      }
+    },
+    "frontend/src/LookalikeConfirmation.jsx": {
+      "lines": {
+        "total": 14,
+        "covered": 14
+      }
+    },
+    "frontend/src/MemoRequiredNotice.jsx": {
+      "lines": {
+        "total": 12,
+        "covered": 12
+      }
+    },
+    "frontend/src/MultisigCosignPanel.jsx": {
+      "lines": {
+        "total": 82,
+        "covered": 52
+      }
+    },
+    "frontend/src/NetworkHealthPanel.jsx": {
+      "lines": {
+        "total": 32,
+        "covered": 22
+      }
+    },
+    "frontend/src/NotificationCentre.jsx": {
+      "lines": {
+        "total": 69,
+        "covered": 36
+      }
+    },
+    "frontend/src/OfferFillSummary.jsx": {
+      "lines": {
+        "total": 9,
+        "covered": 9
+      }
+    },
+    "frontend/src/OfflineStatus.jsx": {
+      "lines": {
+        "total": 17,
+        "covered": 17
+      }
+    },
+    "frontend/src/PasskeyPanel.jsx": {
+      "lines": {
+        "total": 49,
+        "covered": 36
+      }
+    },
+    "frontend/src/PredicateBuilder.jsx": {
+      "lines": {
+        "total": 33,
+        "covered": 1
+      }
+    },
+    "frontend/src/SigningPassphraseConfirmation.jsx": {
+      "lines": {
+        "total": 1,
+        "covered": 1
+      }
+    },
+    "frontend/src/SigningRequirementsList.jsx": {
+      "lines": {
+        "total": 5,
+        "covered": 0
+      }
+    },
+    "frontend/src/SponsorRefusalNotice.jsx": {
+      "lines": {
+        "total": 2,
+        "covered": 2
+      }
+    },
+    "frontend/src/StorageFallbackNotice.jsx": {
+      "lines": {
+        "total": 12,
+        "covered": 8
+      }
+    },
+    "frontend/src/TabBar.jsx": {
+      "lines": {
+        "total": 34,
+        "covered": 26
+      }
+    },
+    "frontend/src/TradeSettlement.jsx": {
+      "lines": {
+        "total": 3,
+        "covered": 3
+      }
+    },
+    "frontend/src/TransactionDetails.jsx": {
+      "lines": {
+        "total": 17,
+        "covered": 8
+      }
+    },
+    "frontend/src/TransactionFailureNotice.jsx": {
+      "lines": {
+        "total": 19,
+        "covered": 16
+      }
+    },
+    "frontend/src/TransactionHashLookup.jsx": {
+      "lines": {
+        "total": 41,
+        "covered": 6
+      }
+    },
+    "frontend/src/TransactionSources.jsx": {
+      "lines": {
+        "total": 12,
+        "covered": 10
+      }
+    },
+    "frontend/src/WalletPicker.jsx": {
+      "lines": {
+        "total": 17,
+        "covered": 8
+      }
+    },
+    "frontend/src/a11y.js": {
+      "lines": {
+        "total": 32,
+        "covered": 22
+      }
+    },
+    "frontend/src/accountEffects.js": {
+      "lines": {
+        "total": 159,
+        "covered": 136
+      }
+    },
+    "frontend/src/accountOperationHistory.js": {
+      "lines": {
+        "total": 149,
+        "covered": 117
+      }
+    },
+    "frontend/src/accountReserve.js": {
+      "lines": {
+        "total": 69,
+        "covered": 66
+      }
+    },
+    "frontend/src/accountSnapshot.js": {
+      "lines": {
+        "total": 21,
+        "covered": 21
+      }
+    },
+    "frontend/src/addressFormat.js": {
+      "lines": {
+        "total": 36,
+        "covered": 32
+      }
+    },
+    "frontend/src/addressLookalike.js": {
+      "lines": {
+        "total": 0,
+        "covered": 0
+      }
+    },
+    "frontend/src/addressQr.js": {
+      "lines": {
+        "total": 3,
+        "covered": 3
+      }
+    },
+    "frontend/src/addressResemblance.js": {
+      "lines": {
+        "total": 0,
+        "covered": 0
+      }
+    },
+    "frontend/src/addressShorten.js": {
+      "lines": {
+        "total": 24,
+        "covered": 24
+      }
+    },
+    "frontend/src/albedoAdapter.js": {
+      "lines": {
+        "total": 23,
+        "covered": 18
+      }
+    },
+    "frontend/src/alertRules.js": {
+      "lines": {
+        "total": 126,
+        "covered": 113
+      }
+    },
+    "frontend/src/amountFormat.js": {
+      "lines": {
+        "total": 23,
+        "covered": 20
+      }
+    },
+    "frontend/src/announcer.js": {
+      "lines": {
+        "total": 22,
+        "covered": 22
+      }
+    },
+    "frontend/src/api.js": {
+      "lines": {
+        "total": 203,
+        "covered": 169
+      }
+    },
+    "frontend/src/argumentFormat.js": {
+      "lines": {
+        "total": 5,
+        "covered": 5
+      }
+    },
+    "frontend/src/assetContract.js": {
+      "lines": {
+        "total": 209,
+        "covered": 147
+      }
+    },
+    "frontend/src/assetIssuerDomainFormat.js": {
+      "lines": {
+        "total": 75,
+        "covered": 74
+      }
+    },
+    "frontend/src/assetKey.js": {
+      "lines": {
+        "total": 31,
+        "covered": 31
+      }
+    },
+    "frontend/src/authEntrySigning.js": {
+      "lines": {
+        "total": 156,
+        "covered": 145
+      }
+    },
+    "frontend/src/backendAuth.js": {
+      "lines": {
+        "total": 39,
+        "covered": 31
+      }
+    },
+    "frontend/src/backendSessionStore.js": {
+      "lines": {
+        "total": 7,
+        "covered": 5
+      }
+    },
+    "frontend/src/balanceSort.js": {
+      "lines": {
+        "total": 14,
+        "covered": 14
+      }
+    },
+    "frontend/src/batchPayout.js": {
+      "lines": {
+        "total": 296,
+        "covered": 273
+      }
+    },
+    "frontend/src/bufferPolyfill.js": {
+      "lines": {
+        "total": 1,
+        "covered": 0
+      }
+    },
+    "frontend/src/builderCsv.js": {
+      "lines": {
+        "total": 2,
+        "covered": 2
+      }
+    },
+    "frontend/src/builderDirectory.js": {
+      "lines": {
+        "total": 7,
+        "covered": 6
+      }
+    },
+    "frontend/src/builderLookup.js": {
+      "lines": {
+        "total": 27,
+        "covered": 27
+      }
+    },
+    "frontend/src/capabilities.js": {
+      "lines": {
+        "total": 202,
+        "covered": 171
+      }
+    },
+    "frontend/src/claimPredicate.js": {
+      "lines": {
+        "total": 217,
+        "covered": 185
+      }
+    },
+    "frontend/src/classicPipeline.js": {
+      "lines": {
+        "total": 83,
+        "covered": 70
+      }
+    },
+    "frontend/src/commitReveal.js": {
+      "lines": {
+        "total": 78,
+        "covered": 70
+      }
+    },
+    "frontend/src/composePreflight.js": {
+      "lines": {
+        "total": 121,
+        "covered": 105
+      }
+    },
+    "frontend/src/config.js": {
+      "lines": {
+        "total": 6,
+        "covered": 6
+      }
+    },
+    "frontend/src/connectivity.js": {
+      "lines": {
+        "total": 41,
+        "covered": 41
+      }
+    },
+    "frontend/src/contactValidation.js": {
+      "lines": {
+        "total": 152,
+        "covered": 130
+      }
+    },
+    "frontend/src/contacts.js": {
+      "lines": {
+        "total": 144,
+        "covered": 112
+      }
+    },
+    "frontend/src/contractIdStore.js": {
+      "lines": {
+        "total": 13,
+        "covered": 13
+      }
+    },
+    "frontend/src/contractInspector.js": {
+      "lines": {
+        "total": 78,
+        "covered": 64
+      }
+    },
+    "frontend/src/contractMeta.js": {
+      "lines": {
+        "total": 70,
+        "covered": 63
+      }
+    },
+    "frontend/src/contractStatus.js": {
+      "lines": {
+        "total": 14,
+        "covered": 13
+      }
+    },
+    "frontend/src/copyToClipboardResult.js": {
+      "lines": {
+        "total": 11,
+        "covered": 11
+      }
+    },
+    "frontend/src/csvExport.js": {
+      "lines": {
+        "total": 50,
+        "covered": 43
+      }
+    },
+    "frontend/src/dataHex.js": {
+      "lines": {
+        "total": 21,
+        "covered": 20
+      }
+    },
+    "frontend/src/dataLayer.js": {
+      "lines": {
+        "total": 147,
+        "covered": 136
+      }
+    },
+    "frontend/src/diagnostics.js": {
+      "lines": {
+        "total": 74,
+        "covered": 68
+      }
+    },
+    "frontend/src/envelopeDecoder.js": {
+      "lines": {
+        "total": 67,
+        "covered": 51
+      }
+    },
+    "frontend/src/escrowFlow.js": {
+      "lines": {
+        "total": 93,
+        "covered": 81
+      }
+    },
+    "frontend/src/explorerLink.js": {
+      "lines": {
+        "total": 19,
+        "covered": 18
+      }
+    },
+    "frontend/src/failedSubmitLog.js": {
+      "lines": {
+        "total": 20,
+        "covered": 12
+      }
+    },
+    "frontend/src/feeBumpPricing.js": {
+      "lines": {
+        "total": 69,
+        "covered": 61
+      }
+    },
+    "frontend/src/feeSetting.js": {
+      "lines": {
+        "total": 86,
+        "covered": 82
+      }
+    },
+    "frontend/src/freighter.js": {
+      "lines": {
+        "total": 1850,
+        "covered": 1358
+      }
+    },
+    "frontend/src/freighterAdapter.js": {
+      "lines": {
+        "total": 59,
+        "covered": 53
+      }
+    },
+    "frontend/src/friendbotResult.js": {
+      "lines": {
+        "total": 8,
+        "covered": 8
+      }
+    },
+    "frontend/src/friendbotUrlBuilder.js": {
+      "lines": {
+        "total": 40,
+        "covered": 39
+      }
+    },
+    "frontend/src/historyFee.js": {
+      "lines": {
+        "total": 30,
+        "covered": 30
+      }
+    },
+    "frontend/src/holderConsole.js": {
+      "lines": {
+        "total": 59,
+        "covered": 53
+      }
+    },
+    "frontend/src/horizonErrorParse.js": {
+      "lines": {
+        "total": 47,
+        "covered": 46
+      }
+    },
+    "frontend/src/inflightStore.js": {
+      "lines": {
+        "total": 145,
+        "covered": 130
+      }
+    },
+    "frontend/src/issuanceWizard.js": {
+      "lines": {
+        "total": 43,
+        "covered": 38
+      }
+    },
+    "frontend/src/issuerToml.js": {
+      "lines": {
+        "total": 217,
+        "covered": 215
+      }
+    },
+    "frontend/src/kitewellClient.js": {
+      "lines": {
+        "total": 244,
+        "covered": 160
+      }
+    },
+    "frontend/src/labNetwork.js": {
+      "lines": {
+        "total": 7,
+        "covered": 7
+      }
+    },
+    "frontend/src/ledgerAdapter.js": {
+      "lines": {
+        "total": 119,
+        "covered": 108
+      }
+    },
+    "frontend/src/ledgerClock.js": {
+      "lines": {
+        "total": 287,
+        "covered": 263
+      }
+    },
+    "frontend/src/lobstrAdapter.js": {
+      "lines": {
+        "total": 22,
+        "covered": 13
+      }
+    },
+    "frontend/src/lookalike.js": {
+      "lines": {
+        "total": 169,
+        "covered": 158
+      }
+    },
+    "frontend/src/main.jsx": {
+      "lines": {
+        "total": 22,
+        "covered": 0
+      }
+    },
+    "frontend/src/memoBuilder.js": {
+      "lines": {
+        "total": 37,
+        "covered": 29
+      }
+    },
+    "frontend/src/memoRequired.js": {
+      "lines": {
+        "total": 135,
+        "covered": 122
+      }
+    },
+    "frontend/src/memoryWalletAdapter.js": {
+      "lines": {
+        "total": 53,
+        "covered": 46
+      }
+    },
+    "frontend/src/multisigEnvelope.js": {
+      "lines": {
+        "total": 127,
+        "covered": 101
+      }
+    },
+    "frontend/src/network.js": {
+      "lines": {
+        "total": 76,
+        "covered": 49
+      }
+    },
+    "frontend/src/networkBadgeLabel.js": {
+      "lines": {
+        "total": 6,
+        "covered": 6
+      }
+    },
+    "frontend/src/networkContext.js": {
+      "lines": {
+        "total": 93,
+        "covered": 85
+      }
+    },
+    "frontend/src/networkHealth.js": {
+      "lines": {
+        "total": 201,
+        "covered": 187
+      }
+    },
+    "frontend/src/networkHealthPanelStore.js": {
+      "lines": {
+        "total": 14,
+        "covered": 9
+      }
+    },
+    "frontend/src/networkPresets.js": {
+      "lines": {
+        "total": 1,
+        "covered": 1
+      }
+    },
+    "frontend/src/offlineShell.js": {
+      "lines": {
+        "total": 36,
+        "covered": 35
+      }
+    },
+    "frontend/src/orderBook.js": {
+      "lines": {
+        "total": 45,
+        "covered": 43
+      }
+    },
+    "frontend/src/orderBookPair.js": {
+      "lines": {
+        "total": 28,
+        "covered": 26
+      }
+    },
+    "frontend/src/orderBookStream.js": {
+      "lines": {
+        "total": 434,
+        "covered": 393
+      }
+    },
+    "frontend/src/outgoingSponsorships.js": {
+      "lines": {
+        "total": 80,
+        "covered": 78
+      }
+    },
+    "frontend/src/passkeyAccount.js": {
+      "lines": {
+        "total": 99,
+        "covered": 65
+      }
+    },
+    "frontend/src/pathPaymentGuards.js": {
+      "lines": {
+        "total": 58,
+        "covered": 54
+      }
+    },
+    "frontend/src/pathPaymentQuote.js": {
+      "lines": {
+        "total": 87,
+        "covered": 84
+      }
+    },
+    "frontend/src/paths.js": {
+      "lines": {
+        "total": 39,
+        "covered": 38
+      }
+    },
+    "frontend/src/paymentMemo.js": {
+      "lines": {
+        "total": 26,
+        "covered": 23
+      }
+    },
+    "frontend/src/paymentStream.js": {
+      "lines": {
+        "total": 206,
+        "covered": 180
+      }
+    },
+    "frontend/src/paymentTimeline.js": {
+      "lines": {
+        "total": 397,
+        "covered": 367
+      }
+    },
+    "frontend/src/pendingActionRow.js": {
+      "lines": {
+        "total": 40,
+        "covered": 20
+      }
+    },
+    "frontend/src/persistentStore.js": {
+      "lines": {
+        "total": 290,
+        "covered": 263
+      }
+    },
+    "frontend/src/poolQuote.js": {
+      "lines": {
+        "total": 96,
+        "covered": 76
+      }
+    },
+    "frontend/src/poolShare.js": {
+      "lines": {
+        "total": 49,
+        "covered": 47
+      }
+    },
+    "frontend/src/resemblance.js": {
+      "lines": {
+        "total": 0,
+        "covered": 0
+      }
+    },
+    "frontend/src/retryWithBackoff.js": {
+      "lines": {
+        "total": 17,
+        "covered": 14
+      }
+    },
+    "frontend/src/rpcNetworkCheck.js": {
+      "lines": {
+        "total": 21,
+        "covered": 19
+      }
+    },
+    "frontend/src/sacAmount.js": {
+      "lines": {
+        "total": 26,
+        "covered": 24
+      }
+    },
+    "frontend/src/sendFormMemory.js": {
+      "lines": {
+        "total": 20,
+        "covered": 20
+      }
+    },
+    "frontend/src/sep10WebAuth.js": {
+      "lines": {
+        "total": 165,
+        "covered": 158
+      }
+    },
+    "frontend/src/sequenceCoordinator.js": {
+      "lines": {
+        "total": 229,
+        "covered": 209
+      }
+    },
+    "frontend/src/sequenceGapCheck.js": {
+      "lines": {
+        "total": 18,
+        "covered": 17
+      }
+    },
+    "frontend/src/signingRequirements.js": {
+      "lines": {
+        "total": 110,
+        "covered": 109
+      }
+    },
+    "frontend/src/simulationFees.js": {
+      "lines": {
+        "total": 212,
+        "covered": 184
+      }
+    },
+    "frontend/src/sorobanErrorDecode.js": {
+      "lines": {
+        "total": 187,
+        "covered": 168
+      }
+    },
+    "frontend/src/sponsorshipRevoke.js": {
+      "lines": {
+        "total": 187,
+        "covered": 153
+      }
+    },
+    "frontend/src/startup.js": {
+      "lines": {
+        "total": 11,
+        "covered": 11
+      }
+    },
+    "frontend/src/stellar.js": {
+      "lines": {
+        "total": 848,
+        "covered": 640
+      }
+    },
+    "frontend/src/streamManager.js": {
+      "lines": {
+        "total": 298,
+        "covered": 260
+      }
+    },
+    "frontend/src/submitFailure.js": {
+      "lines": {
+        "total": 24,
+        "covered": 15
+      }
+    },
+    "frontend/src/submitGuard.js": {
+      "lines": {
+        "total": 15,
+        "covered": 14
+      }
+    },
+    "frontend/src/submitModeSetting.js": {
+      "lines": {
+        "total": 10,
+        "covered": 9
+      }
+    },
+    "frontend/src/thresholdCheck.js": {
+      "lines": {
+        "total": 12,
+        "covered": 12
+      }
+    },
+    "frontend/src/trustlineLimitFormat.js": {
+      "lines": {
+        "total": 69,
+        "covered": 69
+      }
+    },
+    "frontend/src/txDetails.js": {
+      "lines": {
+        "total": 14,
+        "covered": 12
+      }
+    },
+    "frontend/src/txHistoryFilter.js": {
+      "lines": {
+        "total": 40,
+        "covered": 33
+      }
+    },
+    "frontend/src/txInspector.js": {
+      "lines": {
+        "total": 129,
+        "covered": 102
+      }
+    },
+    "frontend/src/txLog.js": {
+      "lines": {
+        "total": 18,
+        "covered": 11
+      }
+    },
+    "frontend/src/txStatusWatch.js": {
+      "lines": {
+        "total": 124,
+        "covered": 112
+      }
+    },
+    "frontend/src/useContacts.js": {
+      "lines": {
+        "total": 17,
+        "covered": 16
+      }
+    },
+    "frontend/src/useMemoRequiredCheck.js": {
+      "lines": {
+        "total": 44,
+        "covered": 43
+      }
+    },
+    "frontend/src/useResource.js": {
+      "lines": {
+        "total": 22,
+        "covered": 0
+      }
+    },
+    "frontend/src/validateAssetCode.js": {
+      "lines": {
+        "total": 6,
+        "covered": 6
+      }
+    },
+    "frontend/src/validatePaymentAmount.js": {
+      "lines": {
+        "total": 11,
+        "covered": 11
+      }
+    },
+    "frontend/src/walletAdapter.js": {
+      "lines": {
+        "total": 68,
+        "covered": 66
+      }
+    },
+    "frontend/src/walletCapabilities.js": {
+      "lines": {
+        "total": 15,
+        "covered": 15
+      }
+    },
+    "frontend/src/walletConnectAdapter.js": {
+      "lines": {
+        "total": 72,
+        "covered": 62
+      }
+    },
+    "frontend/src/walletErrors.js": {
+      "lines": {
+        "total": 20,
+        "covered": 19
+      }
+    },
+    "frontend/src/walletRegistry.js": {
+      "lines": {
+        "total": 44,
+        "covered": 38
+      }
+    },
+    "frontend/src/walletShared.js": {
+      "lines": {
+        "total": 35,
+        "covered": 34
+      }
+    },
+    "frontend/src/walletTestUtils.js": {
+      "lines": {
+        "total": 40,
+        "covered": 33
+      }
+    },
+    "frontend/src/xbullAdapter.js": {
+      "lines": {
+        "total": 24,
+        "covered": 16
+      }
+    },
+    "backend/src/addressValidate.js": {
+      "lines": {
+        "total": 15,
+        "covered": 15
+      }
+    },
+    "backend/src/app.js": {
+      "lines": {
+        "total": 1168,
+        "covered": 1043
+      }
+    },
+    "backend/src/assetCodeValidate.js": {
+      "lines": {
+        "total": 48,
+        "covered": 48
+      }
+    },
+    "backend/src/assetCodeValidateConstants.js": {
+      "lines": {
+        "total": 26,
+        "covered": 26
+      }
+    },
+    "backend/src/auditLog.js": {
+      "lines": {
+        "total": 458,
+        "covered": 382
+      }
+    },
+    "backend/src/auth.js": {
+      "lines": {
+        "total": 620,
+        "covered": 538
+      }
+    },
+    "backend/src/balanceHistory.js": {
+      "lines": {
+        "total": 992,
+        "covered": 870
+      }
+    },
+    "backend/src/cacheTtlMap.js": {
+      "lines": {
+        "total": 59,
+        "covered": 59
+      }
+    },
+    "backend/src/clientKey.js": {
+      "lines": {
+        "total": 101,
+        "covered": 101
+      }
+    },
+    "backend/src/config.js": {
+      "lines": {
+        "total": 377,
+        "covered": 365
+      }
+    },
+    "backend/src/contractIds.js": {
+      "lines": {
+        "total": 39,
+        "covered": 39
+      }
+    },
+    "backend/src/corsAllowlist.js": {
+      "lines": {
+        "total": 45,
+        "covered": 45
+      }
+    },
+    "backend/src/envValidate.js": {
+      "lines": {
+        "total": 100,
+        "covered": 100
+      }
+    },
+    "backend/src/envValidateConstants.js": {
+      "lines": {
+        "total": 9,
+        "covered": 9
+      }
+    },
+    "backend/src/errorResponseShape.js": {
+      "lines": {
+        "total": 26,
+        "covered": 26
+      }
+    },
+    "backend/src/healthSnapshot.js": {
+      "lines": {
+        "total": 51,
+        "covered": 49
+      }
+    },
+    "backend/src/horizonRetry.js": {
+      "lines": {
+        "total": 85,
+        "covered": 77
+      }
+    },
+    "backend/src/index.js": {
+      "lines": {
+        "total": 113,
+        "covered": 0
+      }
+    },
+    "backend/src/indexer.js": {
+      "lines": {
+        "total": 224,
+        "covered": 196
+      }
+    },
+    "backend/src/indexerDecode.js": {
+      "lines": {
+        "total": 89,
+        "covered": 74
+      }
+    },
+    "backend/src/logRedact.js": {
+      "lines": {
+        "total": 92,
+        "covered": 92
+      }
+    },
+    "backend/src/logRedactConstants.js": {
+      "lines": {
+        "total": 29,
+        "covered": 29
+      }
+    },
+    "backend/src/mapBalances.js": {
+      "lines": {
+        "total": 88,
+        "covered": 88
+      }
+    },
+    "backend/src/multisigProposals.js": {
+      "lines": {
+        "total": 775,
+        "covered": 661
+      }
+    },
+    "backend/src/muxedAddressSplit.js": {
+      "lines": {
+        "total": 181,
+        "covered": 181
+      }
+    },
+    "backend/src/networkConfig.js": {
+      "lines": {
+        "total": 116,
+        "covered": 112
+      }
+    },
+    "backend/src/networkConfigResolve.js": {
+      "lines": {
+        "total": 54,
+        "covered": 54
+      }
+    },
+    "backend/src/networkConfigResolveErrors.js": {
+      "lines": {
+        "total": 44,
+        "covered": 44
+      }
+    },
+    "backend/src/paginationParams.js": {
+      "lines": {
+        "total": 182,
+        "covered": 182
+      }
+    },
+    "backend/src/paginationParamsErrors.js": {
+      "lines": {
+        "total": 17,
+        "covered": 17
+      }
+    },
+    "backend/src/paymentRecordMap.js": {
+      "lines": {
+        "total": 108,
+        "covered": 108
+      }
+    },
+    "backend/src/rateLimit.js": {
+      "lines": {
+        "total": 216,
+        "covered": 216
+      }
+    },
+    "backend/src/requestIdMiddleware.js": {
+      "lines": {
+        "total": 130,
+        "covered": 122
+      }
+    },
+    "backend/src/requestTimeout.js": {
+      "lines": {
+        "total": 93,
+        "covered": 93
+      }
+    },
+    "backend/src/requestTimeoutErrors.js": {
+      "lines": {
+        "total": 23,
+        "covered": 23
+      }
+    },
+    "backend/src/routeValidation.js": {
+      "lines": {
+        "total": 260,
+        "covered": 250
+      }
+    },
+    "backend/src/securityHeaders.js": {
+      "lines": {
+        "total": 21,
+        "covered": 21
+      }
+    },
+    "backend/src/signerWeightValidate.js": {
+      "lines": {
+        "total": 68,
+        "covered": 68
+      }
+    },
+    "backend/src/signerWeightValidateConstants.js": {
+      "lines": {
+        "total": 24,
+        "covered": 24
+      }
+    },
+    "backend/src/sorobanRpc.js": {
+      "lines": {
+        "total": 80,
+        "covered": 74
+      }
+    },
+    "backend/src/sponsorAuth.js": {
+      "lines": {
+        "total": 51,
+        "covered": 49
+      }
+    },
+    "backend/src/sponsorLedger.js": {
+      "lines": {
+        "total": 48,
+        "covered": 48
+      }
+    },
+    "backend/src/sponsorPolicy.js": {
+      "lines": {
+        "total": 148,
+        "covered": 131
+      }
+    },
+    "backend/src/sponsorService.js": {
+      "lines": {
+        "total": 112,
+        "covered": 101
+      }
+    },
+    "backend/src/streamGateway.js": {
+      "lines": {
+        "total": 257,
+        "covered": 237
+      }
+    },
+    "backend/src/transactionFee.js": {
+      "lines": {
+        "total": 51,
+        "covered": 50
+      }
+    },
+    "backend/src/transactionService.js": {
+      "lines": {
+        "total": 1122,
+        "covered": 946
+      }
+    },
+    "backend/src/store/errors.js": {
+      "lines": {
+        "total": 28,
+        "covered": 28
+      }
+    },
+    "backend/src/store/fileStore.js": {
+      "lines": {
+        "total": 251,
+        "covered": 205
+      }
+    },
+    "backend/src/store/index.js": {
+      "lines": {
+        "total": 61,
+        "covered": 0
+      }
+    },
+    "backend/src/store/kv.js": {
+      "lines": {
+        "total": 58,
+        "covered": 54
+      }
+    },
+    "backend/src/store/memoryStore.js": {
+      "lines": {
+        "total": 102,
+        "covered": 100
+      }
+    },
+    "backend/src/store/migrate.js": {
+      "lines": {
+        "total": 60,
+        "covered": 54
+      }
+    },
+    "backend/src/store/migrations/001_metadata.js": {
+      "lines": {
+        "total": 19,
+        "covered": 19
+      }
+    },
+    "backend/src/store/migrations/002_audit_log.js": {
+      "lines": {
+        "total": 24,
+        "covered": 24
+      }
+    },
+    "contracts/byte32_commit_reveal/src/lib.rs": {
+      "lines": {
+        "total": 54,
+        "covered": 53
+      }
+    },
+    "contracts/byte32_commit_reveal/src/storage.rs": {
+      "lines": {
+        "total": 14,
+        "covered": 14
+      }
+    },
+    "contracts/byte32_commit_reveal/src/types.rs": {
+      "lines": {
+        "total": 2,
+        "covered": 0
+      }
+    },
+    "contracts/kitewell/src/lib.rs": {
+      "lines": {
+        "total": 970,
+        "covered": 937
+      }
+    },
+    "contracts/name_length_guard/src/lib.rs": {
+      "lines": {
+        "total": 14,
+        "covered": 12
+      }
+    },
+    "contracts/name_length_guard/src/name.rs": {
+      "lines": {
+        "total": 22,
+        "covered": 22
+      }
+    },
+    "contracts/passkey_account/src/lib.rs": {
+      "lines": {
+        "total": 68,
+        "covered": 64
+      }
+    },
+    "contracts/register_once_guard/src/lib.rs": {
+      "lines": {
+        "total": 19,
+        "covered": 18
+      }
+    },
+    "contracts/register_once_guard/src/register.rs": {
+      "lines": {
+        "total": 5,
+        "covered": 5
+      }
+    }
+  }
+}
