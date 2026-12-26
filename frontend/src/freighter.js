@@ -119,6 +119,7 @@ import {
   sorobanConfirmError,
   sorobanSimulateError,
 } from "./sorobanErrorDecode";
+import { submitClassicTransaction as submitWithRecovery } from "./submitRecovery";
 
 export {
   FREIGHTER_CANCELLED_CODE,
@@ -2158,7 +2159,7 @@ async function signAndSubmit(transaction, publicKey, options = {}) {
         rememberSubmission(signed, { sourceAccount: publicKey, ...meta });
         const record = await submitEnvelopeThroughBackend(signed);
         if (record) return horizonResponseFromRecord(record);
-        return getServer().submitTransaction(signed);
+        return submitToHorizon(signed);
       },
       rebuild: bypassCoordinator
         ? undefined
@@ -2285,6 +2286,19 @@ export async function signForCosignWithFreighter(unsignedXdr, publicKey) {
   return signedTx.toXDR();
 }
 
+/**
+ * Send a signed classic envelope to Horizon with timeout recovery: an
+ * ambiguous response is resolved by watching the hash and resubmitting the
+ * same envelope, never a different one.
+ */
+function submitToHorizon(signed, server = getServer()) {
+  return submitWithRecovery(signed, {
+    submit: (envelope) => server.submitTransaction(envelope),
+    loadTransaction: (hash) => server.transactions().transaction(hash).call(),
+    networkPassphrase: currentPassphrase(),
+  });
+}
+
 /** Map a Horizon rejection that the pipeline did not already map. */
 async function mapClassicFailure(run) {
   try {
@@ -2320,7 +2334,7 @@ async function submitSignedTransaction(signedTx, meta = {}) {
         rememberSubmission(signed, record);
         const backendRecord = await submitEnvelopeThroughBackend(signed);
         if (backendRecord) return horizonResponseFromRecord(backendRecord);
-        return getServer().submitTransaction(signed);
+        return submitToHorizon(signed);
       },
     })
   );
@@ -2685,6 +2699,14 @@ export function buildComposedTransaction(sourceAccount, entries) {
  * compose panel can point the user at the failing step.
  */
 export function getFailedOperationIndex(error) {
+  if (Array.isArray(error?.transactionFailure?.operations)) {
+    const failedOperation = error.transactionFailure.operations.find(
+      (operation) => operation && operation.code
+    );
+    if (failedOperation && Number.isInteger(failedOperation.index)) {
+      return failedOperation.index;
+    }
+  }
   const codes =
     error?.response?.data?.extras?.result_codes?.operations ?? error?.response?.data?.extras?.result_codes?.operations;
   if (Array.isArray(codes)) {
@@ -2774,7 +2796,7 @@ export async function submitComposedOperations(publicKey, entries, { onFindings,
   rememberSubmission(signedTx, { label: "compose", sourceAccount: publicKey });
 
   try {
-    const result = await server.submitTransaction(signedTx);
+    const result = await submitToHorizon(signedTx, server);
     return result;
   } catch (error) {
     const idx = getFailedOperationIndex(error);

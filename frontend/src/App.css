@@ -114,6 +114,31 @@ body {
   background: var(--info);
   color: #041018;
 }
+
+/* Submitted but not yet confirmed: waiting on the recovery watch. */
+.awaiting-banner {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 49;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.awaiting-banner .toast__link {
+  color: var(--sun);
+}
 @keyframes rise {
   from {
     opacity: 0;

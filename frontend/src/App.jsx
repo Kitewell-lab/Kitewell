@@ -280,6 +280,8 @@ import {
 } from "./pathPaymentQuote";
 import { decodeTransactionEnvelope } from "./txInspector";
 import SigningPassphraseConfirmation from "./SigningPassphraseConfirmation";
+import { SUBMIT_EXPIRED_CODE } from "./submitFailure";
+import { subscribeSubmissionEvents } from "./submitRecovery";
 import WalletPicker from "./WalletPicker";
 import LedgerAccountPicker from "./LedgerAccountPicker";
 import {
@@ -805,6 +807,7 @@ export default function App() {
   const [streamState, setStreamState] = useState(null);
   const [txWatch, setTxWatch] = useState(null);
   const [txWatchError, setTxWatchError] = useState(null);
+  const [awaitingSubmit, setAwaitingSubmit] = useState(null);
   const [hashForm, setHashForm] = useState("");
   const [hashError, setHashError] = useState(null);
   const streamSessionRef = useRef(null);
@@ -1023,8 +1026,10 @@ export default function App() {
     const codes = error?.transactionFailure?.operations?.map(operation => operation.code) ??
       error?.response?.data?.extras?.result_codes?.operations ?? [];
     const safeCodes = (Array.isArray(codes) ? codes : []).filter(code => typeof code === "string" && /^op_[a-z_]+$/.test(code)).slice(0, 3);
-    const result = decoded?.message || (submitFailureResult(error) === "cancelled" ? "cancelled" :
-      safeCodes.length ? "failed: " + safeCodes.join(", ") : "failed");
+    const failureResult = submitFailureResult(error);
+    const result = decoded?.message || (failureResult === "cancelled" || failureResult === "expired"
+      ? failureResult
+      : safeCodes.length ? "failed: " + safeCodes.join(", ") : "failed");
     void persistentStore.append("failed", historyKey, {
       operationType,
       network: networkId,
@@ -1034,6 +1039,18 @@ export default function App() {
       time: new Date().toISOString(),
     }).catch(() => {});
   };
+
+  useEffect(() => subscribeSubmissionEvents((event) => {
+    if (event?.type === "pending") {
+      setAwaitingSubmit(event);
+      return;
+    }
+    setAwaitingSubmit((current) => {
+      if (!current) return null;
+      if (!event?.hash || !current.hash || current.hash === event.hash) return null;
+      return current;
+    });
+  }), []);
 
   /** Show a decoded Soroban failure and keep its diagnostics behind details. */
   const showContractFailure = (error, fallback) => {
@@ -1776,6 +1793,14 @@ export default function App() {
 
   const handleSubmitFailure = async (error, existingMessage) => {
     trackFailedSubmit(loading || "submit", error);
+    if (error?.code === SUBMIT_EXPIRED_CODE || error?.outcome === "expired") {
+      showToast(
+        error.message || "The transaction outcome stayed unknown until its time bound passed.",
+        "error",
+        error.explorerUrl || null
+      );
+      return;
+    }
     if (!isTxBadSeqFailure(error)) {
       showToast(existingMessage || error?.decoded?.message || error.message || "Transaction failed.", "error");
       return;
@@ -1999,6 +2024,7 @@ export default function App() {
       setOfferWatch(null);
       setOfferWatchError(null);
       setHorizonNotice(null);
+      setAwaitingSubmit(null);
       const next = persist ? setActiveNetwork(id) : getActiveNetwork();
       streamManager.setNetwork(id, next.horizonUrl);
       ledgerClock.restart({ networkId: id, horizonUrl: next.horizonUrl });
@@ -6332,6 +6358,23 @@ export default function App() {
             <a
               className="toast__link"
               href={toast.explorerUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View on explorer ↗
+            </a>
+          )}
+        </div>
+      )}
+
+      {awaitingSubmit && (
+        <div className="awaiting-banner" role="status" aria-live="polite">
+          <span className="eyebrow">Submitted, awaiting confirmation</span>
+          <code>{awaitingSubmit.hash}</code>{" "}
+          {awaitingSubmit.explorerUrl && (
+            <a
+              className="toast__link"
+              href={awaitingSubmit.explorerUrl}
               target="_blank"
               rel="noreferrer"
             >

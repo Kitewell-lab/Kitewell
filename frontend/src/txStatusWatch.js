@@ -232,6 +232,8 @@ function ledgerWake(clock, { setTimeoutFn, clearTimeoutFn, nowMs }) {
  * @param {string} [options.networkId] Network the explorer link points at.
  * @param {(hash: string) => string} [options.explorerUrlFor] Explorer link builder.
  * @param {(snapshot: object) => void} [options.onUpdate] Called per read.
+ * @param {(snapshot: object) => Promise<void>|void} [options.onPending] Called after
+ *   a pending read, before the next wait.
  * @returns {Promise<{ hash: string, status: string, code: string|null,
  *   operationCodes: string[], attempts: number, explorerUrl: string }>}
  */
@@ -254,6 +256,7 @@ export async function watchTransactionStatus({
   networkId = getActiveNetworkId(),
   explorerUrlFor = (value) => buildTransactionExplorerUrl(networkId, value),
   onUpdate,
+  onPending,
 } = {}) {
   const txHash = normaliseTxHash(hash);
   const deadline = resolveDeadlineMs({
@@ -367,6 +370,7 @@ export async function watchTransactionStatus({
       // Success, a failed result and the passed max time all end the watch; only a
       // transaction nobody has heard of yet keeps it running.
       if (snapshot.status !== "pending") return snapshot;
+      if (onPending) await onPending(snapshot);
       if (wake) {
         await wake.wait(deadline);
       } else {
