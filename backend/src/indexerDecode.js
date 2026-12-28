@@ -30,7 +30,7 @@ function topicList(event) {
  * @param {object} event RPC event, either XDR-shaped or already native (tests).
  * @param {string} contractId
  */
-export function decodeRegistryEvent(event, contractId) {
+export function decodeRegistryEvent(event, contractId, network = null) {
   const id = String(event.id ?? "");
   const ledger = Number(event.ledger ?? event.ledgerSeq ?? 0) || 0;
   const txHash = event.txHash ?? event.transactionHash ?? null;
@@ -42,6 +42,7 @@ export function decodeRegistryEvent(event, contractId) {
     ledger,
     txHash,
     contractId,
+    network,
     topics,
   };
 

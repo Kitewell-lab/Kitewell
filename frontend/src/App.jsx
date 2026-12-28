@@ -34,6 +34,16 @@ import { useMemoRequiredCheck } from "./useMemoRequiredCheck.js";
 import { checkRpcNetworkAgreement } from "./rpcNetworkCheck";
 import ContactsPanel from "./ContactsPanel.jsx";
 import AddressDisplay from "./AddressDisplay.jsx";
+import VerificationBadge from "./VerificationBadge.jsx";
+import {
+  fetchBuilderVerification,
+  fetchDirectoryVerification,
+} from "./verificationBadge.js";
+import {
+  THEME_OPTIONS,
+  readStoredTheme,
+  writeStoredTheme,
+} from "./themePreference.js";
 import LookalikeConfirmation from "./LookalikeConfirmation.jsx";
 import {
   buildLookalikeIndex,
@@ -495,17 +505,7 @@ function liquidityPoolReserveDescriptor(reserve) {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("Wallet");
-  const [theme, setTheme] = useState(() => {
-    try {
-      const stored = localStorage.getItem("kitewell.theme");
-      if (stored === "light" || stored === "dark" || stored === "high-contrast") {
-        return stored;
-      }
-    } catch {
-      /* ignore */
-    }
-    return "system";
-  });
+  const [theme, setTheme] = useState(() => readStoredTheme(globalThis.localStorage));
   const [bookPair, setBookPair] = useState(readStoredOrderBookPair);
   const [bookResult, setBookResult] = useState(null);
   const [bookStream, setBookStream] = useState(null);
@@ -711,14 +711,13 @@ export default function App() {
   const [feeNotice, setFeeNotice] = useState(null);
   const [labState, setLabState] = useState(null);
   const [labStateError, setLabStateError] = useState(null);
-  // homeDomain removed for simplification - verification uses publicKey only
-  const [verification, setVerification] = useState(null);
-  const [checkedAt, setCheckedAt] = useState(null);
   const [outgoingSponsorships, setOutgoingSponsorships] = useState(null);
   const [sponsorshipsError, setSponsorshipsError] = useState(null);
   const [builderAddress, setBuilderAddress] = useState("");
   const [builderLookupResult, setBuilderLookupResult] = useState(null);
   const [builderLookupError, setBuilderLookupError] = useState(null);
+  const [verifications, setVerifications] = useState({});
+  const [verificationLoading, setVerificationLoading] = useState(false);
   const [adminState, setAdminState] = useState(null);
   const [proposeAdminForm, setProposeAdminForm] = useState({ address: "" });
   const [registerForm, setRegisterForm] = useState({ name: "" });
@@ -1420,31 +1419,70 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    try {
-      if (theme === "system") {
-        localStorage.removeItem("kitewell.theme");
-      } else {
-        localStorage.setItem("kitewell.theme", theme);
+    writeStoredTheme(theme, globalThis.localStorage);
+    const root = document.documentElement;
+    const query = (text) => (typeof window.matchMedia === "function"
+      ? window.matchMedia(text)
+      : { matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+    const media = query("(prefers-color-scheme: dark)");
+    const contrast = query("(prefers-contrast: more)");
+    const apply = () => {
+      let resolved = theme;
+      if (theme !== "light" && theme !== "dark" && theme !== "high-contrast") {
+        resolved = contrast.matches
+          ? "high-contrast"
+          : media.matches
+            ? "dark"
+            : "light";
       }
-    } catch {
-      /* ignore */
+      root.setAttribute("data-theme", resolved);
+    };
+    apply();
+    if (theme === "system") {
+      media.addEventListener?.("change", apply);
+      contrast.addEventListener?.("change", apply);
+      return () => {
+        media.removeEventListener?.("change", apply);
+        contrast.removeEventListener?.("change", apply);
+      };
     }
+    return undefined;
   }, [theme]);
 
+  const loadVerification = useCallback(
+    async (address, { force = false } = {}) => {
+      if (!address) return null;
+      if (!force) {
+        const existing = verifications[address];
+        if (existing) return existing;
+      }
+      setVerificationLoading(true);
+      try {
+        const result = await fetchBuilderVerification(address, { network: networkId });
+        setVerifications((previous) => ({ ...previous, [address]: result }));
+        return result;
+      } catch (error) {
+        const failed = {
+          status: "fetch_failed",
+          builderAddress: address,
+          error: error?.message || "Verification failed.",
+          checkedAt: new Date().toISOString(),
+        };
+        setVerifications((previous) => ({ ...previous, [address]: failed }));
+        return failed;
+      } finally {
+        setVerificationLoading(false);
+      }
+    },
+    [networkId, verifications]
+  );
+
   useEffect(() => {
-    const html = document.documentElement;
-    if (theme === "system") {
-      html.setAttribute("data-theme", "light");
-      const mql = window.matchMedia("(prefers-color-scheme: dark)");
-      const handleChange = (e) => {
-        html.setAttribute("data-theme", e.matches ? "dark" : "light");
-      };
-      mql.addListener(handleChange);
-      return () => mql.removeListener(handleChange);
-    } else {
-      html.setAttribute("data-theme", theme);
-    }
-  }, [theme]);
+    if (!publicKey) return;
+    void loadVerification(publicKey, { force: true });
+    // Only reload when the connected account or network changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publicKey, networkId]);
 
   useEffect(() => {
     syncSequenceSession(networkId, publicKey);
@@ -1722,23 +1760,6 @@ export default function App() {
       setLoading("");
     }
   }, [activeNetwork, networkId, publicKey, ledgerClock]);
-
-  // loadVerification removed - verification fetching done inline in useEffect
-
-  useEffect(() => {
-    if (!publicKey) return;
-    fetch(`/api/verification?builderAddress=${encodeURIComponent(publicKey)}`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`Verification API returned ${res.status}`);
-        return res.json();
-      })
-      .then((data) => {
-        setVerification(data);
-      })
-      .catch(() => {
-        setVerification({ status: "fetch_failed", builderAddress: publicKey });
-      });
-  }, [publicKey]);
 
   const handleClawbackClaimable = async (balance) => {
     if (!publicKey) return showToast("Connect a wallet first.", "error");
@@ -4740,14 +4761,6 @@ export default function App() {
       const key = labNetworkKey(selected);
       if (labNetworkKey(getActiveNetwork()) !== key) return null;
       setLabInfo({ key, health, network });
-      // Detect reset condition: if sequence is far below recorded or Horizon
-      // oldest ledger is newer than recorded
-      if (network && network.lastLedger && network.lastLedger.closeLedger) {
-        const seqDiff = (network.lastLedger.closeLedger - (network.lastLedger.sequence ?? 0));
-        if (seqDiff > 0 && seqDiff < 20) {
-          // Note: lag detected, could show banner later
-        }
-      }
       setLabError(error);
       const { id } = activeContract(local, network.contract.kitewell);
       await refreshLabState(id);
@@ -4851,9 +4864,9 @@ export default function App() {
     }
     setLoading("builder-lookup");
     try {
-      setBuilderLookupResult(
-        await readKitewellBuilder(contractId, builderAddress)
-      );
+      const result = await readKitewellBuilder(contractId, builderAddress);
+      setBuilderLookupResult(result);
+      await loadVerification(result.address ?? builderAddress, { force: true });
     } catch (err) {
       setBuilderLookupError(err.message || "Builder lookup failed.");
     } finally {
@@ -5523,6 +5536,24 @@ export default function App() {
         setBuilderList((previous) =>
           appendBuilderPage(previous, { ...page, start }, contractId)
         );
+        const addresses = page.rows.map((row) => row.address).filter(Boolean);
+        if (addresses.length > 0) {
+          try {
+            const directory = await fetchDirectoryVerification(addresses, {
+              network: networkId,
+            });
+            setVerifications((previous) => {
+              const next = { ...previous };
+              for (const entry of directory.entries || []) {
+                const key = entry.address || entry.builderAddress;
+                if (key) next[key] = entry;
+              }
+              return next;
+            });
+          } catch {
+            // Directory badges are optional; errors stay display-only.
+          }
+        }
       } catch (err) {
         if (!append) setBuilderList(null);
         setBuilderListError(
@@ -5532,7 +5563,7 @@ export default function App() {
         setLoading("");
       }
     },
-    [activeContractId]
+    [activeContractId, networkId]
   );
 
   const updateSponsorBundleField = (changes) => {
@@ -6502,7 +6533,29 @@ export default function App() {
         </div>
       )}
 
-      <header className="header" style={{ transition: "none" }}>
+      {publicKey && connectedWallet && getWalletAdapter().confirmNetwork && confirmedPassphrase !== activeNetwork.passphrase && (
+        <SigningPassphraseConfirmation
+          network={activeNetwork}
+          walletName={walletName}
+          confirmLabel="Confirm signing network"
+          cancelLabel="Disconnect"
+          onConfirm={() => {
+            getWalletAdapter().confirmNetwork(activeNetwork.passphrase);
+            setConfirmedPassphrase(activeNetwork.passphrase);
+          }}
+          onCancel={handleDisconnect}
+        />
+      )}
+
+      {devicePrompt && (
+        <div className="info-box info-box--warning" role="status">
+          <span className="eyebrow">Confirm on your Ledger</span>
+          <p className="muted">Check that the device shows the same before you approve.</p>
+          <ul>{devicePrompt.lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
+        </div>
+      )}
+
+      <header className="header">
         <div className="header__brand">
           <KitewellMark />
           <div className="header__titles">
@@ -6607,13 +6660,14 @@ export default function App() {
             id="theme-select"
             className="input input--compact"
             value={theme}
-            onChange={(e) => setTheme(e.target.value)}
+            onChange={(event) => setTheme(event.target.value)}
             aria-label="Theme"
           >
-            <option value="system">System default</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-            <option value="high-contrast">High contrast</option>
+            {THEME_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </label>
       </header>
@@ -10701,6 +10755,7 @@ export default function App() {
                                 <span className="muted balance-row__issuer">
                                   <AddressDisplay address={row.address} />
                                 </span>
+                                <VerificationBadge verification={verifications[row.address]} />
                               </div>
                             </li>
                           ))}
@@ -10774,67 +10829,51 @@ export default function App() {
                       ) : (
                         <span className="muted">{builderLookupResult.label}</span>
                       )}
+                      <VerificationBadge
+                        verification={
+                          verifications[builderLookupResult.address ?? builderAddress]
+                        }
+                      />
                     </div>
                   )}
 
                   <div className="info-box">
-                    <span className="eyebrow">Verification badge</span>
-                    {verification ? (
+                    <span className="eyebrow">Home-domain verification</span>
+                    {publicKey ? (
                       <>
-                        <span
-                          className={`badge badge--${verification.status}`}
-                          title={
-                            verification.status === "verified"
-                              ? "Your home domain stellar.toml lists your address."
-                              : verification.status === "mismatched"
-                                ? "Your home domain stellar.toml was found, but your address is not listed."
-                                : verification.status === "no_home_domain"
-                                  ? "No home domain set. Set one with setOptions."
-                                  : "Could not fetch your home domain stellar.toml."
-                          }
-                        >
-                          {verification.status === "verified"
-                            ? "✓ Verified"
-                            : verification.status === "mismatched"
-                              ? "✗ Mismatched"
-                              : verification.status === "no_home_domain"
-                                ? "— No home domain"
-                                : "✗ Fetch failed"}
-                        </span>
-                        <p className="muted" style={{ marginTop: 6 }}>
-                          Checked: {checkedAt || "—"}
+                        <VerificationBadge verification={verifications[publicKey]} />
+                        <p className="muted">
+                          {verifications[publicKey]?.checkedAt
+                            ? `Checked: ${verifications[publicKey].checkedAt}`
+                            : "No verification result yet."}
                         </p>
+                        <button
+                          className="btn btn--secondary btn--sm"
+                          type="button"
+                          onClick={() => loadVerification(publicKey, { force: true })}
+                          disabled={verificationLoading}
+                        >
+                          {verificationLoading ? (
+                            <>
+                              <Spinner /> Checking…
+                            </>
+                          ) : (
+                            "Check again"
+                          )}
+                        </button>
                       </>
                     ) : (
-                      <p className="muted">No verification yet.</p>
+                      <p className="muted">Connect a wallet to check its builder badge.</p>
                     )}
                   </div>
-                  <button
-                    className="btn btn--secondary"
-                    type="button"
-                    onClick={() => {
-                      setCheckedAt(new Date().toISOString());
-                    }}
-                    disabled={loading === "verify"}
-                  >
-                    {loading === "verify" ? (
-                      <>
-                        <Spinner /> Checking…
-                      </>
-                    ) : (
-                      "Check again"
-                    )}
-                  </button>
                   <div className="info-box info-box--warning">
                     <span className="eyebrow">Builder self-check guidance</span>
-                    <p className="muted" style={{ marginTop: 6 }}>
-                      To verify your builder account, add your address to the
-                      <code>ACCOUNTS</code> array in your home domain&apos;s
-                      <code>stellar.toml</code> and set a <code>home_domain</code> via
-                      <code>setOptions</code>. Then click &quot;Check again&quot;.
-                    </p>
-                    <p className="muted" style={{ marginTop: 6 }}>
-                      Required TOML additions:
+                    <p className="muted">
+                      Set a <code>home_domain</code> on your account with
+                      <code>setOptions</code>, host
+                      <code>https://&lt;domain&gt;/.well-known/stellar.toml</code>, and list
+                      your address in its top-level <code>ACCOUNTS</code> array. Then click
+                      &quot;Check again&quot;.
                     </p>
                     <pre className="code-block">
 {`ACCOUNTS = [
@@ -10842,71 +10881,7 @@ export default function App() {
 ]`}
                     </pre>
                   </div>
-                  <div className="info-box">
-                    <span className="eyebrow">Verification badge</span>
-                    {verification ? (
-                      <>
-                        <span
-                          className={`badge badge--${verification.status}`}
-                          title={
-                            verification.status === "verified"
-                              ? "Your home domain stellar.toml lists your address."
-                              : verification.status === "mismatched"
-                                ? "Your home domain stellar.toml was found, but your address is not listed."
-                                : verification.status === "no_home_domain"
-                                  ? "No home domain set. Set one with setOptions."
-                                  : "Could not fetch your home domain stellar.toml."
-                          }
-                        >
-                          {verification.status === "verified"
-                            ? "✓ Verified"
-                            : verification.status === "mismatched"
-                              ? "✗ Mismatched"
-                              : verification.status === "no_home_domain"
-                                ? "— No home domain"
-                                : "✗ Fetch failed"}
-                        </span>
-                        <p className="muted" style={{ marginTop: 6 }}>
-                          Checked: {checkedAt || "—"}
-                        </p>
-                      </>
-                    ) : (
-                      <p className="muted">No verification yet.</p>
-                    )}
-                  </div>
-                  <button
-                    className="btn btn--secondary"
-                    type="button"
-                    onClick={() => {
-                      setCheckedAt(new Date().toISOString());
-                    }}
-                    disabled={loading === "verify"}
-                  >
-                    {loading === "verify" ? (
-                      <>
-                        <Spinner /> Checking…
-                      </>
-                    ) : (
-                      "Check again"
-                    )}
-                  </button>
-                  <div className="info-box info-box--warning">
-                    <span className="eyebrow">Builder self-check guidance</span>
-                    <p className="muted" style={{ marginTop: 6 }}>
-                      To verify your builder account, add your address to the
-                      <code>ACCOUNTS</code> array in your home domain&apos;s
-                      <code>stellar.toml</code> and set a <code>home_domain</code> via
-                      <code>setOptions</code>. Then click &quot;Check again&quot;.
-                    </p>
-                    <p className="muted" style={{ marginTop: 6 }}>
-                      Required TOML additions:
-                    </p>
-                    <pre className="code-block">
-{`ACCOUNTS = [
-  "${publicKey || "G..."}"
-]`}
-                    </pre>
-                  </div>
+
                   <form className="form" onSubmit={handleRegister}>
                     <label className="label" htmlFor="builder-name">
                       Builder name

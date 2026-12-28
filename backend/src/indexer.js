@@ -21,6 +21,7 @@ export function createIndexer({
   startLedger = null,
   intervalMs = DEFAULT_INTERVAL_MS,
   pageLimit = DEFAULT_PAGE_LIMIT,
+  network = null,
   sleep = defaultSleep,
   beforeCommit = null,
 } = {}) {
@@ -113,7 +114,7 @@ export function createIndexer({
       return { ingested: 0, caughtUp: true };
     }
 
-    const rows = events.map((event) => decodeRegistryEvent(event, contractId));
+    const rows = events.map((event) => decodeRegistryEvent(event, contractId, network));
     await commitPage(rows, nextCursor);
     backoffMs = 0;
     return {
@@ -218,6 +219,7 @@ export function startIndexerFromEnv({ store, env = process.env, rpc, network }) 
     startLedger: env.INDEXER_START_LEDGER || null,
     intervalMs: Number(env.INDEXER_INTERVAL_MS) || DEFAULT_INTERVAL_MS,
     pageLimit: Number(env.INDEXER_PAGE_LIMIT) || DEFAULT_PAGE_LIMIT,
+    network: network ?? null,
   });
   indexer.start();
   return indexer;

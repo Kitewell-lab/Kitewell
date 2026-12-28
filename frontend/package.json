@@ -12,7 +12,8 @@
     "test": "vitest run",
     "bundle:report": "node scripts/bundle-report.mjs",
     "build:report": "vite build && node scripts/bundle-report.mjs",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "contrast:check": "node scripts/check-contrast.mjs"
   },
   "dependencies": {
     "@albedo-link/intent": "^0.13.0",
