@@ -1,121 +1,167 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { once } from "node:events";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Address, Networks, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import test from "node:test";
-import { createApp } from "./app.js";
-import { createRegistryIndexer } from "./registryIndexer.js";
+import { createIndexer, listRegistryEvents, listRegistryGaps } from "./indexer.js";
 import { createRegistryRpc } from "./registryRpc.js";
-import { createRegistryStore } from "./registryStore.js";
+import { createMemoryStore } from "./store/memoryStore.js";
+import { migrate } from "./store/migrate.js";
 
 const address = (number) => StrKey.encodeEd25519PublicKey(Buffer.alloc(32, number));
 const first = address(1);
 const second = address(2);
+const third = address(3);
 const contractId = StrKey.encodeContract(Buffer.alloc(32, 30));
 
 const register = (id, ledger, account, name) => ({
-  id, ledger, topic: [xdr.ScVal.scvSymbol("register"), Address.fromString(account).toScVal()],
-  value: xdr.ScVal.scvVec([xdr.ScVal.scvString(name), xdr.ScVal.scvBool(true)]),
+  id, ledger, txHash: `tx-${id}`, topic: ["register", account], value: [name, true],
 });
 
-async function diskStore(t, startLedger = 1) {
-  const dir = await mkdtemp(join(tmpdir(), "kitewell-registry-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, "index.json");
-  return () => createRegistryStore(path, startLedger);
+async function openStore() {
+  const store = createMemoryStore();
+  await migrate(store);
+  return store;
 }
 
-test("recovers two retention gaps and upgrades snapshot provenance without reviving a removed row", async (t) => {
-  const openStore = await diskStore(t);
-  let range = { oldestLedger: 10, latestLedger: 20 };
-  let snapshot = { ledger: 20, deployed: true, builders: [[first, "Alice"], [second, "Bob"]] };
-  let events = [register("a", 20, first, "Earlier name"), register("b", 20, first, "Alice")];
-  const starts = [];
-  const rpc = {
-    health: async () => range,
-    snapshot: async () => snapshot,
-    events: async ({ nextLedger }) => {
-      starts.push(nextLedger);
-      return { ...range, events };
-    },
-  };
-  let state = await createRegistryIndexer({ rpc, store: openStore() }).sync();
-  assert.equal(state.builders[0].source, "event");
-  assert.equal(state.builders[1].source, "snapshot");
-  assert.deepEqual(state.gaps, [
-    { fromLedger: 1, toLedger: 19, rpcOldestLedger: 10, snapshotLedger: 20 },
-  ]);
-
-  range = { oldestLedger: 25, latestLedger: 31 };
-  snapshot = { ledger: 30, deployed: true, builders: [[second, "Bobby"]] };
-  events = [register("c", 30, first, "Stale"), register("d", 31, second, "Bob again")];
-  state = await createRegistryIndexer({ rpc, store: openStore() }).sync();
-  assert.deepEqual(starts, [20, 30]);
-  assert.equal(state.gaps.length, 2);
-  assert.equal(state.gaps[1].fromLedger, 21);
-  assert.equal(state.gaps[1].toLedger, 29);
-  assert.deepEqual(state.builders.find((builder) => builder.address === first), {
-    address: first, name: "Alice", removed: true, ledger: 30, source: "snapshot",
-  });
-  assert.equal(state.builders.find((builder) => builder.address === second).name, "Bob again");
-  assert.equal(state.builders.find((builder) => builder.address === second).source, "event");
-  assert.deepEqual(state.events.map((event) => event.id), ["a", "b", "c", "d"]);
-  assert.deepEqual(await openStore().read(), state);
-});
-
-test("retention advances during an event request and a failed snapshot leaves the previous store intact", async (t) => {
-  const openStore = await diskStore(t, 10);
-  const range = { oldestLedger: 10, latestLedger: 20 };
-  const store = openStore();
-  const old = await store.read();
-  await store.write(old);
-  let failSnapshot = true;
-  const rpc = {
-    health: async () => ({ ...range }),
-    async snapshot() {
-      if (failSnapshot) throw new Error("socket lost during snapshot");
-      return { ledger: 20, deployed: false, builders: [] };
-    },
-    async events({ nextLedger }) {
-      if (nextLedger < 15) {
-        range.oldestLedger = 15;
-        throw new Error("range moved");
+/** RPC stub with a retention window; `world` is mutated by each test. */
+function stubRpc(world) {
+  const requests = [];
+  return {
+    requests,
+    getHealth: async () => ({ oldestLedger: world.oldest, latestLedger: world.latest }),
+    getLatestLedger: async () => ({ sequence: world.latest }),
+    async getEvents(request) {
+      requests.push({ ...request });
+      if (!request.cursor && request.startLedger < world.oldest) {
+        throw new Error("startLedger must be within the ledger range");
       }
-      return { ...range, events: [] };
+      const from = request.cursor ? Number(request.cursor) + 1 : request.startLedger;
+      return {
+        events: world.events.filter((event) => event.ledger >= from),
+        cursor: String(world.latest),
+        latestLedger: world.latest,
+      };
     },
   };
-  await assert.rejects(createRegistryIndexer({ rpc, store }).sync(), /socket lost/);
-  assert.deepEqual(await openStore().read(), old);
-  failSnapshot = false;
-  const state = await createRegistryIndexer({ rpc, store: openStore() }).sync();
-  assert.equal(state.gaps[0].rpcOldestLedger, 15);
-  assert.deepEqual(state.builders, []);
-  assert.equal(state.nextLedger, 21);
+}
+
+const builder = (store, account) => store.get(`registry:${account}`);
+
+test("an expired start ledger records a gap, snapshots the registry and resumes from the snapshot", async () => {
+  const store = await openStore();
+  const world = {
+    oldest: 100, latest: 120,
+    events: [register("stale", 120, third, "Gone"), register("a", 121, first, "Alice")],
+  };
+  const rpc = stubRpc(world);
+  const indexer = createIndexer({
+    store, rpc, contractId, startLedger: 5,
+    snapshot: async () => ({ ledger: 120, builders: [[first, "Alice"], [second, "Bob"]] }),
+  });
+  await indexer.catchUp();
+
+  assert.deepEqual(await listRegistryGaps(store), [
+    { fromLedger: 5, toLedger: 119, rpcOldestLedger: 100, snapshotLedger: 120 },
+  ]);
+  // Ingestion resumed at the snapshot ledger, never at the expired one.
+  assert.deepEqual(rpc.requests.map((request) => request.startLedger ?? "cursor"), [120]);
+  // An event later than the snapshot upgrades the row; others stay snapshot rows.
+  assert.equal((await builder(store, first)).source, "event");
+  assert.deepEqual(await builder(store, second), {
+    address: second, name: "Bob", registeredLedger: 120, removed: false,
+    source: "snapshot", snapshotLedger: 120,
+  });
+  // The snapshot is the state at the end of its ledger: an event inside that
+  // ledger is archived but cannot add a builder the snapshot did not contain.
+  assert.equal(await builder(store, third), undefined);
+  assert.equal((await listRegistryEvents(store)).records.length, 2);
 });
 
-test("resumes a partially consumed ledger from the saved event cursor and deduplicates replay", async (t) => {
-  const openStore = await diskStore(t, 10);
-  const range = { oldestLedger: 10, latestLedger: 11 };
-  const events = Array.from({ length: 200 }, (_, index) => register(String(index), 10, first, "Alice"));
-  let failed = true;
-  const rpc = {
-    health: async () => range,
-    async events({ cursor }) {
-      if (!cursor) return { ...range, cursor: "199", events };
-      assert.equal(cursor, "199");
-      if (failed) throw new Error("interrupted");
-      return { ...range, events: [events.at(-1), register("200", 11, second, "Bob")] };
+test("a stored cursor that aged out records a second gap and marks missing builders removed", async () => {
+  const store = await openStore();
+  const world = { oldest: 1, latest: 20, events: [register("a", 10, first, "Alice"), register("b", 11, second, "Bob")] };
+  const rpc = stubRpc(world);
+  let snapshot = { ledger: 0, builders: [] };
+  const indexer = createIndexer({ store, rpc, contractId, startLedger: 1, snapshot: async () => snapshot });
+  await indexer.catchUp();
+  assert.deepEqual(await listRegistryGaps(store), []);
+  assert.equal((await builder(store, first)).source, "event");
+
+  // RPC retention moves past everything the index covered.
+  world.oldest = 500;
+  world.latest = 600;
+  world.events = [];
+  snapshot = { ledger: 600, builders: [[second, "Bobby"]] };
+  await indexer.catchUp();
+  assert.deepEqual(await listRegistryGaps(store), [
+    { fromLedger: 20, toLedger: 599, rpcOldestLedger: 500, snapshotLedger: 600 },
+  ]);
+  assert.deepEqual(await builder(store, first), {
+    address: first, name: "Alice", registeredLedger: 10, removed: true,
+    source: "snapshot", snapshotLedger: 600,
+  });
+  assert.equal((await builder(store, second)).name, "Bobby");
+  assert.equal((await builder(store, second)).registeredLedger, 11);
+
+  // A later retention jump adds a second gap instead of replacing the first.
+  world.oldest = 900;
+  world.latest = 950;
+  snapshot = { ledger: 950, builders: [[second, "Bobby"]] };
+  await indexer.catchUp();
+  assert.deepEqual((await listRegistryGaps(store)).map((gap) => [gap.fromLedger, gap.toLedger]), [
+    [20, 599], [600, 949],
+  ]);
+});
+
+test("a failed or interrupted backfill leaves the previous projection untouched and is retried", async () => {
+  const store = await openStore();
+  const world = { oldest: 1, latest: 20, events: [register("a", 10, first, "Alice")] };
+  const rpc = stubRpc(world);
+  let snapshot = async () => { throw new Error("snapshot unavailable"); };
+  const indexer = createIndexer({ store, rpc, contractId, startLedger: 1, snapshot: () => snapshot() });
+  await indexer.catchUp();
+  const before = await store.range({ prefix: "" });
+
+  world.oldest = 500;
+  world.latest = 600;
+  world.events = [];
+  await assert.rejects(indexer.catchUp(), /snapshot unavailable/);
+  assert.deepEqual(await store.range({ prefix: "" }), before);
+
+  // A crash inside the commit publishes nothing either.
+  snapshot = async () => ({ ledger: 600, builders: [[second, "Bob"]] });
+  const crashing = createIndexer({
+    store: {
+      ...store,
+      transaction: (fn) => store.transaction(async (tx) => {
+        await fn(tx);
+        throw new Error("crash before commit");
+      }),
     },
-  };
-  await assert.rejects(createRegistryIndexer({ rpc, store: openStore() }).sync(), /interrupted/);
-  assert.equal((await openStore().read()).cursor, "199");
-  failed = false;
-  const state = await createRegistryIndexer({ rpc, store: openStore() }).sync();
-  assert.equal(state.events.length, 201);
-  assert.equal(state.cursor, null);
-  assert.equal(state.nextLedger, 12);
+    rpc, contractId, startLedger: 1, snapshot: () => snapshot(),
+  });
+  await assert.rejects(crashing.catchUp(), /crash before commit/);
+  assert.deepEqual(await store.range({ prefix: "" }), before);
+
+  await indexer.catchUp();
+  assert.equal((await listRegistryGaps(store)).length, 1);
+  assert.equal((await builder(store, first)).removed, true);
+  assert.equal((await builder(store, second)).source, "snapshot");
+});
+
+test("a snapshot older than the retention window is refused, and a manual refresh records no gap", async () => {
+  const store = await openStore();
+  const world = { oldest: 100, latest: 120, events: [] };
+  let snapshot = { ledger: 50, builders: [] };
+  const indexer = createIndexer({
+    store, rpc: stubRpc(world), contractId, startLedger: 5, snapshot: async () => snapshot,
+  });
+  await assert.rejects(indexer.catchUp(), /older than the RPC retention window/);
+  assert.deepEqual(await listRegistryGaps(store), []);
+
+  snapshot = { ledger: 120, builders: [[first, "Alice"]] };
+  assert.deepEqual(await indexer.refreshSnapshot(), { snapshotLedger: 120, builders: 1 });
+  assert.deepEqual(await listRegistryGaps(store), []);
+  assert.equal((await builder(store, first)).source, "snapshot");
 });
 
 test("retries a multi-page snapshot when the RPC ledger changes", async () => {
@@ -167,31 +213,4 @@ test("retries a multi-page snapshot when the RPC ledger changes", async () => {
   assert.equal(initialReads, 2);
   assert.equal(result.ledger, 41);
   assert.deepEqual(result.builders, accounts.map((account) => [account, account]));
-});
-
-test("API exposes the same gap on reads and restricts manual refresh", async (t) => {
-  let refreshes = 0;
-  const state = { events: [], builders: [], gaps: [{ fromLedger: 1, toLedger: 19 }], snapshotLedger: 20 };
-  const app = createApp({
-    env: { REGISTRY_ADMIN_TOKEN: "test-token" },
-    registryIndexer: {
-      read: async () => state,
-      refresh: async () => { refreshes++; return state; },
-    },
-  });
-  const server = app.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => server.close());
-  const base = `http://127.0.0.1:${server.address().port}/api/registry`;
-  for (const path of ["/builders", "/events"]) {
-    const response = await fetch(base + path);
-    assert.deepEqual((await response.json()).gaps, state.gaps);
-  }
-  assert.equal((await fetch(base + "/snapshot", { method: "POST" })).status, 401);
-  const response = await fetch(base + "/snapshot", {
-    method: "POST", headers: { authorization: "Bearer test-token" },
-  });
-  assert.equal(response.status, 200);
-  assert.equal(refreshes, 1);
-  assert.deepEqual((await response.json()).gaps, state.gaps);
 });

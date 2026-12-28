@@ -1,3 +1,6 @@
+import { createStreamManager } from "./streamManager";
+import { toStroops } from "./amountFormat";
+
 /**
  * Account-effect helpers.
  *
@@ -93,6 +96,28 @@ const LABEL_BUILDERS = {
       effect.asset_code,
       effect.asset_issuer
     )}`,
+  account_created: (effect) =>
+    `Account created with ${effect.starting_balance ?? "—"} XLM`,
+  account_removed: () => "Account removed",
+  clawback: (effect) =>
+    `Clawback ${amountText(
+      effect.amount,
+      effect.asset_type,
+      effect.asset_code,
+      effect.asset_issuer
+    )}`,
+  claimable_balance_claimed: (effect) => {
+    const asset = typeof effect.asset === "string" && effect.asset.includes(":")
+      ? effect.asset
+      : effect.asset === "native" || !effect.asset
+        ? "XLM"
+        : effect.asset;
+    return `Claimable balance claimed ${effect.amount ?? "—"} ${asset}`;
+  },
+  liquidity_pool_deposited: (effect) =>
+    `Liquidity pool deposited ${effect.shares_received ?? "—"} shares`,
+  liquidity_pool_withdrew: (effect) =>
+    `Liquidity pool withdrew ${effect.shares_redeemed ?? "—"} shares`,
 };
 
 /**
@@ -142,3 +167,300 @@ export function appendEffect(effects, effect) {
 
   return [...effects, effect];
 }
+
+const EFFECTS_STREAM_LIMIT = 50;
+const MAX_STREAMED_EFFECTS = 200;
+
+/**
+ * Stream an account's effects through the shared stream manager (issue #770),
+ * so trustline, offer, trade and merge effects arrive live alongside payments.
+ *
+ * Each delivered effect is stored as the raw Horizon record plus a `label`
+ * from {@link labelEffect} (`null` for types with no story), appended in
+ * arrival order via {@link appendEffect} (which de-duplicates by paging
+ * token; the manager de-duplicates across reconnects too). The list is
+ * bounded to the newest {@link MAX_STREAMED_EFFECTS} effects.
+ *
+ * @param {object} options
+ * @param {object} [options.manager] Shared stream manager; one is created for
+ *   this stream when omitted.
+ * @param {string} options.horizonUrl Horizon root for the active network.
+ * @param {string} options.publicKey Account to stream effects for.
+ * @param {string} [options.networkId] Owning network, for manager isolation.
+ * @param {string} [options.cursor] Start cursor; omit to start from now.
+ * @param {boolean} [options.essential=false] Protect from cap eviction.
+ * @param {(effects: object[], state: object) => void} [options.onChange]
+ *   Called with the effect list and stream state on every change.
+ * @returns {{ start: Function, stop: Function, retry: Function,
+ *   getEffects: Function, getState: Function }} `getState()` is the manager
+ *   state snapshot, with status `idle` before the first `start()` and
+ *   `closed` after `stop()`.
+ */
+export function createAccountEffectsStream({
+  manager,
+  horizonUrl,
+  publicKey,
+  networkId,
+  cursor,
+  essential = false,
+  onChange,
+} = {}) {
+  if (typeof publicKey !== "string" || !publicKey.trim()) {
+    throw new TypeError("createAccountEffectsStream needs the account publicKey.");
+  }
+  if (typeof horizonUrl !== "string" || !horizonUrl.trim()) {
+    throw new TypeError("createAccountEffectsStream needs a horizonUrl.");
+  }
+  const streamManager = manager ?? createStreamManager();
+  let effects = [];
+  let subscription = null;
+  let state = {
+    status: "idle",
+    attempt: 0,
+    lastToken: null,
+    error: null,
+    key: null,
+    cursorReset: false,
+    retryDelayMs: null,
+    account: publicKey,
+    networkId: networkId ?? null,
+  };
+
+  function notify() {
+    onChange?.([...effects], { ...state });
+  }
+
+  function start() {
+    if (subscription) return { ...state };
+    subscription = streamManager.subscribe(
+      {
+        horizonUrl,
+        path: `/accounts/${encodeURIComponent(publicKey)}/effects`,
+        query: { limit: EFFECTS_STREAM_LIMIT },
+        cursor,
+        account: publicKey,
+        networkId,
+        essential,
+      },
+      {
+        onRecord: (effect) => {
+          if (!effect || typeof effect !== "object" || Array.isArray(effect)) return;
+          const next = appendEffect(effects, { ...effect, label: labelEffect(effect).label });
+          if (next === effects) return;
+          effects = next.slice(-MAX_STREAMED_EFFECTS);
+          notify();
+        },
+        onState: (streamState) => {
+          state = { ...streamState };
+          if (streamState.status === "closed") subscription = null;
+          notify();
+        },
+      }
+    );
+    return { ...state };
+  }
+
+  function stop() {
+    if (!subscription) return false;
+    const current = subscription;
+    subscription = null;
+    const wasOpen = current.unsubscribe();
+    state = { ...state, status: "closed" };
+    notify();
+    return wasOpen;
+  }
+
+  return {
+    start,
+    stop,
+    retry: () => (subscription ? subscription.retry() : false),
+    getEffects: () => [...effects],
+    getState: () => ({ ...state }),
+  };
+}
+
+function signedStroopsValue(value) {
+  const text = String(value ?? "").trim();
+  if (/^-?\d+(\.\d+)?$/.test(text) && text.startsWith("-")) {
+    try {
+      return -toStroops(text.slice(1));
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return toStroops(text);
+  } catch {
+    return null;
+  }
+}
+
+function chartTime(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string" || !value.trim()) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Build plain SVG chart geometry for an account balance-history response.
+ *
+ * `null` point balances (a trustline break or a gap before the earliest
+ * trustworthy point) break the line path instead of drawing a zero. The
+ * reserve line and gap bands are returned as coordinates for the SVG view.
+ * Amounts are compared as BigInt stroops; only the normalised 0–1 ratio is a
+ * Number for positioning.
+ *
+ * @param {object} input
+ * @param {object[]} [input.points]
+ * @param {string|null} [input.reserve] Reserve balance text for native XLM.
+ * @param {object|null} [input.gap] `{ from, to, reason }` rectangular gap.
+ * @param {string|number} [input.from]
+ * @param {string|number} [input.to]
+ * @param {number} [input.width]
+ * @param {number} [input.height]
+ * @param {{left:number,right:number,top:number,bottom:number}} [input.padding]
+ */
+export function buildBalanceHistoryChart({
+  points = [],
+  reserve = null,
+  gap = null,
+  from = null,
+  to = null,
+  width = 480,
+  height = 180,
+  padding = { left: 48, right: 12, top: 12, bottom: 24 },
+} = {}) {
+  const list = Array.isArray(points) ? points : [];
+  const fromMs = chartTime(from) ?? chartTime(list[0]?.closedAt) ?? 0;
+  const toMs = chartTime(to) ?? chartTime(list[list.length - 1]?.closedAt) ?? fromMs;
+  const plotWidth = Math.max(1, width - padding.left - padding.right);
+  const plotHeight = Math.max(1, height - padding.top - padding.bottom);
+
+  const valid = [];
+  const values = [];
+  for (const point of list) {
+    if (!point || point.balance === null || point.balance === undefined) continue;
+    const stroops = signedStroopsValue(point.balance);
+    if (stroops === null) continue;
+    const timeMs = chartTime(point.closedAt) ?? fromMs;
+    values.push(stroops);
+    valid.push({ point, stroops, timeMs });
+  }
+  const reserveStroops = reserve === null || reserve === undefined || reserve === ""
+    ? null
+    : signedStroopsValue(reserve);
+  if (reserveStroops !== null) values.push(reserveStroops);
+  values.push(0n);
+
+  let min = values[0];
+  let max = values[0];
+  for (const value of values) {
+    if (value < min) min = value;
+    if (value > max) max = value;
+  }
+  const range = max === min ? 1n : max - min;
+
+  function xFor(timeMs) {
+    if (toMs === fromMs) return padding.left + plotWidth / 2;
+    const ratio = Math.min(1, Math.max(0, (timeMs - fromMs) / (toMs - fromMs)));
+    return padding.left + ratio * plotWidth;
+  }
+  function yFor(stroops) {
+    const ratio = Number(((stroops - min) * 10_000n) / range) / 10_000;
+    return padding.top + (1 - ratio) * plotHeight;
+  }
+
+  const segments = [];
+  let current = [];
+  const plottedPoints = [];
+  for (let index = 0; index < list.length; index += 1) {
+    const point = list[index];
+    if (!point || point.balance === null || point.balance === undefined) {
+      if (current.length > 0) {
+        segments.push({ points: current, path: current.map((item, i) => `${i === 0 ? "M" : "L"}${item.x.toFixed(2)} ${item.y.toFixed(2)}`).join(" ") });
+        current = [];
+      }
+      continue;
+    }
+    const stroops = signedStroopsValue(point.balance);
+    if (stroops === null) continue;
+    const timeMs = chartTime(point.closedAt) ?? fromMs;
+    const item = {
+      x: xFor(timeMs),
+      y: yFor(stroops),
+      timeMs,
+      point,
+    };
+    current.push(item);
+    plottedPoints.push(item);
+  }
+  if (current.length > 0) {
+    segments.push({ points: current, path: current.map((item, i) => `${i === 0 ? "M" : "L"}${item.x.toFixed(2)} ${item.y.toFixed(2)}`).join(" ") });
+  }
+
+  const gapRects = [];
+  const gapFrom = chartTime(gap?.from);
+  const gapTo = chartTime(gap?.to);
+  if (gap && gapFrom !== null && gapTo !== null && gapTo > gapFrom) {
+    const x = xFor(gapFrom);
+    const endX = xFor(gapTo);
+    gapRects.push({
+      x,
+      width: Math.max(0, endX - x),
+      y: padding.top,
+      height: plotHeight,
+      reason: gap.reason ?? "history_gap",
+      label: gap.to,
+    });
+  }
+  // Also shade consecutive null points so a trustline break is visible.
+  let nullStart = null;
+  let nullEnd = null;
+  let nullReason = null;
+  for (const point of list) {
+    const isNull = !point || point.balance === null || point.balance === undefined;
+    const timeMs = chartTime(point?.closedAt);
+    if (isNull && timeMs !== null) {
+      if (nullStart === null) nullStart = timeMs;
+      nullEnd = timeMs;
+      nullReason = point?.reason ?? nullReason;
+    } else if (nullStart !== null && nullEnd !== null) {
+      const x = xFor(nullStart);
+      const endX = xFor(nullEnd);
+      if (endX > x) {
+        gapRects.push({ x, width: endX - x, y: padding.top, height: plotHeight, reason: nullReason ?? "break", label: null });
+      }
+      nullStart = null;
+      nullEnd = null;
+      nullReason = null;
+    }
+  }
+  if (nullStart !== null && nullEnd !== null) {
+    const x = xFor(nullStart);
+    const endX = xFor(nullEnd);
+    if (endX > x) {
+      gapRects.push({ x, width: endX - x, y: padding.top, height: plotHeight, reason: nullReason ?? "break", label: null });
+    }
+  }
+
+  return {
+    width,
+    height,
+    padding,
+    plotWidth,
+    plotHeight,
+    min,
+    max,
+    points: plottedPoints,
+    segments,
+    reserveY: reserveStroops === null ? null : yFor(reserveStroops),
+    reserve,
+    gapRects,
+    latest: plottedPoints.at(-1) ?? null,
+    first: plottedPoints[0] ?? null,
+  };
+}
+
+export const buildBalanceChart = buildBalanceHistoryChart;
+export const balanceHistoryChart = buildBalanceHistoryChart;

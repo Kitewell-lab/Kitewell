@@ -24,7 +24,6 @@ function checkLedger(actual, expected) {
 
 export function createRegistryRpc({ server, contractId, passphrase }) {
   const contract = new Contract(contractId);
-  const filters = [{ type: "contract", contractIds: [contractId] }];
 
   async function read(method, args, ledger) {
     const tx = new TransactionBuilder(new Account(SIMULATION_SOURCE, "0"), {
@@ -104,9 +103,6 @@ export function createRegistryRpc({ server, contractId, passphrase }) {
 
   return {
     health: () => server.getHealth(),
-    events: ({ nextLedger, cursor, limit }) => server.getEvents({
-      filters, limit, ...(cursor ? { cursor } : { startLedger: nextLedger }),
-    }),
     async snapshot() {
       for (let attempt = 1; ; attempt++) {
         try {
@@ -117,23 +113,4 @@ export function createRegistryRpc({ server, contractId, passphrase }) {
       }
     },
   };
-}
-
-export function decodeRegistryEvent(event) {
-  if (event.inSuccessfulContractCall === false) return null;
-  const [kind, address] = event.topic.map(scValToNative);
-  const value = scValToNative(event.value);
-  const result = {
-    id: event.id, ledger: event.ledger, kind,
-    closedAt: event.ledgerClosedAt ?? null, txHash: event.txHash ?? null,
-  };
-  if (kind === "paused" && typeof value === "boolean") return { ...result, paused: value };
-  if (!isAddress(address)) return null;
-  if (kind === "register" && Array.isArray(value)
-      && typeof value[0] === "string" && typeof value[1] === "boolean") {
-    return { ...result, address, name: value[0], isNew: value[1] };
-  }
-  if (kind === "rename" && typeof value === "string") return { ...result, address, name: value };
-  if (kind === "unregister") return { ...result, address };
-  return null;
 }
