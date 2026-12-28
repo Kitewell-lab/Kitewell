@@ -15,6 +15,7 @@ export const DEFAULT_BASE_DELAY_MS = 1_000;
 export const DEFAULT_MAX_DELAY_MS = 60_000;
 export const DEFAULT_DELIVERY_TIMEOUT_MS = 5_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024;
+export const MAX_SUBSCRIPTIONS_PER_OWNER = 10;
 
 /** HMAC signature over `${timestamp}.${body}`. */
 export function signWebhookPayload(secret, timestamp, body) {
@@ -78,20 +79,32 @@ export function createWebhookManager({
   resolveHost,
   randomSecret = () => randomBytes(32).toString("hex"),
   rotationOverlapMs = ROTATION_OVERLAP_MS,
+  maxSubscriptionsPerOwner = MAX_SUBSCRIPTIONS_PER_OWNER,
 } = {}) {
   if (!store) throw new Error("Webhook manager requires a store.");
 
-  async function listSubscriptions() {
+  // `owner` is the authenticated subject. When it is given, only that
+  // subject's records are visible; the dispatcher passes none and sees all.
+  async function listSubscriptions({ owner } = {}) {
     const rows = await store.range({ prefix: WEBHOOK_SUBSCRIPTION_PREFIX });
-    return rows.map((row) => row.value);
+    const records = rows.map((row) => row.value);
+    return owner === undefined ? records : records.filter((record) => record.owner === owner);
   }
 
-  async function getSubscription(id) {
+  async function getSubscription(id, { owner } = {}) {
     if (typeof id !== "string" || !id) return null;
-    return (await store.get(`${WEBHOOK_SUBSCRIPTION_PREFIX}${id}`)) ?? null;
+    const record = (await store.get(`${WEBHOOK_SUBSCRIPTION_PREFIX}${id}`)) ?? null;
+    if (record && owner !== undefined && record.owner !== owner) return null;
+    return record;
   }
 
-  async function createSubscription({ url, kinds, address = null, network = null }) {
+  async function createSubscription({ url, kinds, address = null, network = null, owner = null }) {
+    if (owner !== null && (await listSubscriptions({ owner })).length >= maxSubscriptionsPerOwner) {
+      throw Object.assign(
+        new Error(`At most ${maxSubscriptionsPerOwner} subscriptions are allowed per account.`),
+        { status: 409, code: "subscription_limit" },
+      );
+    }
     if (typeof url !== "string" || !url.trim()) {
       throw Object.assign(new Error("A target URL is required."), { status: 400, code: "invalid_url" });
     }
@@ -114,6 +127,7 @@ export function createWebhookManager({
     const secret = randomSecret();
     const record = {
       id,
+      owner,
       url: normalizedUrl,
       kinds: normalizedKinds,
       address: typeof address === "string" && address.trim() ? address.trim() : null,
@@ -130,8 +144,8 @@ export function createWebhookManager({
     return { ...subscriptionView(record), secret };
   }
 
-  async function rotateSecret(id) {
-    const record = await getSubscription(id);
+  async function rotateSecret(id, scope) {
+    const record = await getSubscription(id, scope);
     if (!record) return null;
     const secret = randomSecret();
     const updated = {
@@ -149,25 +163,29 @@ export function createWebhookManager({
     };
   }
 
-  async function deleteSubscription(id) {
-    const record = await getSubscription(id);
+  async function deleteSubscription(id, scope) {
+    const record = await getSubscription(id, scope);
     if (!record) return false;
     await store.delete(`${WEBHOOK_SUBSCRIPTION_PREFIX}${id}`);
     return true;
   }
 
-  async function setState(id, state) {
-    const record = await getSubscription(id);
+  async function setState(id, state, scope) {
+    const record = await getSubscription(id, scope);
     if (!record) return null;
     const updated = { ...record, state };
     await store.put(`${WEBHOOK_SUBSCRIPTION_PREFIX}${id}`, updated);
     return subscriptionView(updated);
   }
 
-  async function listDeliveries({ subscriptionId, status, limit = 100 } = {}) {
+  async function listDeliveries({ subscriptionId, status, limit = 100, owner } = {}) {
     const rows = await store.range({ prefix: WEBHOOK_DELIVERY_PREFIX });
     const deliveries = rows.map((row) => row.value);
+    const owned = owner === undefined
+      ? null
+      : new Set((await listSubscriptions({ owner })).map((record) => record.id));
     const filtered = deliveries.filter((delivery) => {
+      if (owned && !owned.has(delivery.subscriptionId)) return false;
       if (subscriptionId && delivery.subscriptionId !== subscriptionId) return false;
       if (status && delivery.status !== status) return false;
       return true;
@@ -181,10 +199,10 @@ export function createWebhookManager({
     return (await store.get(`${WEBHOOK_DELIVERY_PREFIX}${id}`)) ?? null;
   }
 
-  async function replayDelivery(id) {
+  async function replayDelivery(id, scope) {
     const delivery = await getDelivery(id);
     if (!delivery) return null;
-    const subscription = await getSubscription(delivery.subscriptionId);
+    const subscription = await getSubscription(delivery.subscriptionId, scope);
     if (!subscription) return null;
     const updated = {
       ...delivery,
@@ -207,9 +225,12 @@ export function createWebhookManager({
     return updated;
   }
 
-  async function metrics() {
-    const subscriptions = await listSubscriptions();
-    const deliveries = (await store.range({ prefix: WEBHOOK_DELIVERY_PREFIX })).map((row) => row.value);
+  async function metrics({ owner } = {}) {
+    const subscriptions = await listSubscriptions({ owner });
+    const ids = new Set(subscriptions.map((record) => record.id));
+    const deliveries = (await store.range({ prefix: WEBHOOK_DELIVERY_PREFIX }))
+      .map((row) => row.value)
+      .filter((delivery) => owner === undefined || ids.has(delivery.subscriptionId));
     const counts = { pending: 0, delivered: 0, dead: 0 };
     let attempts = 0;
     for (const delivery of deliveries) {
@@ -234,8 +255,8 @@ export function createWebhookManager({
     createSubscription,
     rotateSecret,
     deleteSubscription,
-    pause: (id) => setState(id, "paused"),
-    resume: (id) => setState(id, "active"),
+    pause: (id, scope) => setState(id, "paused", scope),
+    resume: (id, scope) => setState(id, "active", scope),
     listDeliveries,
     getDelivery,
     replayDelivery,
@@ -253,7 +274,7 @@ export function createWebhookDispatcher({
   manager,
   now = () => Date.now(),
   sleep = defaultSleep,
-  fetchFn = globalThis.fetch,
+  fetchFn,
   resolveHost,
   timeoutMs = DEFAULT_DELIVERY_TIMEOUT_MS,
   maxBytes = DEFAULT_MAX_RESPONSE_BYTES,

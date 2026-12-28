@@ -1,5 +1,7 @@
 import dns from "node:dns/promises";
+import https from "node:https";
 import net from "node:net";
+import { Readable } from "node:stream";
 import { domainToASCII } from "node:url";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
@@ -64,9 +66,12 @@ export function isPrivateAddress(address) {
   if (net.isIPv6(value)) {
     const withoutZone = value.split("%")[0];
     if (withoutZone === "::" || withoutZone === "::1") return true;
-    const firstGroup = withoutZone.split(":").find((part) => part !== "") || "0";
+    const firstGroup = withoutZone.startsWith("::") ? "0" : withoutZone.split(":")[0] || "0";
     const first = parseInt(firstGroup, 16);
     if (!Number.isFinite(first)) return true;
+    if (first === 0) return true; // ::/16, including IPv4-compatible forms
+    if (first === 0x64 && /^64:ff9b:/.test(withoutZone)) return true; // NAT64
+    if (first === 0x2002) return true; // 6to4, embeds an IPv4 address
     if ((first & 0xfe00) === 0xfc00) return true; // unique local fc00::/7
     if ((first & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
     if ((first & 0xff00) === 0xff00) return true; // multicast
@@ -103,7 +108,10 @@ export function normalizeHost(value) {
   if (labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
     throw new GuardedFetchError("invalid_host", "The hostname is not valid.");
   }
-  if (labels.length < 2 && !net.isIP(ascii)) {
+  if (net.isIP(ascii) || /^\d+$/.test(labels[labels.length - 1])) {
+    throw new GuardedFetchError("invalid_host", "An IP address is not allowed; use a domain name.");
+  }
+  if (labels.length < 2) {
     throw new GuardedFetchError("invalid_host", "The hostname must contain at least one dot.");
   }
   if (ascii === "localhost" || ascii.endsWith(".localhost") || ascii.endsWith(".local")) {
@@ -124,14 +132,10 @@ async function defaultResolveHost(host) {
 export async function resolvePublicHost(host, { resolveHost = defaultResolveHost } = {}) {
   const normalized = normalizeHost(host);
   let addresses;
-  if (net.isIP(normalized)) {
-    addresses = [normalized];
-  } else {
-    try {
-      addresses = await resolveHost(normalized);
-    } catch (error) {
-      throw new GuardedFetchError("dns_failed", `Could not resolve ${normalized}: ${error?.message || "DNS error"}`);
-    }
+  try {
+    addresses = await resolveHost(normalized);
+  } catch (error) {
+    throw new GuardedFetchError("dns_failed", `Could not resolve ${normalized}: ${error?.message || "DNS error"}`);
   }
   const list = Array.isArray(addresses) ? addresses : [addresses];
   if (list.length === 0) {
@@ -157,8 +161,50 @@ export async function assertPublicHttpsUrl(urlString, options = {}) {
   if (url.username || url.password) {
     throw new GuardedFetchError("invalid_url", "URL credentials are not allowed.");
   }
+  if (url.port && url.port !== "443") {
+    throw new GuardedFetchError("invalid_url", "Only the default HTTPS port is allowed.");
+  }
   const resolved = await resolvePublicHost(url.hostname, options);
   return { url, ...resolved };
+}
+
+/**
+ * Default transport. The socket connects to one of the addresses that was
+ * just validated, so a second DNS answer (rebinding) cannot redirect the
+ * request to a private address after the check.
+ */
+export function pinnedHttpsRequest(url, addresses, { method, headers, body, signal }) {
+  const pinned = addresses.map((address) => ({
+    address,
+    family: net.isIPv6(address) ? 6 : 4,
+  }));
+  return new Promise((resolve, reject) => {
+    const request = https.request(
+      url,
+      {
+        method,
+        headers,
+        signal,
+        agent: false,
+        lookup(_hostname, options, callback) {
+          if (options?.all) callback(null, pinned);
+          else callback(null, pinned[0].address, pinned[0].family);
+        },
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        resolve({
+          status,
+          ok: status >= 200 && status < 300,
+          headers: response.headers,
+          body: Readable.toWeb(response),
+        });
+      },
+    );
+    request.on("error", reject);
+    if (body !== undefined) request.write(body);
+    request.end();
+  });
 }
 
 async function readCappedBody(response, maxBytes) {
@@ -198,7 +244,7 @@ async function readCappedBody(response, maxBytes) {
 export async function guardedFetch(
   urlString,
   {
-    fetchFn = globalThis.fetch,
+    fetchFn,
     resolveHost = defaultResolveHost,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     maxBytes = DEFAULT_MAX_BYTES,
@@ -207,10 +253,10 @@ export async function guardedFetch(
     body,
   } = {}
 ) {
-  if (typeof fetchFn !== "function") {
+  if (fetchFn !== undefined && typeof fetchFn !== "function") {
     throw new GuardedFetchError("fetch_unavailable", "No fetch implementation is available.");
   }
-  const { url } = await assertPublicHttpsUrl(urlString, { resolveHost });
+  const { url, addresses } = await assertPublicHttpsUrl(urlString, { resolveHost });
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new GuardedFetchError("invalid_timeout", "Timeout must be a positive number.");
   }
@@ -226,7 +272,9 @@ export async function guardedFetch(
       signal: AbortSignal.timeout(timeoutMs),
     };
     if (body !== undefined) init.body = body;
-    response = await fetchFn(url.toString(), init);
+    response = fetchFn
+      ? await fetchFn(url.toString(), init)
+      : await pinnedHttpsRequest(url, addresses, init);
   } catch (error) {
     if (error?.name === "TimeoutError" || error?.name === "AbortError") {
       throw new GuardedFetchError("timeout", "The request timed out.");

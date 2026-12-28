@@ -201,7 +201,7 @@ function accountHomeDomain(account) {
  */
 export function createVerificationService({
   horizonFor,
-  fetchFn = globalThis.fetch,
+  fetchFn,
   resolveHost,
   timeoutMs = 5_000,
   maxBytes = MAX_TOML_BYTES,

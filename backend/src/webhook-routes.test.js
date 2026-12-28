@@ -186,6 +186,49 @@ test("webhook routes require authentication and manage subscription lifecycle", 
   });
   assert.equal(badUrl.status, 400);
 
+  // Another signed-in account cannot see or act on this subscription.
+  const other = await signIn(call);
+  assert.equal((await call("GET", "/api/webhooks/subscriptions", { token: other })).body.subscriptions.length, 0);
+  assert.equal((await call("GET", `/api/webhooks/subscriptions/${id}`, { token: other })).status, 404);
+  for (const action of ["rotate-secret", "pause", "resume"]) {
+    assert.equal(
+      (await call("POST", `/api/webhooks/subscriptions/${id}/${action}`, { token: other })).status,
+      404,
+      action,
+    );
+  }
+  assert.equal((await call("DELETE", `/api/webhooks/subscriptions/${id}`, { token: other })).status, 404);
+  assert.equal((await call("GET", "/api/webhooks/deliveries", { token: other })).body.deliveries.length, 0);
+  assert.equal(
+    (await call("POST", `/api/webhooks/deliveries/${deliveryId}/replay`, { token: other })).status,
+    404,
+  );
+  assert.equal((await call("GET", "/api/webhooks/metrics", { token: other })).body.subscriptions, 0);
+  assert.equal((await call("GET", `/api/webhooks/subscriptions/${id}`, { token })).status, 200);
+
+  // Private targets, IP literals and odd ports are refused at creation.
+  for (const url of ["https://127.0.0.1/x", "https://93.184.216.34/x", "https://hooks.example.com:8443/x"]) {
+    assert.equal(
+      (await call("POST", "/api/webhooks/subscriptions", { token: other, body: { url } })).status,
+      400,
+      url,
+    );
+  }
+  for (let count = 0; count < 10; count += 1) {
+    const extra = await call("POST", "/api/webhooks/subscriptions", {
+      token: other,
+      body: { url: "https://hooks.example.com/other" },
+    });
+    assert.equal(extra.status, 201);
+  }
+  assert.equal(
+    (await call("POST", "/api/webhooks/subscriptions", {
+      token: other,
+      body: { url: "https://hooks.example.com/other" },
+    })).status,
+    409,
+  );
+
   const removed = await call("DELETE", `/api/webhooks/subscriptions/${id}`, { token });
   assert.equal(removed.status, 200);
   assert.equal((await call("DELETE", `/api/webhooks/subscriptions/${id}`, { token })).status, 404);

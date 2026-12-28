@@ -436,6 +436,7 @@ export function createApp({
       .json(formatErrorResponse("AUTH_ERROR", "Authentication request failed."));
   }
 
+  let healthContract = null;
   app.get("/health", async (req, res) => {
     if (!validateRouteRequest("health", req, res)) return;
     const payload = {
@@ -446,12 +447,23 @@ export function createApp({
     };
     const configuredId = contractIds[NETWORK] ?? null;
     if (configuredId) {
-      const result = await checkContractStatus({
-        network: NETWORK,
-        sorobanRpcUrl: SOROBAN_RPC_URL,
-        contractId: configuredId,
-        rpc: rpcFor(NETWORK),
-      });
+      // Liveness must not hang on, or hammer, Soroban RPC: reuse a recent
+      // answer and give up on a slow one.
+      if (!healthContract || healthContract.expiresAt <= Date.now()) {
+        const value = await Promise.race([
+          checkContractStatus({
+            network: NETWORK,
+            sorobanRpcUrl: SOROBAN_RPC_URL,
+            contractId: configuredId,
+            rpc: rpcFor(NETWORK),
+          }),
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ status: "unreachable" }), 3_000).unref();
+          }),
+        ]);
+        healthContract = { value, expiresAt: Date.now() + 15_000 };
+      }
+      const result = healthContract.value;
       payload.contract = {
         contractId: configuredId,
         status: result.status === "missing" ? "contract_not_found" : result.status,
@@ -583,6 +595,7 @@ export function createApp({
         kinds: body.kinds ?? body.events,
         address: body.address ?? null,
         network: req.auth?.network ?? NETWORK,
+        owner: req.subject,
       });
       await recordAudit(req, {
         action: "webhook.subscription.create",
@@ -598,36 +611,36 @@ export function createApp({
   });
 
   app.get("/api/webhooks/subscriptions", requireWebhookSession, async (req, res) => {
-    const rows = await webhookManager.listSubscriptions();
+    const rows = await webhookManager.listSubscriptions({ owner: req.subject });
     res.json({ subscriptions: rows.map(webhookManager.subscriptionView) });
   });
 
   app.get("/api/webhooks/subscriptions/:id", requireWebhookSession, async (req, res) => {
-    const subscription = await webhookManager.getSubscription(req.params.id);
+    const subscription = await webhookManager.getSubscription(req.params.id, { owner: req.subject });
     if (!subscription) return res.status(404).json({ error: "Subscription not found" });
     res.json(webhookManager.subscriptionView(subscription));
   });
 
   app.delete("/api/webhooks/subscriptions/:id", requireWebhookSession, async (req, res) => {
-    const removed = await webhookManager.deleteSubscription(req.params.id);
+    const removed = await webhookManager.deleteSubscription(req.params.id, { owner: req.subject });
     if (!removed) return res.status(404).json({ error: "Subscription not found" });
     res.json({ deleted: true });
   });
 
   app.post("/api/webhooks/subscriptions/:id/rotate-secret", requireWebhookSession, async (req, res) => {
-    const rotated = await webhookManager.rotateSecret(req.params.id);
+    const rotated = await webhookManager.rotateSecret(req.params.id, { owner: req.subject });
     if (!rotated) return res.status(404).json({ error: "Subscription not found" });
     res.json(rotated);
   });
 
   app.post("/api/webhooks/subscriptions/:id/pause", requireWebhookSession, async (req, res) => {
-    const updated = await webhookManager.pause(req.params.id);
+    const updated = await webhookManager.pause(req.params.id, { owner: req.subject });
     if (!updated) return res.status(404).json({ error: "Subscription not found" });
     res.json(updated);
   });
 
   app.post("/api/webhooks/subscriptions/:id/resume", requireWebhookSession, async (req, res) => {
-    const updated = await webhookManager.resume(req.params.id);
+    const updated = await webhookManager.resume(req.params.id, { owner: req.subject });
     if (!updated) return res.status(404).json({ error: "Subscription not found" });
     res.json(updated);
   });
@@ -637,18 +650,19 @@ export function createApp({
       subscriptionId: req.query.subscriptionId,
       status: req.query.status,
       limit: req.query.limit,
+      owner: req.subject,
     });
     res.json({ deliveries });
   });
 
   app.post("/api/webhooks/deliveries/:id/replay", requireWebhookSession, async (req, res) => {
-    const replayed = await webhookManager.replayDelivery(req.params.id);
+    const replayed = await webhookManager.replayDelivery(req.params.id, { owner: req.subject });
     if (!replayed) return res.status(404).json({ error: "Delivery not found" });
     res.json(replayed);
   });
 
-  app.get("/api/webhooks/metrics", requireWebhookSession, async (_req, res) => {
-    res.json(await webhookManager.metrics());
+  app.get("/api/webhooks/metrics", requireWebhookSession, async (req, res) => {
+    res.json(await webhookManager.metrics({ owner: req.subject }));
   });
 
   function sponsorError(res, error, id) {

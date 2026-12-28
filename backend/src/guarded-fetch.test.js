@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import net from "node:net";
 import {
   GuardedFetchError,
   guardedFetch,
+  pinnedHttpsRequest,
   isPrivateAddress,
   normalizeHost,
   resolvePublicHost,
@@ -142,4 +144,52 @@ test("guardedFetch reports timeout and fetch failures as GuardedFetchError", asy
     }),
     /network down/,
   );
+});
+
+test("IP literals and non-default ports are refused before any request", async () => {
+  for (const bad of ["93.184.216.34", "127.0.0.1", "0x7f.0.0.1", "2130706433", "example.1"]) {
+    assert.throws(() => normalizeHost(bad), GuardedFetchError, bad);
+  }
+  let calls = 0;
+  const fetchFn = async () => {
+    calls += 1;
+    return response(200, "ok");
+  };
+  for (const url of [
+    "https://93.184.216.34/x",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://[::1]/x",
+    "https://2130706433/x",
+    "https://example.com:8443/x",
+    "https://user:pw@example.com/x",
+  ]) {
+    await assert.rejects(
+      () => guardedFetch(url, { fetchFn, resolveHost: publicResolver }),
+      GuardedFetchError,
+      url,
+    );
+  }
+  assert.equal(calls, 0);
+});
+
+test("isPrivateAddress rejects IPv6 forms that embed an IPv4 address", () => {
+  for (const address of ["::7f00:1", "64:ff9b::7f00:1", "2002:7f00:1::1", "::ffff:7f00:1"]) {
+    assert.equal(isPrivateAddress(address), true, address);
+  }
+});
+
+test("the default transport connects to the validated address, not a fresh DNS answer", async (t) => {
+  let connections = 0;
+  const server = net.createServer((socket) => {
+    connections += 1;
+    socket.destroy();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  // The name does not resolve; only the pinned address can be reached.
+  const url = new URL(`https://rebind.invalid:${server.address().port}/x`);
+  await assert.rejects(() =>
+    pinnedHttpsRequest(url, ["127.0.0.1"], { method: "GET", headers: {} }),
+  );
+  assert.equal(connections, 1);
 });

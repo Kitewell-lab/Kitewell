@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import VerificationBadge from "./VerificationBadge";
+import VerificationBadge from "./VerificationBadge.jsx";
 
 describe("VerificationBadge", () => {
   it("renders nothing without a result", () => {

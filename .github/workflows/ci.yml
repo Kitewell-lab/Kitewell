@@ -34,7 +34,7 @@ jobs:
         run: npm run lint
 
       - name: Check theme contrast
-        run: npm run contrast:check -w frontend
+        run: node frontend/scripts/check-contrast.mjs
 
   frontend-tests:
     name: Frontend node tests
