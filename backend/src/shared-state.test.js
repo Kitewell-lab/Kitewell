@@ -386,3 +386,53 @@ test("each instance reports its instance id in /health", async (t) => {
   const health = await (await fetch(`${app.base}/health`)).json();
   assert.equal(health.instanceId, "instance-a");
 });
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const streamPath = `/api/stream/account/${ACCOUNT}?types=payments`;
+
+test("a held stream keeps its lease past the TTL and the global cap spans instances", async (t) => {
+  for (const state of [createMemorySharedState(), asyncState(createMemorySharedState())]) {
+    const limits = { perClient: 5, connections: 1, leaseMs: 90, heartbeatMs: 1000, lingerMs: 10 };
+    const env = { RATE_LIMIT_MAX: "100" };
+    const first = await boot(t, { sharedState: state, instanceId: "a", limits, env });
+    const second = await boot(t, { sharedState: state, instanceId: "b", limits, env });
+
+    const client = await connectStream(first.base);
+    assert.equal((await client.next()).event, "ready");
+    assert.equal((await fetch(second.base + streamPath)).status, 429);
+    // Longer than the lease: only the periodic refresh keeps the slot.
+    await pause(200);
+    assert.equal((await fetch(second.base + streamPath)).status, 429);
+    assert.equal((await (await fetch(`${first.base}/health`)).json()).degraded, false);
+
+    client.close();
+    await pause(60);
+    const next = await connectStream(second.base);
+    assert.equal((await next.next()).event, "ready");
+    next.close();
+    await first.close();
+    await second.close();
+  }
+});
+
+test("a lease that cannot be refreshed or released is reported as degraded", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const failures = {
+    rejects: () => Promise.reject(new Error("store unreachable")),
+    throws: () => { throw new Error("store unreachable"); },
+    expired: () => false,
+    "expired (async)": () => Promise.resolve(false),
+  };
+  for (const [name, refreshSetMember] of Object.entries(failures)) {
+    const state = { ...asyncState(createMemorySharedState()), refreshSetMember, removeSetMember: refreshSetMember };
+    const limits = { leaseMs: 90, heartbeatMs: 1000, lingerMs: 10 };
+    const app = await boot(t, { sharedState: state, instanceId: name, limits, env: { RATE_LIMIT_MAX: "100" } });
+    const client = await connectStream(app.base);
+    assert.equal((await client.next()).event, "ready");
+    await pause(80);
+    assert.equal((await (await fetch(`${app.base}/health`)).json()).degraded, true, name);
+    client.close();
+    await pause(30);
+    await app.close();
+  }
+});
