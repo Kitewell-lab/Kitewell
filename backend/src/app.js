@@ -13,7 +13,7 @@ import { createStreamGateway } from "./streamGateway.js";
 import { securityHeaders } from "./securityHeaders.js";
 import { resolveContractIds } from "./contractIds.js";
 import { createSorobanRpcClient, readContractInstance } from "./sorobanRpc.js";
-import { listRegistryEvents } from "./indexer.js";
+import { listRegistryEvents, listRegistryGaps } from "./indexer.js";
 import { checkContractStatus } from "./contractStatus.js";
 import { createVerificationService, isVerificationAddress, VERIFICATION_STATUS } from "./verification.js";
 import { createWebhookDispatcher, createWebhookManager } from "./webhooks.js";
@@ -1283,7 +1283,7 @@ export function createApp({
         kind: parsed.query.kind,
         address: parsed.query.address,
       });
-      res.json(page);
+      res.json({ ...page, gaps: await listRegistryGaps(store) });
     } catch (err) {
       console.error("registry events:", err?.message);
       res.status(500).json({ error: "Could not load registry events" });
@@ -1423,6 +1423,20 @@ export function createApp({
       next();
     });
   }
+
+  // On-demand registry snapshot, for the same operator allowlist.
+  app.post("/api/registry/snapshot", requireAuditOperator, async (_req, res) => {
+    const indexer = app.locals.registryIndexer;
+    if (!indexer?.refreshSnapshot) {
+      return res.status(503).json({ error: "Registry indexer is not running" });
+    }
+    try {
+      res.json({ ...(await indexer.refreshSnapshot()), gaps: await listRegistryGaps(persistence) });
+    } catch (err) {
+      console.error("registry snapshot:", err?.message);
+      res.status(502).json({ error: "Could not snapshot the registry" });
+    }
+  });
 
   app.get("/api/audit", requireAuditOperator, async (req, res) => {
     let after = 0;

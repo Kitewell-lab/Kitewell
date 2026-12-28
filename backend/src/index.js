@@ -76,7 +76,9 @@ const indexer = startIndexerFromEnv({
   env: { ...process.env, ...effectiveEnv },
   rpc,
   network: network.network,
+  passphrase: network.passphrase,
 });
+app.locals.registryIndexer = indexer;
 const webhookDispatcher = app.locals.webhookDispatcher;
 if (webhookDispatcher) webhookDispatcher.start();
 

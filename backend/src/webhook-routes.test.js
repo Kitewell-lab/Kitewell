@@ -273,3 +273,10 @@ test("contract status route maps network selection", async (t) => {
   assert.equal(result.body.contractId, CONTRACT);
   assert.equal(result.body.status, "configured");
 });
+
+test("the registry snapshot route is limited to audit operators", async (t) => {
+  const { call } = await boot(t);
+  assert.equal((await call("POST", "/api/registry/snapshot")).status, 401);
+  const token = await signIn(call);
+  assert.equal((await call("POST", "/api/registry/snapshot", { token })).status, 403);
+});

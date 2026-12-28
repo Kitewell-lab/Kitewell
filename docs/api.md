@@ -520,6 +520,29 @@ GET /api/payments/GABC…?limit=15&cursor=9876543210-0
 | 400 | `{ "error": "Invalid cursor" }` | Horizon rejected the `cursor` (HTTP 400) |
 | 502 | `{ "error": "Could not load payments", "detail": "…" }` | Horizon unreachable |
 
+## Registry recovery when RPC event history expires
+
+Soroban RPC keeps events for a bounded window. Before each poll the indexer
+compares the ledger it would resume from with the oldest ledger RPC reports
+(`getHealth`). When that ledger has aged out it records a gap, reads the
+contract's current builder list at one ledger (`builder_count`,
+`list_builders` and the builder entries) and writes the projection rows with
+`source: "snapshot"`. The gap, the rows and the resume ledger are committed in
+one store transaction, and ingestion continues from the snapshot ledger. A
+snapshot that sees the ledger advance between reads is retried.
+
+- `GET /api/registry/events` includes `gaps`: inclusive
+  `{ fromLedger, toLedger, rpcOldestLedger, snapshotLedger }` ranges for which
+  event history is incomplete.
+- Projection rows carry `source` (`event` or `snapshot`). A row written by a
+  snapshot becomes `event` when a later register event confirms it. Builders
+  that were indexed but are absent from the snapshot are marked `removed`.
+- `POST /api/registry/snapshot` runs a fresh snapshot. It needs a bearer token
+  for an account listed in `AUDIT_OPERATORS`.
+
+A builder who registered and unregistered entirely within a gap leaves no
+recoverable trace.
+
 ---
 
 ## GET /api/stream/account/:address
