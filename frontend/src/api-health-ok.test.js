@@ -40,6 +40,9 @@ describe("fetchHealth success", () => {
 
     await fetchHealth();
 
-    expect(fetchMock).toHaveBeenCalledWith(`${API_BASE}/health`);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_BASE}/health`,
+      expect.objectContaining({ headers: expect.objectContaining({ traceparent: expect.any(String) }) })
+    );
   });
 });

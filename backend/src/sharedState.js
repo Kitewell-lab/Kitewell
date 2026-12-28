@@ -15,7 +15,7 @@
  *     Redis REST key-value store (for example Upstash). Methods are async.
  *
  * Failure policy (enforced by callers and documented in .env.example):
- *   - rate limits and response caches fail open to local in-memory state;
+ *   - rate limits fail open to local in-memory state;
  *   - new stream connections fail closed with HTTP 503;
  *   - health reports degraded until the store answers again.
  */
@@ -300,15 +300,39 @@ export function resolveInstanceId(env = {}, fallback = randomUUID()) {
   return configured || fallback;
 }
 
-/** Parse TRUST_PROXY into a value Express accepts. Default is false (untrusted). */
-export function resolveTrustProxy(env = {}) {
-  const raw = typeof env.TRUST_PROXY === "string" ? env.TRUST_PROXY.trim() : env.TRUST_PROXY;
-  if (raw === undefined || raw === null || raw === "" || raw === false || raw === "false" || raw === "0") {
-    return false;
-  }
-  if (raw === true || raw === "true") return true;
-  if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;
-  if (typeof raw === "string" && /^\d+$/.test(raw)) return Number(raw);
-  if (typeof raw === "string") return raw;
-  return false;
+/**
+ * A store for `createRateLimiter` that counts in shared state, so every
+ * instance draws on one quota. It keeps a fixed window per group and client
+ * (one atomic increment with a relative expiry). When the shared store fails
+ * the request is counted in `fallback`, this instance's own store.
+ */
+export function createSharedRateLimitStore({
+  state,
+  prefix = SHARED_STATE_PREFIX,
+  fallback,
+  onStoreError,
+  onStoreOk,
+} = {}) {
+  if (!state) throw new TypeError("A shared state is required");
+  if (!fallback) throw new TypeError("A fallback store is required");
+  return {
+    async consume(request) {
+      const { group, client, max, windowMs } = request;
+      let counted;
+      try {
+        counted = await state.incr(sharedKey(prefix, "rl", group, client), windowMs);
+      } catch (error) {
+        onStoreError?.("rateLimit", error);
+        return fallback.consume(request);
+      }
+      onStoreOk?.();
+      const allowed = counted.count <= max;
+      return {
+        allowed,
+        remaining: Math.max(0, max - counted.count),
+        resetMs: counted.ttlMs,
+        retryAfterMs: allowed ? 0 : counted.ttlMs,
+      };
+    },
+  };
 }

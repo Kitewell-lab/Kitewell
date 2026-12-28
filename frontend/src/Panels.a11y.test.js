@@ -7,6 +7,8 @@ import MultisigCosignPanel from "./MultisigCosignPanel";
 import TransactionFailureNotice from "./TransactionFailureNotice";
 import { TransactionHashOutcome } from "./TransactionHashLookup";
 import SigningPassphraseConfirmation from "./SigningPassphraseConfirmation";
+import AnchorTransferPanel from "./AnchorTransferPanel";
+import ContractInvokePanel from "./ContractInvokePanel";
 
 const Spinner = () => null;
 const ADMIN = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -88,6 +90,30 @@ describe("panel components", () => {
         network: { label: "Testnet", passphrase: "Test SDF Network ; September 2015" },
         onConfirm: () => {},
         onCancel: () => {},
+      })
+    );
+  });
+
+  it("AnchorTransferPanel and ContractInvokePanel are accessible", async () => {
+    await expectNoA11yViolations(
+      h(AnchorTransferPanel, {
+        publicKey: ADMIN,
+        networkId: "TESTNET",
+        networkContext: { id: "TESTNET", passphrase: "Test SDF Network ; September 2015" },
+        balances: [],
+        store: { read: async () => [] },
+      })
+    );
+    await expectNoA11yViolations(
+      h(ContractInvokePanel, {
+        initialContractId: "",
+        publicKey: ADMIN,
+        networkId: "TESTNET",
+        networkContext: {
+          id: "TESTNET",
+          rpcUrl: "https://soroban-testnet.stellar.org",
+          passphrase: "Test SDF Network ; September 2015",
+        },
       })
     );
   });

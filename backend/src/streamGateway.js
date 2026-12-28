@@ -53,6 +53,8 @@ export function createStreamGateway({
   serverFor,
   invalidate,
   limits = {},
+  tracer = null,
+  targetHostFor = () => "unknown",
   state,
   prefix = SHARED_STATE_PREFIX,
   instanceId = randomUUID(),
@@ -148,12 +150,36 @@ export function createStreamGateway({
     stream.stop?.();
     stream.stop = null;
     stream.retry = null;
+    if (stream.reconnectSpan) {
+      tracer?.endSpan(stream.reconnectSpan, { attributes: { outcome: "stopped" } });
+      stream.reconnectSpan = null;
+    }
   }
 
   function open(stream) {
     stream.retry = null;
     if (closed || !stream.clients.size) return;
     const generation = ++stream.generation;
+    const spanAttributes = {
+      "server.address": stream.targetHost,
+      "stream.operation": stream.type,
+      "stream.type": stream.type,
+      "stellar.account": stream.account,
+    };
+    let openSpan = null;
+    if (tracer && stream.trace) {
+      // Any pending reconnect span ends now that a connection attempt starts.
+      if (stream.reconnectSpan) {
+        tracer.endSpan(stream.reconnectSpan, { attributes: { outcome: "connected" } });
+        stream.reconnectSpan = null;
+      }
+      openSpan = tracer.startSpan({
+        name: "stream.open",
+        kind: "CLIENT",
+        parent: stream.trace,
+        attributes: spanAttributes,
+      });
+    }
     try {
       let builder = serverFor(stream.network)[stream.type]().forAccount(stream.account).cursor(stream.lastToken || "now");
       if (stream.type === "payments" && typeof builder.join === "function") builder = builder.join("transactions");
@@ -174,12 +200,26 @@ export function createStreamGateway({
           stream.generation++;
           stream.stop?.();
           stream.stop = null;
+          if (tracer && stream.trace && !stream.reconnectSpan) {
+            stream.reconnectSpan = tracer.startSpan({
+              name: "stream.reconnect",
+              kind: "CLIENT",
+              parent: stream.trace,
+              attributes: { ...spanAttributes, "stream.reason": "upstream-error" },
+            });
+          }
           for (const client of stream.clients) send(client, "reconnecting", { type: stream.type });
           stream.retry = setTimeout(() => open(stream), Math.min(30000, 500 * 2 ** stream.attempt++));
           stream.retry.unref?.();
         },
       });
-    } catch {
+      if (openSpan) tracer?.endSpan(openSpan, { attributes: { outcome: "started" } });
+    } catch (error) {
+      if (openSpan) tracer?.endSpan(openSpan, { error, attributes: { outcome: "error" } });
+      if (stream.reconnectSpan) {
+        tracer?.endSpan(stream.reconnectSpan, { error, attributes: { outcome: "error" } });
+        stream.reconnectSpan = null;
+      }
       for (const client of stream.clients) send(client, "reconnecting", { type: stream.type });
       stream.retry = setTimeout(() => open(stream), Math.min(30000, 500 * 2 ** stream.attempt++));
       stream.retry.unref?.();
@@ -301,7 +341,8 @@ export function createStreamGateway({
     res.status(200).set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", Connection: "keep-alive" });
     res.flushHeaders();
     const client = { res, address, member, explorerBase: network.explorerBase, cursors: { ...cursors }, closed: false,
-      streams: [], replaying: new Set(types), pending: new Map(types.map((type) => [type, []])) };
+      streams: [], replaying: new Set(types), pending: new Map(types.map((type) => [type, []])),
+      trace: req.trace ? { traceId: req.trace.traceId, spanId: req.trace.spanId, sampled: req.trace.sampled } : null };
     clients.add(client);
     req.on("close", () => detach(client));
     req.on("error", () => detach(client));
@@ -327,11 +368,16 @@ export function createStreamGateway({
     );
     client.leaseRefresh.unref?.();
     send(client, "ready", { types });
+    // A long-lived SSE connection must not hold its request span open for
+    // hours: record the connection span now; later upstream work uses short
+    // open/reconnect child spans on the same trace.
+    if (typeof req.trace?.endServerSpan === "function") req.trace.endServerSpan({});
     for (const type of types) {
       const key = `${network.network}:${account}:${type}`;
       let stream = streams.get(key);
       if (!stream) {
-        stream = { key, network: network.network, account, type, clients: new Set(), buffer: [], lastToken: null, generation: 0, attempt: 0 };
+        stream = { key, network: network.network, account, type, clients: new Set(), buffer: [], lastToken: null, generation: 0, attempt: 0,
+          trace: client.trace, targetHost: targetHostFor(network.network), reconnectSpan: null };
         streams.set(key, stream);
       }
       clearTimeout(stream.linger);

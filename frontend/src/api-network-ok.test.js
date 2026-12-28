@@ -49,6 +49,9 @@ describe("fetchNetworkInfo success", () => {
 
     await fetchNetworkInfo();
 
-    expect(fetchMock).toHaveBeenCalledWith(`${API_BASE}/api/network`);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_BASE}/api/network`,
+      expect.objectContaining({ headers: expect.objectContaining({ traceparent: expect.any(String) }) })
+    );
   });
 });
