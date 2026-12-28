@@ -61,10 +61,23 @@ describe("generated Kitewell client", () => {
   it("covers the Lab tab's reads and writes", () => {
     const methods = KITEWELL_CONTRACT_SPEC.methods;
 
-    for (const read of ["lab_name", "builder_count", "get_builder", "get_admin"]) {
+    for (const read of [
+      "lab_name",
+      "builder_count",
+      "get_builder",
+      "get_admin",
+      "endorsement_counts",
+      "has_endorsed",
+    ]) {
       expect(methods[read]).toMatchObject({ read: true });
     }
-    for (const write of ["register", "unregister", "set_paused"]) {
+    for (const write of [
+      "register",
+      "unregister",
+      "set_paused",
+      "endorse",
+      "revoke_endorsement",
+    ]) {
       expect(methods[write]).toMatchObject({ read: false });
     }
   });

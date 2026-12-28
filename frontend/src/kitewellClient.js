@@ -60,6 +60,17 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
     get_builder: { args: ["address"], result: "Option<string>", read: true },
     removal_of: { args: ["address"], result: "Option<Removal>", read: true },
     get_admin: { args: [], result: "Option<address>", read: true },
+    endorsement_counts: {
+      args: ["address"],
+      result: "EndorsementCounts",
+      read: true,
+    },
+    has_endorsed: { args: ["address", "address"], result: "bool", read: true },
+    list_endorsers: {
+      args: ["address", "u32", "u32"],
+      result: "Vec<address>",
+      read: true,
+    },
     has_role: { args: ["address", "Role"], result: "bool", read: true },
     list_role_members: { args: ["Role", "u32", "u32"], result: "Vec<address>", read: true },
     register: { args: ["address", "string"], result: "Result<(), Error>", read: false },
@@ -68,6 +79,12 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
     propose_admin: { args: ["address", "address"], result: "Result<(), Error>", read: false },
     accept_admin: { args: ["address"], result: "Result<(), Error>", read: false },
     set_paused: { args: ["address", "bool"], result: "Result<(), Error>", read: false },
+    endorse: { args: ["address", "address"], result: "Result<(), Error>", read: false },
+    revoke_endorsement: {
+      args: ["address", "address"],
+      result: "Result<(), Error>",
+      read: false,
+    },
     grant_role: { args: ["address", "address", "Role"], result: "Result<(), Error>", read: false },
     revoke_role: { args: ["address", "address", "Role"], result: "Result<(), Error>", read: false },
     pending_actions: { args: ["u32", "u32"], result: "Vec<PendingAction>", read: true },
@@ -693,6 +710,10 @@ export function createKitewellClient(options = {}) {
     getBuilder: (address) => read("get_builder", [address]),
     removalOf: (address) => read("removal_of", [address]),
     getAdmin: () => read("get_admin"),
+    endorsementCounts: (address) => read("endorsement_counts", [address]),
+    hasEndorsed: (from, to) => read("has_endorsed", [from, to]),
+    listEndorsers: (address, start, limit) =>
+      read("list_endorsers", [address, start, limit]),
 
     /**
      * Read every value the Lab tab renders in one parallel round.
@@ -723,6 +744,10 @@ export function createKitewellClient(options = {}) {
       invoke(newAdmin, "accept_admin", [newAdmin], signer, options),
     setPaused: (admin, paused, signer, options) =>
       invoke(admin, "set_paused", [admin, paused], signer, options),
+    endorse: (from, to, signer, options) =>
+      invoke(from, "endorse", [from, to], signer, options),
+    revokeEndorsement: (from, to, signer, options) =>
+      invoke(from, "revoke_endorsement", [from, to], signer, options),
     grantRole: (admin, address, role, signer, options) =>
       invoke(admin, "grant_role", [admin, address, role], signer, options),
     revokeRole: (admin, address, role, signer, options) =>
