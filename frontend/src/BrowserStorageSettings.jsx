@@ -9,6 +9,7 @@ const titles = {
   contracts: "Contracts deployed from the Lab",
   watchlist: "Watched accounts",
   contacts: "Address book",
+  anchorTransfers: "Anchor transfers",
 };
 
 export default function BrowserStorageSettings() {

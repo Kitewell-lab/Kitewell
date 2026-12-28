@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import {
+  canEndorseFromLookup,
   decodeBuilderName,
+  decodeEndorsementCounts,
   describeBuilderLookup,
   lookupRegisteredBuilder,
   normalizeBuilderAddress,
@@ -57,6 +59,9 @@ describe("lookupRegisteredBuilder", () => {
       name: "stellar-alice",
       registered: true,
       label: "stellar-alice",
+      received: 0,
+      given: 0,
+      hasEndorsed: false,
     });
   });
 
@@ -105,5 +110,62 @@ describe("lookupRegisteredBuilder", () => {
     expect(result.blocked).toBe(true);
     expect(result.reason).toBe(2);
     expect(result.label).toBe("removed by moderator (reason 2)");
+  });
+});
+
+describe("decodeEndorsementCounts", () => {
+  it("reads received and given from a struct, array, or ScVal", () => {
+    expect(decodeEndorsementCounts({ received: 3, given: 1 })).toEqual({
+      received: 3,
+      given: 1,
+    });
+    expect(decodeEndorsementCounts([2, 4])).toEqual({ received: 2, given: 4 });
+    expect(
+      decodeEndorsementCounts(
+        StellarSdk.nativeToScVal(
+          { received: 5, given: 2 },
+          { type: { received: ["symbol", "u32"], given: ["symbol", "u32"] } }
+        )
+      )
+    ).toEqual({ received: 5, given: 2 });
+    expect(decodeEndorsementCounts(null)).toEqual({ received: 0, given: 0 });
+  });
+
+  it("reads a value that is not a struct or array as zero", () => {
+    expect(decodeEndorsementCounts("7")).toEqual({ received: 0, given: 0 });
+    expect(decodeEndorsementCounts(7)).toEqual({ received: 0, given: 0 });
+  });
+});
+
+describe("describeBuilderLookup endorsements", () => {
+  it("carries the counts and the viewer's endorsement for a registered builder", () => {
+    expect(
+      describeBuilderLookup(REGISTERED, "cem", null, { received: 3, given: 1 }, true)
+    ).toMatchObject({ registered: true, received: 3, given: 1, hasEndorsed: true });
+  });
+
+  it("shows no endorsements for an address removed by a moderator", () => {
+    expect(
+      describeBuilderLookup(REGISTERED, null, { reason: 2 }, { received: 3, given: 1 }, true)
+    ).toMatchObject({ blocked: true, received: 0, given: 0, hasEndorsed: false });
+  });
+});
+
+describe("canEndorseFromLookup", () => {
+  const lookup = { address: UNREGISTERED, registered: true };
+
+  it("allows a registered viewer to endorse a different registered builder", () => {
+    expect(canEndorseFromLookup(REGISTERED, true, lookup)).toBe(true);
+  });
+
+  it("blocks self, unregistered viewers, and unregistered targets", () => {
+    expect(canEndorseFromLookup(UNREGISTERED, true, lookup)).toBe(false);
+    expect(canEndorseFromLookup(REGISTERED, false, lookup)).toBe(false);
+    expect(
+      canEndorseFromLookup(REGISTERED, true, {
+        address: UNREGISTERED,
+        registered: false,
+      })
+    ).toBe(false);
   });
 });

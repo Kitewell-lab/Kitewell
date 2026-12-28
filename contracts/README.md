@@ -27,6 +27,11 @@ On-chain builder check-in for the Kitewell Testnet experience.
 | `register(caller, name)` | Auth-gated check-in; stores nickname |
 | `unregister(caller)` | Auth-gated check-out; removes the caller's row |
 | `get_builder(address)` | Lookup nickname |
+| `endorse(from, to)` | Auth-gated endorsement from one registered builder to another |
+| `revoke_endorsement(from, to)` | Auth-gated removal of that endorsement |
+| `endorsement_counts(address)` | Received and given endorsement totals |
+| `has_endorsed(from, to)` | Whether `from` currently endorses `to` |
+| `list_endorsers(address, start, limit)` | Paged endorsers, same page cap as `list_builders` |
 
 ## Behavior notes
 
@@ -50,12 +55,32 @@ saturating subtraction, so it can never go below zero). It is rejected with
 while the registry is paused, matching `register`. Because a removed builder is
 no longer counted, a later `register` for the same address counts as new again.
 
-**TTL extend on write.** `register` is the only method that extends storage
-TTL. When a new builder is added it extends the instance storage TTL with
+**TTL extend on write.** `register` extends the instance storage TTL with
 `extend_ttl(1000, 5000)` alongside the counter update, and it always extends the
 persistent `(KITEWELL, caller)` entry TTL with `extend_ttl(1000, 5000)` after
-writing the name. Reads never extend TTL, so a long-idle registry can still
+writing the name. Endorsement writes extend the given and received
+lists they store. Reads never extend TTL, so a long-idle registry can still
 require a write to keep entries live.
+
+**Endorsements.** `endorse(from, to)` requires `from`'s auth, both addresses
+registered, and an unpaused registry. Self-endorsement (`SelfEndorsement`,
+`16`) and a repeat of the same pair (`AlreadyEndorsed`, `17`) are rejected, and
+`revoke_endorsement` of a pair that does not exist returns `NotEndorsed`
+(`18`). Each builder may give at most 10 endorsements at once
+(`EndorsementCap`, `19`) and hold at most 20 (`EndorsementReceivedCap`, `20`).
+Storage keeps two persistent lists per address: the builders it endorses and
+the builders endorsing it. Both are capped, so `endorse` and
+`revoke_endorsement` read and write those two lists only, and no call probes
+one key per registered builder. `endorsement_counts` returns the two list
+lengths and `list_endorsers` pages the received list in endorsement order with
+the same page cap as `list_builders`. `start` past the end and `limit` of zero
+return an empty page.
+
+**Removal and endorsements.** `unregister` and `moderate_remove` drop the
+leaving builder from the list of every address its own two lists name, then
+delete those two lists. That is at most 30 other lists, whatever the size of
+the registry, so the cleanup always fits one transaction. A later re-register
+starts at zero and does not revive old endorsements.
 
 ## Admin transfer (two-step)
 
@@ -110,6 +135,8 @@ only on success: a call that returns an error (`EmptyName`, `Paused`,
 | `paused` | `("paused",)` | `paused` (`bool`) | every successful `set_paused` |
 | `role_granted` | `("role_granted", address)` | `Role` | every successful role grant |
 | `role_revoked` | `("role_revoked", address)` | `Role` | every successful role revoke |
+| `endorse` | `("endorse", from, to)` | empty map | every successful `endorse` |
+| `revoke` | `("revoke", from, to)` | empty map | every successful `revoke_endorsement` |
 | `scheduled` | `("scheduled", id)` | proposer | every successful `schedule` |
 | `executed` | `("executed", id)` | caller | every successful `execute` |
 | `cancelled` | `("cancelled", id)` | admin | every successful `cancel` |

@@ -115,6 +115,9 @@ import {
   submitFailureResult,
   signChallengeWithFreighter,
   simulateRegisterBuilder,
+  simulateEndorsement,
+  endorseBuilderWithFreighter,
+  revokeEndorsementWithFreighter,
   listKitewellBuilders,
   readKitewellBuilder,
   createSponsoredOnboardingDraft,
@@ -372,9 +375,11 @@ const TABS = [
   "Muxed",
   "Pending",
   "Web auth",
+  "Anchor",
   "Offers",
   "Lab",
   "Contract data",
+  "Contract invoke",
   "Commit-reveal",
   "Portfolio",
   "Full export",
@@ -391,6 +396,8 @@ const LabAdminPanel = lazy(() => import("./LabAdminPanel"));
 const LabContractState = lazy(() => import("./LabContractState"));
 const AccountPortfolio = lazy(() => import("./AccountPortfolio"));
 const ContractInspector = lazy(() => import("./ContractInspector"));
+const ContractInvokePanel = lazy(() => import("./ContractInvokePanel"));
+const AnchorTransferPanel = lazy(() => import("./AnchorTransferPanel"));
 const CommitRevealPanel = lazy(() => import("./CommitRevealPanel"));
 const AccountOperationExport = lazy(() => import("./AccountOperationExport"));
 function readHideZeroAssetsPreference() {
@@ -4856,6 +4863,8 @@ export default function App() {
     const contractId = activeContractId;
     setBuilderLookupResult(null);
     setBuilderLookupError(null);
+    setEndorsementSimulation(null);
+    setSimulatedEndorsementKey(null);
     if (!contractId) {
       setBuilderLookupError(
         "No contract id configured — deploy first (contracts/README.md)."
@@ -4869,6 +4878,119 @@ export default function App() {
       await loadVerification(result.address ?? builderAddress, { force: true });
     } catch (err) {
       setBuilderLookupError(err.message || "Builder lookup failed.");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const endorsementAction =
+    builderLookupResult?.hasEndorsed ? "revoke" : "endorse";
+  const canEndorseLookup = Boolean(
+    publicKey &&
+      builderLookupResult?.viewerRegistered &&
+      builderLookupResult?.registered &&
+      publicKey !== builderLookupResult.address
+  );
+
+  const handleSimulateEndorsement = async () => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = labInfo?.network?.contract?.kitewell;
+    if (!contractId || !builderLookupResult?.address) {
+      return showToast("Look up a registered builder first.", "error");
+    }
+    setLoading("simulate-endorse");
+    setEndorsementSimulation(null);
+    setSimulatedEndorsementKey(null);
+    try {
+      const fees = await simulateEndorsement(
+        publicKey,
+        contractId,
+        builderLookupResult.address,
+        endorsementAction
+      );
+      setEndorsementSimulation(fees);
+      if (fees.error) {
+        showToast(`Simulation failed: ${fees.error}`, "error");
+      } else {
+        setSimulatedEndorsementKey(
+          JSON.stringify([
+            publicKey,
+            networkId,
+            contractId,
+            builderLookupResult.address,
+            endorsementAction,
+          ])
+        );
+      }
+    } catch (err) {
+      const error = err.message || "Simulation failed.";
+      setEndorsementSimulation({
+        error,
+        inclusionFee: null,
+        resourceFee: null,
+        totalFee: null,
+        returnValue: null,
+      });
+      showToast(error, "error");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const handleEndorseOrRevoke = async () => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = labInfo?.network?.contract?.kitewell;
+    if (!contractId || !builderLookupResult?.address) {
+      return showToast("Look up a registered builder first.", "error");
+    }
+    const expectedSimulationKey = JSON.stringify([
+      publicKey,
+      networkId,
+      contractId,
+      builderLookupResult.address,
+      endorsementAction,
+    ]);
+    if (
+      endorsementSimulation?.error ||
+      simulatedEndorsementKey !== expectedSimulationKey
+    ) {
+      return showToast(
+        "Simulate this endorsement successfully before signing.",
+        "error"
+      );
+    }
+    setLoading("endorse");
+    try {
+      if (endorsementAction === "revoke") {
+        await revokeEndorsementWithFreighter(
+          publicKey,
+          contractId,
+          builderLookupResult.address
+        );
+      } else {
+        await endorseBuilderWithFreighter(
+          publicKey,
+          contractId,
+          builderLookupResult.address
+        );
+      }
+      setBuilderLookupResult(
+        await readKitewellBuilder(
+          contractId,
+          builderLookupResult.address,
+          publicKey
+        )
+      );
+      setEndorsementSimulation(null);
+      setSimulatedEndorsementKey(null);
+      showToast(
+        endorsementAction === "revoke"
+          ? "Endorsement revoked."
+          : "Builder endorsed.",
+        "success"
+      );
+    } catch (err) {
+      showToast(err.message || "Endorsement failed.", "error");
     } finally {
       setLoading("");
     }
@@ -6105,6 +6227,26 @@ export default function App() {
     updateSendForm({ destination, amount: "" });
     setActiveTab("Send");
     showToast("Destination copied to the Send form.", "info");
+  };
+
+  const handlePrepareWithdrawalPayment = (draft) => {
+    updateSendForm({
+      destination: draft.destination,
+      amount: draft.amount || "",
+      assetKey: draft.assetKey || "native",
+      memo: draft.memo || "",
+      memoType: draft.memoType || "text",
+    });
+    setActiveTab("Send");
+    showToast("Anchor withdrawal prepared in the Send form.", "info");
+  };
+
+  const handleNavigateToAnchorAssetTrustline = (asset) => {
+    if (asset?.code && asset?.assetIssuer) {
+      setTrustForm({ code: asset.code, issuer: asset.assetIssuer, limit: "1000000" });
+    }
+    setActiveTab("Assets");
+    showToast(`Add the ${asset?.code || "asset"} trustline in Assets first.`, "info");
   };
 
   const activateTab = (tab) => {
@@ -12076,6 +12218,36 @@ export default function App() {
                 initialContractId={activeContractId || ""}
                 publicKey={publicKey}
                 networkContext={captureNetworkContext(getActiveNetwork())}
+              />
+            </PanelBoundary>
+          )}
+
+          {activeTab === "Contract invoke" && (
+            <PanelBoundary name="Contract invoke" networkId={networkId}>
+              <ContractInvokePanel
+                key={`${activeContractId}-${networkId}-${getActiveNetwork().rpcUrl}`}
+                initialContractId={activeContractId || ""}
+                publicKey={publicKey}
+                networkId={networkId}
+                networkContext={captureNetworkContext(getActiveNetwork())}
+                walletName={walletName}
+                onToast={showToast}
+              />
+            </PanelBoundary>
+          )}
+
+          {activeTab === "Anchor" && (
+            <PanelBoundary name="Anchor transfers" networkId={networkId}>
+              <AnchorTransferPanel
+                key={`${publicKey || "anon"}-${networkId}-${getActiveNetwork().horizonUrl}`}
+                publicKey={publicKey}
+                networkId={networkId}
+                networkContext={captureNetworkContext(getActiveNetwork())}
+                balances={balances}
+                walletName={walletName}
+                onPrepareWithdrawalPayment={handlePrepareWithdrawalPayment}
+                onNavigateToAssets={handleNavigateToAnchorAssetTrustline}
+                onToast={showToast}
               />
             </PanelBoundary>
           )}

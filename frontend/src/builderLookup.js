@@ -37,6 +37,42 @@ export function decodeBuilderName(option) {
 }
 
 /**
+ * Decode `endorsement_counts` into received/given totals.
+ *
+ * The contract returns a struct; tests may also pass an already-native
+ * object, a two-element array, or a Soroban ScVal.
+ *
+ * @param {unknown} value
+ * @returns {{ received: number, given: number }}
+ */
+export function decodeEndorsementCounts(value) {
+  if (value === null || value === undefined) {
+    return { received: 0, given: 0 };
+  }
+
+  let native = value;
+  if (typeof value === "object" && typeof value.switch === "function") {
+    native = StellarSdk.scValToNative(value);
+  }
+
+  if (Array.isArray(native)) {
+    return {
+      received: Number(native[0] ?? 0) || 0,
+      given: Number(native[1] ?? 0) || 0,
+    };
+  }
+
+  if (native && typeof native === "object") {
+    return {
+      received: Number(native.received ?? 0) || 0,
+      given: Number(native.given ?? 0) || 0,
+    };
+  }
+
+  return { received: 0, given: 0 };
+}
+
+/**
  * Decode the `Option<Removal>` returned by `removal_of`.
  *
  * @param {unknown} option
@@ -64,9 +100,17 @@ export function decodeRemoval(option) {
  * @param {string} address
  * @param {string|null} name
  * @param {{ reason: number }|null} [removal]
- * @returns {{ address: string, name: string|null, registered: boolean, label: string, blocked?: boolean, reason?: number }}
+ * @param {{ received?: number, given?: number }} [counts]
+ * @param {boolean} [hasEndorsed]
+ * @returns {{ address: string, name: string|null, registered: boolean, label: string, blocked?: boolean, reason?: number, received: number, given: number, hasEndorsed: boolean }}
  */
-export function describeBuilderLookup(address, name, removal = null) {
+export function describeBuilderLookup(
+  address,
+  name,
+  removal = null,
+  counts = {},
+  hasEndorsed = false
+) {
   if (removal && Number.isFinite(Number(removal.reason))) {
     const reason = Number(removal.reason);
     return {
@@ -76,14 +120,21 @@ export function describeBuilderLookup(address, name, removal = null) {
       blocked: true,
       reason,
       label: `removed by moderator (reason ${reason})`,
+      received: 0,
+      given: 0,
+      hasEndorsed: false,
     };
   }
   const registered = typeof name === "string" && name.trim() !== "";
+  const decoded = decodeEndorsementCounts(counts);
   return {
     address,
     name: registered ? name : null,
     registered,
     label: registered ? name : "Not registered",
+    received: decoded.received,
+    given: decoded.given,
+    hasEndorsed: Boolean(hasEndorsed),
   };
 }
 
@@ -103,4 +154,19 @@ export async function lookupRegisteredBuilder(simulate, address, simulateRemoval
     removal = decodeRemoval(await simulateRemoval(normalized));
   }
   return describeBuilderLookup(normalized, decodeBuilderName(option), removal);
+}
+
+/**
+ * Whether a connected wallet may endorse or revoke from the lookup panel.
+ *
+ * Both the viewer and the looked-up builder must be registered, and a
+ * builder cannot endorse themselves.
+ *
+ * @param {string|null} viewerAddress
+ * @param {boolean} viewerRegistered
+ * @param {{ address: string, registered: boolean }|null} lookup
+ */
+export function canEndorseFromLookup(viewerAddress, viewerRegistered, lookup) {
+  if (!viewerAddress || !viewerRegistered || !lookup?.registered) return false;
+  return viewerAddress !== lookup.address;
 }
