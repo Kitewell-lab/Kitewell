@@ -723,6 +723,8 @@ export default function App() {
   const [builderAddress, setBuilderAddress] = useState("");
   const [builderLookupResult, setBuilderLookupResult] = useState(null);
   const [builderLookupError, setBuilderLookupError] = useState(null);
+  const [endorsementSimulation, setEndorsementSimulation] = useState(null);
+  const [simulatedEndorsementKey, setSimulatedEndorsementKey] = useState(null);
   const [verifications, setVerifications] = useState({});
   const [verificationLoading, setVerificationLoading] = useState(false);
   const [adminState, setAdminState] = useState(null);
@@ -4873,7 +4875,11 @@ export default function App() {
     }
     setLoading("builder-lookup");
     try {
-      const result = await readKitewellBuilder(contractId, builderAddress);
+      const result = await readKitewellBuilder(
+        contractId,
+        builderAddress,
+        publicKey
+      );
       setBuilderLookupResult(result);
       await loadVerification(result.address ?? builderAddress, { force: true });
     } catch (err) {
@@ -10970,6 +10976,53 @@ export default function App() {
                         <code>{builderLookupResult.name}</code>
                       ) : (
                         <span className="muted">{builderLookupResult.label}</span>
+                      )}
+                      <p className="muted">
+                        Endorsements received: {builderLookupResult.received ?? 0}
+                        {" · "}
+                        given: {builderLookupResult.given ?? 0}
+                      </p>
+                      {canEndorseLookup && (
+                        <div className="form">
+                          <button
+                            className="btn btn--secondary"
+                            type="button"
+                            onClick={handleSimulateEndorsement}
+                            disabled={
+                              loading === "simulate-endorse" ||
+                              loading === "endorse"
+                            }
+                          >
+                            {loading === "simulate-endorse"
+                              ? "Simulating…"
+                              : endorsementAction === "revoke"
+                                ? "Simulate revoke"
+                                : "Simulate endorse"}
+                          </button>
+                          <button
+                            className="btn btn--primary"
+                            type="button"
+                            onClick={handleEndorseOrRevoke}
+                            disabled={
+                              loading === "endorse" ||
+                              loading === "simulate-endorse" ||
+                              !simulatedEndorsementKey
+                            }
+                          >
+                            {loading === "endorse"
+                              ? "Signing in Freighter…"
+                              : endorsementAction === "revoke"
+                                ? "Sign & revoke"
+                                : "Sign & endorse"}
+                          </button>
+                          {endorsementSimulation && (
+                            <p className="muted">
+                              {endorsementSimulation.error
+                                ? `Simulation failed: ${endorsementSimulation.error}`
+                                : `Simulation ok. Inclusion fee ${endorsementSimulation.inclusionFee ?? "n/a"} stroops, resource fee ${endorsementSimulation.resourceFee ?? "n/a"} stroops.`}
+                            </p>
+                          )}
+                        </div>
                       )}
                       <VerificationBadge
                         verification={
