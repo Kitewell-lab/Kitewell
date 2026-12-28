@@ -1333,3 +1333,224 @@ body {
   overflow-x: auto;
   max-width: 100%;
 }
+
+/* ---------------------------------------------------------------------------
+   Theme tokens layered on top of the existing component styles (issue #870)
+   --------------------------------------------------------------------------- */
+:root {
+  color-scheme: dark;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #070a10;
+  --ink-2: #0d121c;
+  --panel: #141b28;
+  --panel-2: #1a2333;
+  --line: rgba(245, 197, 66, 0.14);
+  --line-strong: rgba(245, 197, 66, 0.5);
+  --sun: #f5c542;
+  --sun-deep: #e8a317;
+  --ember: #ff8a3d;
+  --text: #f4efe4;
+  --muted: #8b93a7;
+  --success: #3ecf8e;
+  --error: #ff6b6b;
+  --info: #5b9fd4;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --ink: #f6f7f9;
+  --ink-2: #eef1f5;
+  --panel: #ffffff;
+  --panel-2: #f2f4f8;
+  --line: rgba(15, 23, 42, 0.16);
+  --line-strong: rgba(15, 23, 42, 0.5);
+  --sun: #0b57d0;
+  --sun-deep: #084298;
+  --ember: #b45309;
+  --text: #111827;
+  --muted: #4b5563;
+  --success: #047857;
+  --error: #b91c1c;
+  --info: #0369a1;
+}
+
+[data-theme="high-contrast"] {
+  color-scheme: dark;
+  --ink: #000000;
+  --ink-2: #000000;
+  --panel: #000000;
+  --panel-2: #000000;
+  --line: rgba(255, 255, 255, 0.8);
+  --line-strong: #ffffff;
+  --sun: #ffff00;
+  --sun-deep: #ffff00;
+  --ember: #ffff00;
+  --text: #ffffff;
+  --muted: #e6e6e6;
+  --success: #00ff00;
+  --error: #ff8080;
+  --info: #66ccff;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --ink: #f6f7f9;
+    --ink-2: #eef1f5;
+    --panel: #ffffff;
+    --panel-2: #f2f4f8;
+    --line: rgba(15, 23, 42, 0.16);
+    --line-strong: rgba(15, 23, 42, 0.5);
+    --sun: #0b57d0;
+    --sun-deep: #084298;
+    --ember: #b45309;
+    --text: #111827;
+    --muted: #4b5563;
+    --success: #047857;
+    --error: #b91c1c;
+    --info: #0369a1;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --ink: #000000;
+    --ink-2: #000000;
+    --panel: #000000;
+    --panel-2: #000000;
+    --line: rgba(255, 255, 255, 0.8);
+    --line-strong: #ffffff;
+    --sun: #ffff00;
+    --sun-deep: #ffff00;
+    --ember: #ffff00;
+    --text: #ffffff;
+    --muted: #e6e6e6;
+    --success: #00ff00;
+    --error: #ff8080;
+    --info: #66ccff;
+  }
+}
+
+.theme-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.theme-select .input {
+  width: auto;
+  min-width: 132px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.badge--verified {
+  color: var(--success);
+}
+
+.badge--mismatched,
+.badge--fetch_failed {
+  color: var(--error);
+}
+
+.badge--no_home_domain,
+.badge--not_applicable {
+  color: var(--muted);
+}
+
+.high-contrast .chart-pattern-diagonal,
+.chart-pattern-diagonal {
+  background-image: repeating-linear-gradient(
+    45deg,
+    var(--sun),
+    var(--sun) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}
+
+.chart-pattern-dots {
+  background-image: radial-gradient(circle, var(--sun) 2px, transparent 2px);
+  background-size: 12px 12px;
+}
+
+@media (forced-colors: active) {
+  :root,
+  [data-theme="light"],
+  [data-theme="dark"],
+  [data-theme="high-contrast"] {
+    --ink: Canvas;
+    --ink-2: Canvas;
+    --panel: Canvas;
+    --panel-2: Canvas;
+    --line: CanvasText;
+    --line-strong: CanvasText;
+    --sun: LinkText;
+    --sun-deep: LinkText;
+    --ember: LinkText;
+    --text: CanvasText;
+    --muted: GrayText;
+    --success: ButtonText;
+    --error: ButtonText;
+    --info: ButtonText;
+  }
+
+  *:focus-visible,
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 3px;
+  }
+
+  .badge,
+  .toast,
+  .btn,
+  input,
+  select,
+  textarea {
+    border: 1px solid CanvasText;
+  }
+
+  .status-dot {
+    border: 1px solid CanvasText;
+  }
+
+  .chart-pattern-diagonal,
+  .chart-pattern-dots {
+    forced-color-adjust: none;
+    background-image: repeating-linear-gradient(
+      45deg,
+      CanvasText,
+      CanvasText 4px,
+      transparent 4px,
+      transparent 8px
+    );
+  }
+}
+
+/* The QR code keeps a white quiet zone in every theme. */
+.qr-container,
+.qr-container canvas,
+.qr-container svg,
+.qr-container img {
+  background-color: #ffffff;
+  color: #000000;
+}

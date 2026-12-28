@@ -77,6 +77,8 @@ const indexer = startIndexerFromEnv({
   rpc,
   network: network.network,
 });
+const webhookDispatcher = app.locals.webhookDispatcher;
+if (webhookDispatcher) webhookDispatcher.start();
 
 const server = app.listen(PORT, () => {
   console.log(`Kitewell backend listening on http://localhost:${PORT}`);
@@ -97,6 +99,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   console.log(`Kitewell backend shutting down on ${signal}`);
   if (indexer) await indexer.stop();
+  if (webhookDispatcher) await webhookDispatcher.stop();
   app.locals.closeStreams();
   app.locals.closeBackground?.();
   app.locals.closeMultisigProposals();

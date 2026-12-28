@@ -14,6 +14,9 @@ import { securityHeaders } from "./securityHeaders.js";
 import { resolveContractIds } from "./contractIds.js";
 import { createSorobanRpcClient, readContractInstance } from "./sorobanRpc.js";
 import { listRegistryEvents } from "./indexer.js";
+import { checkContractStatus } from "./contractStatus.js";
+import { createVerificationService, isVerificationAddress, VERIFICATION_STATUS } from "./verification.js";
+import { createWebhookDispatcher, createWebhookManager } from "./webhooks.js";
 import { createMultisigProposalService } from "./multisigProposals.js";
 import { loadConfigOrThrow, configToEnv } from "./config.js";
 import { validateRouteRequest } from "./routeValidation.js";
@@ -94,6 +97,8 @@ export function createApp({
   rateLimit: rateLimitOverrides,
   auth: authOverrides,
   transactions: transactionOptions,
+  verification: verificationOptions,
+  webhooks: webhookOptions,
   tracer,
   exporter,
   samplingRatio,
@@ -297,6 +302,26 @@ export function createApp({
     : null;
   app.locals.authService = authService;
 
+  const verificationService = createVerificationService({
+    horizonFor: serverFor,
+    ...(verificationOptions ?? {}),
+  });
+  app.locals.verificationService = verificationService;
+
+  const webhookManager = createWebhookManager({
+    store: persistence,
+    resolveHost: webhookOptions?.resolveHost,
+    now: webhookOptions?.now ?? (() => Date.now()),
+    ...(webhookOptions ?? {}),
+  });
+  const webhookDispatcher = createWebhookDispatcher({
+    store: persistence,
+    manager: webhookManager,
+    ...(webhookOptions ?? {}),
+  });
+  app.locals.webhookManager = webhookManager;
+  app.locals.webhookDispatcher = webhookDispatcher;
+
   const auditOperators = String(env.AUDIT_OPERATORS ?? "")
     .split(",")
     .map((value) => value.trim())
@@ -317,6 +342,7 @@ export function createApp({
   app.locals.transactionService = transactionService;
   app.locals.closeBackground = () => {
     transactionService.close();
+    void webhookDispatcher.stop();
     if (!store) void persistence.close();
   };
   const multisigProposals = store
@@ -410,14 +436,233 @@ export function createApp({
       .json(formatErrorResponse("AUTH_ERROR", "Authentication request failed."));
   }
 
-  app.get("/health", (req, res) => {
+  let healthContract = null;
+  app.get("/health", async (req, res) => {
     if (!validateRouteRequest("health", req, res)) return;
-    res.json({
+    const payload = {
       ok: true,
       service: "kitewell-backend",
       network: NETWORK,
       horizon: HORIZON_URL,
+    };
+    const configuredId = contractIds[NETWORK] ?? null;
+    if (configuredId) {
+      // Liveness must not hang on, or hammer, Soroban RPC: reuse a recent
+      // answer and give up on a slow one.
+      if (!healthContract || healthContract.expiresAt <= Date.now()) {
+        const value = await Promise.race([
+          checkContractStatus({
+            network: NETWORK,
+            sorobanRpcUrl: SOROBAN_RPC_URL,
+            contractId: configuredId,
+            rpc: rpcFor(NETWORK),
+          }),
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ status: "unreachable" }), 3_000).unref();
+          }),
+        ]);
+        healthContract = { value, expiresAt: Date.now() + 15_000 };
+      }
+      const result = healthContract.value;
+      payload.contract = {
+        contractId: configuredId,
+        status: result.status === "missing" ? "contract_not_found" : result.status,
+      };
+    }
+    res.json(payload);
+  });
+
+  app.get("/api/contract-status", async (req, res) => {
+    const parsed = validateRouteRequest("contractStatus", req, res);
+    if (!parsed) return;
+    const network = applyNetworkOverrides(
+      parsed.network ?? resolveRequestNetwork(req.get("x-kitewell-network") ?? NETWORK),
+    );
+    const contractId = contractIds[network.network] ?? null;
+    const result = await checkContractStatus({
+      network: network.network,
+      sorobanRpcUrl: network.sorobanRpcUrl,
+      contractId,
+      rpc: rpcFor(network.network),
     });
+    res.json({
+      status: result.status === "missing" && contractId ? "contract_not_found" : result.status,
+      contractId,
+      details: result.details,
+    });
+  });
+
+  async function verificationFor({ address, network, horizon }) {
+    return verificationService.verify({ address, network, horizon });
+  }
+
+  app.get("/api/verification", async (req, res) => {
+    const parsed = validateRouteRequest("verification", req, res);
+    if (!parsed) return;
+    const address = parsed.query.builderAddress;
+    if (!address || !isVerificationAddress(address)) {
+      return res.status(400).json({ error: "builderAddress must be a valid Stellar address" });
+    }
+    const selected = applyNetworkOverrides(
+      parsed.network ?? resolveRequestNetwork(req.get("x-kitewell-network") ?? NETWORK),
+    );
+    if (!StellarSdk.StrKey.isValidEd25519PublicKey(address)) {
+      return res.json({
+        status: VERIFICATION_STATUS.NOT_APPLICABLE,
+        builderAddress: address,
+        address,
+        network: selected.network,
+        checkedAt: new Date().toISOString(),
+      });
+    }
+    try {
+      const result = await verificationFor({
+        address,
+        network: selected.network,
+        horizon: serverFor(selected.network),
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(502).json({
+        status: VERIFICATION_STATUS.FETCH_FAILED,
+        builderAddress: address,
+        error: error?.message || "Verification failed",
+      });
+    }
+  });
+
+  app.get("/api/verification/directory", async (req, res) => {
+    const parsed = validateRouteRequest("verificationDirectory", req, res);
+    if (!parsed) return;
+    const selected = applyNetworkOverrides(
+      parsed.network ?? resolveRequestNetwork(req.get("x-kitewell-network") ?? NETWORK),
+    );
+    const rawAddresses = parsed.query.addresses;
+    const addresses = rawAddresses
+      ? [...new Set(String(rawAddresses).split(",").map((value) => value.trim()).filter(Boolean))]
+      : [];
+    if (addresses.length > 25) {
+      return res.status(400).json({ error: "At most 25 addresses are allowed per directory request." });
+    }
+    if (addresses.some((address) => !isVerificationAddress(address))) {
+      return res.status(400).json({ error: "addresses must contain valid Stellar addresses" });
+    }
+    const entries = [];
+    for (const address of addresses) {
+      if (!StellarSdk.StrKey.isValidEd25519PublicKey(address)) {
+        entries.push({
+          address,
+          builderAddress: address,
+          status: VERIFICATION_STATUS.NOT_APPLICABLE,
+          checkedAt: new Date().toISOString(),
+        });
+        continue;
+      }
+      try {
+        entries.push(
+          await verificationFor({
+            address,
+            network: selected.network,
+            horizon: serverFor(selected.network),
+          }),
+        );
+      } catch (error) {
+        entries.push({
+          address,
+          builderAddress: address,
+          status: VERIFICATION_STATUS.FETCH_FAILED,
+          error: error?.message || "Verification failed",
+        });
+      }
+    }
+    res.json({ entries, total: entries.length });
+  });
+
+  function requireWebhookSession(req, res, next) {
+    if (!authService) {
+      return res
+        .status(503)
+        .json(formatErrorResponse("AUTH_NOT_CONFIGURED", "Authentication is not configured."));
+    }
+    return authService.requireMiddleware()(req, res, next);
+  }
+
+  app.post("/api/webhooks/subscriptions", requireWebhookSession, async (req, res) => {
+    const body = req.body ?? {};
+    try {
+      const subscription = await webhookManager.createSubscription({
+        url: body.url,
+        kinds: body.kinds ?? body.events,
+        address: body.address ?? null,
+        network: req.auth?.network ?? NETWORK,
+        owner: req.subject,
+      });
+      await recordAudit(req, {
+        action: "webhook.subscription.create",
+        params: { id: subscription.id, url: subscription.url, kinds: subscription.kinds },
+        outcome: "created",
+        network: subscription.network,
+        subject: req.subject,
+      });
+      res.status(201).json(subscription);
+    } catch (error) {
+      res.status(error?.status || 400).json({ error: error?.message || "Could not create subscription" });
+    }
+  });
+
+  app.get("/api/webhooks/subscriptions", requireWebhookSession, async (req, res) => {
+    const rows = await webhookManager.listSubscriptions({ owner: req.subject });
+    res.json({ subscriptions: rows.map(webhookManager.subscriptionView) });
+  });
+
+  app.get("/api/webhooks/subscriptions/:id", requireWebhookSession, async (req, res) => {
+    const subscription = await webhookManager.getSubscription(req.params.id, { owner: req.subject });
+    if (!subscription) return res.status(404).json({ error: "Subscription not found" });
+    res.json(webhookManager.subscriptionView(subscription));
+  });
+
+  app.delete("/api/webhooks/subscriptions/:id", requireWebhookSession, async (req, res) => {
+    const removed = await webhookManager.deleteSubscription(req.params.id, { owner: req.subject });
+    if (!removed) return res.status(404).json({ error: "Subscription not found" });
+    res.json({ deleted: true });
+  });
+
+  app.post("/api/webhooks/subscriptions/:id/rotate-secret", requireWebhookSession, async (req, res) => {
+    const rotated = await webhookManager.rotateSecret(req.params.id, { owner: req.subject });
+    if (!rotated) return res.status(404).json({ error: "Subscription not found" });
+    res.json(rotated);
+  });
+
+  app.post("/api/webhooks/subscriptions/:id/pause", requireWebhookSession, async (req, res) => {
+    const updated = await webhookManager.pause(req.params.id, { owner: req.subject });
+    if (!updated) return res.status(404).json({ error: "Subscription not found" });
+    res.json(updated);
+  });
+
+  app.post("/api/webhooks/subscriptions/:id/resume", requireWebhookSession, async (req, res) => {
+    const updated = await webhookManager.resume(req.params.id, { owner: req.subject });
+    if (!updated) return res.status(404).json({ error: "Subscription not found" });
+    res.json(updated);
+  });
+
+  app.get("/api/webhooks/deliveries", requireWebhookSession, async (req, res) => {
+    const deliveries = await webhookManager.listDeliveries({
+      subscriptionId: req.query.subscriptionId,
+      status: req.query.status,
+      limit: req.query.limit,
+      owner: req.subject,
+    });
+    res.json({ deliveries });
+  });
+
+  app.post("/api/webhooks/deliveries/:id/replay", requireWebhookSession, async (req, res) => {
+    const replayed = await webhookManager.replayDelivery(req.params.id, { owner: req.subject });
+    if (!replayed) return res.status(404).json({ error: "Delivery not found" });
+    res.json(replayed);
+  });
+
+  app.get("/api/webhooks/metrics", requireWebhookSession, async (req, res) => {
+    res.json(await webhookManager.metrics({ owner: req.subject }));
   });
 
   function sponsorError(res, error, id) {
@@ -686,12 +931,16 @@ export function createApp({
     return { ...network, contractId };
   }
 
-  function registryFailure(res, error) {
+  function registryFailure(res, error, contractId = null) {
     if (/archived|restore/i.test(error?.message || "")) {
       return res.status(502).json({ error: "Contract or registry entry is archived" });
     }
     if (error?.simulation && /not found|missing value|unknown contract/i.test(error.message)) {
-      return res.status(404).json({ error: "Contract not found on selected network" });
+      return res.status(404).json({
+        error: "Contract not found on selected network",
+        code: "contract_not_found",
+        contractId,
+      });
     }
     return res.status(502).json({ error: "Soroban RPC request failed" });
   }
@@ -722,7 +971,7 @@ export function createApp({
           .map((result) => result?.ledger || 0)) || (await client.getLatestLedger()).sequence,
       });
     } catch (error) {
-      registryFailure(res, error);
+      registryFailure(res, error, contractId);
     }
   });
 
@@ -749,7 +998,7 @@ export function createApp({
       const next = start + rows.length;
       res.json({ start, limit, rows, nextStart: next < readValue(count) ? next : null });
     } catch (error) {
-      registryFailure(res, error);
+      registryFailure(res, error, contractId);
     }
   });
 
@@ -765,7 +1014,7 @@ export function createApp({
       if (name === null) return res.status(404).json({ error: "Builder not found" });
       res.json({ address, name });
     } catch (error) {
-      registryFailure(res, error);
+      registryFailure(res, error, network.contractId);
     }
   });
 

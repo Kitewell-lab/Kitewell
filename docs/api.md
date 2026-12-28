@@ -806,3 +806,85 @@ cat export.ndjson | node scripts/verify-audit-export.mjs
 
 The script verifies the checkpoint (if any), every link and the chain head, and
 exits non-zero naming the first broken sequence.
+
+---
+
+## Home-domain builder verification
+
+`GET /api/verification?builderAddress=G…&network=TESTNET` reads the account's
+on-ledger `home_domain`, fetches `https://<domain>/.well-known/stellar.toml`
+through the guarded fetcher, and checks the top-level `ACCOUNTS` array only.
+A caller-supplied `homeDomain` query value is ignored; it can never change the
+domain that is checked. Each response includes `status` (`verified`,
+`mismatched`, `no_home_domain`, `fetch_failed`, or `not_applicable` for a
+contract account), the resolved `homeDomain`, and `checkedAt`.
+
+The guarded fetcher permits HTTPS only, rejects private, loopback, link-local,
+multicast and reserved addresses after DNS resolution, refuses redirects, times
+out after 5 seconds, and caps the response at 64 KiB. Results are cached by
+network, address and resolved home domain, with a short success TTL and a
+shorter failure TTL, so a changed domain is fetched again.
+
+`GET /api/verification/directory?addresses=G1,G2&network=TESTNET` returns
+`{ entries, total }` for up to 25 builders in one call.
+
+`GET /api/contract-status` and the contract status in `/health` read the
+contract instance from Soroban RPC. The status is `configured`, `missing`
+(reported as `contract_not_found` with the configured `contractId`),
+`archived`, or `unreachable`.
+
+---
+
+## Webhook subscriptions
+
+Webhook management routes require a valid Lab bearer token (`Authorization:
+Bearer <token>`) from the SEP-10 flow. The subscription belongs to the token's
+network.
+
+| Method and route | Description |
+|-----------------|-------------|
+| `POST /api/webhooks/subscriptions` | Create a subscription with `{ "url", "kinds"?, "address"? }`. Returns the signing `secret` once. |
+| `GET /api/webhooks/subscriptions` | List subscriptions without secrets. |
+| `GET /api/webhooks/subscriptions/:id` | Read one subscription without its secret. |
+| `DELETE /api/webhooks/subscriptions/:id` | Delete a subscription. |
+| `POST /api/webhooks/subscriptions/:id/rotate-secret` | Issue a new secret and return it once. The old secret stays valid for signed deliveries for a short overlap. |
+| `POST /api/webhooks/subscriptions/:id/pause` | Pause new deliveries. |
+| `POST /api/webhooks/subscriptions/:id/resume` | Resume deliveries. |
+| `GET /api/webhooks/deliveries?subscriptionId=&status=&limit=` | Inspect deliveries, including dead letters (`status=dead`). |
+| `POST /api/webhooks/deliveries/:id/replay` | Reset a delivery to pending and attempt it again. |
+| `GET /api/webhooks/metrics` | Subscription and delivery counts. |
+
+Target URLs must be HTTPS on public addresses. The same URL and DNS check runs
+again at delivery time. Redirects are disabled, each request times out, and the
+subscriber response body is capped.
+
+Each delivery reads the indexer's ordered event log with its own durable cursor
+and sends a JSON body with `id`, `eventId`, `ledger`, `contractId`, `kind`,
+`address`, `payload`, `network` and `subscriptionId`. Headers include
+`X-Kitewell-Timestamp` (Unix seconds), `X-Kitewell-Event-Id`,
+`X-Kitewell-Delivery-Id`, and `X-Kitewell-Signature: sha256=<hex>`, where the
+HMAC-SHA256 is computed over `${timestamp}.${rawBody}` with the subscription
+secret. During secret rotation, `X-Kitewell-Signature-Previous` carries the old
+secret's signature while the overlap is active.
+
+Failed deliveries retry with exponential backoff and jitter. After the
+configured number of attempts the delivery moves to the dead-letter list, the
+subscription is paused, and it can be replayed or resumed. Delivery is
+at-least-once; subscribers should deduplicate on `eventId`. Subscriptions only
+receive events for their own network.
+
+Verification example:
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const [timestamp, body] = [req.headers["x-kitewell-timestamp"], rawBody];
+const expected = createHmac("sha256", secret)
+  .update(`${timestamp}.${body}`)
+  .digest("hex");
+const given = req.headers["x-kitewell-signature"].replace(/^sha256=/, "");
+const ok =
+  Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300 &&
+  given.length === expected.length &&
+  timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+```

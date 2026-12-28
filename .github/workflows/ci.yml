@@ -33,6 +33,9 @@ jobs:
       - name: Run frontend lint
         run: npm run lint
 
+      - name: Check theme contrast
+        run: node frontend/scripts/check-contrast.mjs
+
   frontend-tests:
     name: Frontend node tests
     runs-on: ubuntu-latest

@@ -102,7 +102,12 @@ test("a contract absent on the selected network is 404", async (t) => {
   } });
   const get = await boot(t, { TESTNET: stub(), FUTURENET: missing });
   assert.deepEqual(await get("/api/registry?network=FUTURENET"), {
-    status: 404, body: { error: "Contract not found on selected network" },
+    status: 404,
+    body: {
+      error: "Contract not found on selected network",
+      code: "contract_not_found",
+      contractId,
+    },
   });
 });
 

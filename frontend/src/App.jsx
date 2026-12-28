@@ -34,6 +34,16 @@ import { useMemoRequiredCheck } from "./useMemoRequiredCheck.js";
 import { checkRpcNetworkAgreement } from "./rpcNetworkCheck";
 import ContactsPanel from "./ContactsPanel.jsx";
 import AddressDisplay from "./AddressDisplay.jsx";
+import VerificationBadge from "./VerificationBadge.jsx";
+import {
+  fetchBuilderVerification,
+  fetchDirectoryVerification,
+} from "./verificationBadge.js";
+import {
+  THEME_OPTIONS,
+  readStoredTheme,
+  writeStoredTheme,
+} from "./themePreference.js";
 import LookalikeConfirmation from "./LookalikeConfirmation.jsx";
 import {
   buildLookalikeIndex,
@@ -502,6 +512,7 @@ function liquidityPoolReserveDescriptor(reserve) {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("Wallet");
+  const [theme, setTheme] = useState(() => readStoredTheme(globalThis.localStorage));
   const [bookPair, setBookPair] = useState(readStoredOrderBookPair);
   const [bookResult, setBookResult] = useState(null);
   const [bookStream, setBookStream] = useState(null);
@@ -714,6 +725,8 @@ export default function App() {
   const [builderLookupError, setBuilderLookupError] = useState(null);
   const [endorsementSimulation, setEndorsementSimulation] = useState(null);
   const [simulatedEndorsementKey, setSimulatedEndorsementKey] = useState(null);
+  const [verifications, setVerifications] = useState({});
+  const [verificationLoading, setVerificationLoading] = useState(false);
   const [adminState, setAdminState] = useState(null);
   const [proposeAdminForm, setProposeAdminForm] = useState({ address: "" });
   const [registerForm, setRegisterForm] = useState({ name: "" });
@@ -1413,6 +1426,72 @@ export default function App() {
   useEffect(() => {
     checkFreighterInstalled().then(setFreighterInstalled);
   }, []);
+
+  useEffect(() => {
+    writeStoredTheme(theme, globalThis.localStorage);
+    const root = document.documentElement;
+    const query = (text) => (typeof window.matchMedia === "function"
+      ? window.matchMedia(text)
+      : { matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+    const media = query("(prefers-color-scheme: dark)");
+    const contrast = query("(prefers-contrast: more)");
+    const apply = () => {
+      let resolved = theme;
+      if (theme !== "light" && theme !== "dark" && theme !== "high-contrast") {
+        resolved = contrast.matches
+          ? "high-contrast"
+          : media.matches
+            ? "dark"
+            : "light";
+      }
+      root.setAttribute("data-theme", resolved);
+    };
+    apply();
+    if (theme === "system") {
+      media.addEventListener?.("change", apply);
+      contrast.addEventListener?.("change", apply);
+      return () => {
+        media.removeEventListener?.("change", apply);
+        contrast.removeEventListener?.("change", apply);
+      };
+    }
+    return undefined;
+  }, [theme]);
+
+  const loadVerification = useCallback(
+    async (address, { force = false } = {}) => {
+      if (!address) return null;
+      if (!force) {
+        const existing = verifications[address];
+        if (existing) return existing;
+      }
+      setVerificationLoading(true);
+      try {
+        const result = await fetchBuilderVerification(address, { network: networkId });
+        setVerifications((previous) => ({ ...previous, [address]: result }));
+        return result;
+      } catch (error) {
+        const failed = {
+          status: "fetch_failed",
+          builderAddress: address,
+          error: error?.message || "Verification failed.",
+          checkedAt: new Date().toISOString(),
+        };
+        setVerifications((previous) => ({ ...previous, [address]: failed }));
+        return failed;
+      } finally {
+        setVerificationLoading(false);
+      }
+    },
+    [networkId, verifications]
+  );
+
+  useEffect(() => {
+    if (!publicKey) return;
+    void loadVerification(publicKey, { force: true });
+    // Only reload when the connected account or network changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publicKey, networkId]);
 
   useEffect(() => {
     syncSequenceSession(networkId, publicKey);
@@ -4796,9 +4875,13 @@ export default function App() {
     }
     setLoading("builder-lookup");
     try {
-      setBuilderLookupResult(
-        await readKitewellBuilder(contractId, builderAddress, publicKey)
+      const result = await readKitewellBuilder(
+        contractId,
+        builderAddress,
+        publicKey
       );
+      setBuilderLookupResult(result);
+      await loadVerification(result.address ?? builderAddress, { force: true });
     } catch (err) {
       setBuilderLookupError(err.message || "Builder lookup failed.");
     } finally {
@@ -5581,6 +5664,24 @@ export default function App() {
         setBuilderList((previous) =>
           appendBuilderPage(previous, { ...page, start }, contractId)
         );
+        const addresses = page.rows.map((row) => row.address).filter(Boolean);
+        if (addresses.length > 0) {
+          try {
+            const directory = await fetchDirectoryVerification(addresses, {
+              network: networkId,
+            });
+            setVerifications((previous) => {
+              const next = { ...previous };
+              for (const entry of directory.entries || []) {
+                const key = entry.address || entry.builderAddress;
+                if (key) next[key] = entry;
+              }
+              return next;
+            });
+          } catch {
+            // Directory badges are optional; errors stay display-only.
+          }
+        }
       } catch (err) {
         if (!append) setBuilderList(null);
         setBuilderListError(
@@ -5590,7 +5691,7 @@ export default function App() {
         setLoading("");
       }
     },
-    [activeContractId]
+    [activeContractId, networkId]
   );
 
   const updateSponsorBundleField = (changes) => {
@@ -6701,6 +6802,22 @@ export default function App() {
             </form>
           </details>
         </div>
+        <label className="theme-select" htmlFor="theme-select">
+          <span className="eyebrow">Theme</span>
+          <select
+            id="theme-select"
+            className="input input--compact"
+            value={theme}
+            onChange={(event) => setTheme(event.target.value)}
+            aria-label="Theme"
+          >
+            {THEME_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </header>
 
       <main className="main">
@@ -10786,6 +10903,7 @@ export default function App() {
                                 <span className="muted balance-row__issuer">
                                   <AddressDisplay address={row.address} />
                                 </span>
+                                <VerificationBadge verification={verifications[row.address]} />
                               </div>
                             </li>
                           ))}
@@ -10906,8 +11024,58 @@ export default function App() {
                           )}
                         </div>
                       )}
+                      <VerificationBadge
+                        verification={
+                          verifications[builderLookupResult.address ?? builderAddress]
+                        }
+                      />
                     </div>
                   )}
+
+                  <div className="info-box">
+                    <span className="eyebrow">Home-domain verification</span>
+                    {publicKey ? (
+                      <>
+                        <VerificationBadge verification={verifications[publicKey]} />
+                        <p className="muted">
+                          {verifications[publicKey]?.checkedAt
+                            ? `Checked: ${verifications[publicKey].checkedAt}`
+                            : "No verification result yet."}
+                        </p>
+                        <button
+                          className="btn btn--secondary btn--sm"
+                          type="button"
+                          onClick={() => loadVerification(publicKey, { force: true })}
+                          disabled={verificationLoading}
+                        >
+                          {verificationLoading ? (
+                            <>
+                              <Spinner /> Checking…
+                            </>
+                          ) : (
+                            "Check again"
+                          )}
+                        </button>
+                      </>
+                    ) : (
+                      <p className="muted">Connect a wallet to check its builder badge.</p>
+                    )}
+                  </div>
+                  <div className="info-box info-box--warning">
+                    <span className="eyebrow">Builder self-check guidance</span>
+                    <p className="muted">
+                      Set a <code>home_domain</code> on your account with
+                      <code>setOptions</code>, host
+                      <code>https://&lt;domain&gt;/.well-known/stellar.toml</code>, and list
+                      your address in its top-level <code>ACCOUNTS</code> array. Then click
+                      &quot;Check again&quot;.
+                    </p>
+                    <pre className="code-block">
+{`ACCOUNTS = [
+  "${publicKey || "G..."}"
+]`}
+                    </pre>
+                  </div>
 
                   <form className="form" onSubmit={handleRegister}>
                     <label className="label" htmlFor="builder-name">
