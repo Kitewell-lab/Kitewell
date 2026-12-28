@@ -10,6 +10,12 @@ import { createSponsorService } from "./sponsorService.js";
 import { innerHashForAudit, SponsorRefusal } from "./sponsorPolicy.js";
 import { mapTransactionFee, mapTransactionSources } from "./transactionFee.js";
 import { createStreamGateway } from "./streamGateway.js";
+import {
+  SHARED_STATE_PREFIX,
+  createSharedRateLimitStore,
+  createSharedStateFromEnv,
+  resolveInstanceId,
+} from "./sharedState.js";
 import { securityHeaders } from "./securityHeaders.js";
 import { resolveContractIds } from "./contractIds.js";
 import { createSorobanRpcClient, readContractInstance } from "./sorobanRpc.js";
@@ -99,6 +105,8 @@ export function createApp({
   transactions: transactionOptions,
   verification: verificationOptions,
   webhooks: webhookOptions,
+  sharedState,
+  instanceId,
   tracer,
   exporter,
   samplingRatio,
@@ -371,9 +379,41 @@ export function createApp({
     readCache.set(key, { value, expires: Date.now() + 5000 });
     return value;
   };
+  // Shared state for several instances (issue #860). Without SHARED_STATE_URL
+  // it is this process's memory and limits behave as before.
+  const shared = sharedState || createSharedStateFromEnv(env);
+  const statePrefix = env.SHARED_STATE_PREFIX || SHARED_STATE_PREFIX;
+  const INSTANCE_ID = resolveInstanceId(env, instanceId);
+  let sharedHealthy = true;
+  let storeErrorLoggedAt = 0;
+  function onStoreError(feature, error) {
+    sharedHealthy = false;
+    const now = Date.now();
+    if (now - storeErrorLoggedAt < 5000) return;
+    storeErrorLoggedAt = now;
+    console.warn(JSON.stringify({
+      level: "warn",
+      ts: new Date(now).toISOString(),
+      instanceId: INSTANCE_ID,
+      feature,
+      event: "shared_state_error",
+      reason: typeof error?.message === "string" ? error.message : "shared state error",
+    }));
+  }
+  function onStoreOk() {
+    sharedHealthy = true;
+  }
+  app.locals.instanceId = INSTANCE_ID;
+  app.locals.sharedState = shared;
+
   const gateway = createStreamGateway({
     serverFor,
     limits: streamLimits,
+    state: shared,
+    prefix: statePrefix,
+    instanceId: INSTANCE_ID,
+    onStoreError,
+    onStoreOk,
     tracer: activeTracer,
     targetHostFor: horizonHostFor,
     invalidate(network, account) {
@@ -394,9 +434,20 @@ export function createApp({
 
   /** Token buckets per client and route group (own store per app) */
   const { maxEntries, ...rateLimitOptions } = rateLimitOptionsFromEnv(env);
+  const localBuckets = createMemoryStore({ maxEntries });
   const rateLimit = createRateLimiter({
     ...rateLimitOptions,
-    store: createMemoryStore({ maxEntries }),
+    // One instance keeps main's token buckets; a networked (or injected)
+    // shared state counts every instance against the same budget.
+    store: (sharedState || shared.kind === "networked")
+      ? createSharedRateLimitStore({
+          state: shared,
+          prefix: statePrefix,
+          fallback: localBuckets,
+          onStoreError,
+          onStoreOk,
+        })
+      : localBuckets,
     ...rateLimitOverrides,
   });
 
@@ -444,6 +495,9 @@ export function createApp({
       service: "kitewell-backend",
       network: NETWORK,
       horizon: HORIZON_URL,
+      instanceId: INSTANCE_ID,
+      degraded: !sharedHealthy,
+      sharedState: { kind: shared.kind || "memory", healthy: sharedHealthy },
     };
     const configuredId = contractIds[NETWORK] ?? null;
     if (configuredId) {
@@ -1290,11 +1344,15 @@ export function createApp({
     }
   });
 
-  app.get("/api/stream/account/:address", (req, res) => {
+  app.get("/api/stream/account/:address", async (req, res, next) => {
     const parsed = validateRouteRequest("streamAccount", req, res);
     if (!parsed) return;
     const network = applyNetworkOverrides(parsed.network);
-    gateway.handle(req, res, network);
+    try {
+      await gateway.handle(req, res, network);
+    } catch (error) {
+      next(error);
+    }
   });
 
   // --- SEP-10 authentication --------------------------------------------

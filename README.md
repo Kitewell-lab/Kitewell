@@ -115,6 +115,10 @@ with secrets redacted with `node backend/src/index.js --print-config`.
 | `RATE_LIMIT_MAX_ENTRIES` | `10000` | No | Rate-limit buckets kept in memory |
 | `RATE_LIMIT_SUBJECT_GROUPS` | `(unset)` | No | Groups that count a signed-in caller by identity |
 | `TRUST_PROXY` | `(unset)` | No | Trusted reverse proxies: a hop count, or a list of addresses or CIDR ranges |
+| `SHARED_STATE_URL` | `(unset)` | No | Redis REST endpoint that shares rate limits and stream caps between instances; unset keeps them in memory |
+| `SHARED_STATE_TOKEN` | `(unset)` | No | Bearer token for `SHARED_STATE_URL` |
+| `SHARED_STATE_PREFIX` | `kitewell` | No | Key namespace in the shared store |
+| `INSTANCE_ID` | `(random)` | No | Instance id reported by `/health` |
 | `KITEWELL_CONTRACT_ID_TESTNET` | `(unset)` | No | Kitewell contract id on Testnet |
 | `KITEWELL_CONTRACT_ID_FUTURENET` | `(unset)` | No | Kitewell contract id on Futurenet |
 | `KITEWELL_CONTRACT_ID` | `(unset)` | No | Contract id for `NETWORK`, used when that network's own variable is unset |
