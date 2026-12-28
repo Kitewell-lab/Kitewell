@@ -72,6 +72,7 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
       read: true,
     },
     has_role: { args: ["address", "Role"], result: "bool", read: true },
+    pause_state: { args: [], result: "PauseState", read: true },
     list_role_members: { args: ["Role", "u32", "u32"], result: "Vec<address>", read: true },
     register: { args: ["address", "string"], result: "Result<(), Error>", read: false },
     unregister: { args: ["address"], result: "Result<(), Error>", read: false },
@@ -92,6 +93,8 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
     cancel: { args: ["address", "u64"], result: "Result<(), Error>", read: false },
     moderate_remove: { args: ["address", "address", "u32"], result: "Result<(), Error>", read: false },
     lift_block: { args: ["address", "address"], result: "Result<(), Error>", read: false },
+    set_pause: { args: ["address", "u32", "u32"], result: "Result<(), Error>", read: false },
+    clear_pause: { args: ["address", "u32"], result: "Result<u64, Error>", read: false },
   }),
 });
 
@@ -762,5 +765,10 @@ export function createKitewellClient(options = {}) {
       invoke(moderator, "moderate_remove", [moderator, address, reason], signer, options),
     liftBlock: (caller, address, signer, options) =>
       invoke(caller, "lift_block", [caller, address], signer, options),
+    pauseState: () => read("pause_state"),
+    setPause: (caller, scopes, untilLedger, signer, options) =>
+      invoke(caller, "set_pause", [caller, scopes, untilLedger], signer, options),
+    clearPause: (caller, scopes, signer, options) =>
+      invoke(caller, "clear_pause", [caller, scopes], signer, options),
   };
 }

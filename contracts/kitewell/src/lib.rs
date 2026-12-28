@@ -156,6 +156,96 @@ fn clear_endorsements_for(env: &Env, leaving: &Address) {
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const PENDING_ADMIN: Symbol = symbol_short!("PENDING");
 const PAUSED: Symbol = symbol_short!("PAUSED");
+const PAUSE: Symbol = symbol_short!("PAUSE");
+
+/// Pause `register` only. `unregister` stays open.
+pub const SCOPE_REGISTER: u32 = 1;
+/// Pause `rename` only.
+pub const SCOPE_RENAME: u32 = 2;
+/// Pause `unregister` only.
+pub const SCOPE_UNREGISTER: u32 = 4;
+/// Pause every non-admin write, like the global `set_paused` flag.
+pub const SCOPE_ALL: u32 = 8;
+
+const KNOWN_SCOPES: u32 = SCOPE_REGISTER | SCOPE_RENAME | SCOPE_UNREGISTER | SCOPE_ALL;
+const SCOPE_LIST: [u32; 4] = [SCOPE_REGISTER, SCOPE_RENAME, SCOPE_UNREGISTER, SCOPE_ALL];
+
+/// Compact instance-storage pause record. Expiry `0` means no ledger expiry.
+///
+/// This sits beside the global `PAUSED` flag: `set_paused` and the queued
+/// `Unpause` action keep working on that flag alone.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PauseState {
+    pub scopes: u32,
+    pub until_register: u32,
+    pub until_rename: u32,
+    pub until_unregister: u32,
+    pub until_all: u32,
+}
+
+fn until_of(state: &PauseState, scope: u32) -> u32 {
+    match scope {
+        SCOPE_REGISTER => state.until_register,
+        SCOPE_RENAME => state.until_rename,
+        SCOPE_UNREGISTER => state.until_unregister,
+        _ => state.until_all,
+    }
+}
+
+fn set_until(state: &mut PauseState, scope: u32, until: u32) {
+    match scope {
+        SCOPE_REGISTER => state.until_register = until,
+        SCOPE_RENAME => state.until_rename = until,
+        SCOPE_UNREGISTER => state.until_unregister = until,
+        _ => state.until_all = until,
+    }
+}
+
+/// A scope is live when its bit is set and the expiry ledger has not arrived.
+/// `until == 0` means the pause has no ledger expiry.
+fn scope_bit_active(env: &Env, state: &PauseState, scope: u32) -> bool {
+    if state.scopes & scope == 0 {
+        return false;
+    }
+    let until = until_of(state, scope);
+    until == 0 || env.ledger().sequence() < until
+}
+
+fn active_scopes(env: &Env, state: &PauseState) -> u32 {
+    let mut live = 0;
+    for scope in SCOPE_LIST {
+        if scope_bit_active(env, state, scope) {
+            live |= scope;
+        }
+    }
+    live
+}
+
+fn read_pause_record(env: &Env) -> PauseState {
+    env.storage().instance().get(&PAUSE).unwrap_or(PauseState {
+        scopes: 0,
+        until_register: 0,
+        until_rename: 0,
+        until_unregister: 0,
+        until_all: 0,
+    })
+}
+
+/// True when `scope` is blocked: by the global flag, by the scope itself, or
+/// by `SCOPE_ALL`. Pass `SCOPE_ALL` for writes that have no scope of their own.
+fn write_paused(env: &Env, scope: u32) -> bool {
+    let global: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
+    if global {
+        return true;
+    }
+    let state = read_pause_record(env);
+    scope_bit_active(env, &state, scope) || scope_bit_active(env, &state, SCOPE_ALL)
+}
+
+fn valid_scopes(scopes: u32) -> bool {
+    scopes != 0 && scopes & !KNOWN_SCOPES == 0
+}
 const MIN_DELAY: Symbol = symbol_short!("DELAY");
 const NEXT_ID: Symbol = symbol_short!("NEXT_ID");
 const ACTION_INDEX: Symbol = symbol_short!("ACT_IDX");
@@ -242,6 +332,12 @@ pub enum Error {
     NotEndorsed = 18,
     EndorsementCap = 19,
     EndorsementReceivedCap = 20,
+    /// `scopes` is zero or names a bit that is not a pause scope.
+    InvalidPauseScope = 21,
+    /// The expiry ledger is not in the future, or it would end an active
+    /// scope sooner than it ends now. Shortening a pause is an unpause and
+    /// goes through the action queue (`clear_pause`).
+    InvalidPauseExpiry = 22,
 }
 
 /// Received and given endorsement totals for one address.
@@ -261,6 +357,8 @@ pub enum PrivilegedAction {
     ProposeAdmin(Address),
     Unpause,
     SetMinDelay(u32),
+    /// Clear the listed pause scopes (bit mask of `SCOPE_*`).
+    ClearPause(u32),
 }
 
 /// One scheduled action waiting for its delay (or cancellation).
@@ -279,6 +377,17 @@ pub struct PendingAction {
 #[derive(Clone)]
 enum ActionKey {
     Entry(u64),
+}
+
+/// Emitted when pause scopes are set or cleared.
+///
+/// Topics: `("pause",)`, data: `(scopes, until_ledger)`. For `set_pause` the
+/// scopes written and their expiry; for an executed `ClearPause` the scopes
+/// still active and `0`.
+#[contractevent(topics = ["pause"], data_format = "vec")]
+pub struct PauseChanged {
+    pub scopes: u32,
+    pub until_ledger: u32,
 }
 
 /// Emitted by every successful `register`.
@@ -753,7 +862,7 @@ fn drop_action(env: &Env, id: u64) {
 
 fn proposer_can_authorize(env: &Env, proposer: &Address, action: &PrivilegedAction) -> bool {
     match action {
-        PrivilegedAction::Unpause => {
+        PrivilegedAction::Unpause | PrivilegedAction::ClearPause(_) => {
             address_has_role(env, proposer, Role::Admin)
                 || address_has_role(env, proposer, Role::Pauser)
         }
@@ -767,8 +876,10 @@ fn require_scheduler(env: &Env, caller: &Address, action: &PrivilegedAction) -> 
         if address_has_role(env, caller, Role::Admin) {
             touch_role(env, caller, Role::Admin);
         }
-        if matches!(action, PrivilegedAction::Unpause)
-            && address_has_role(env, caller, Role::Pauser)
+        if matches!(
+            action,
+            PrivilegedAction::Unpause | PrivilegedAction::ClearPause(_)
+        ) && address_has_role(env, caller, Role::Pauser)
         {
             touch_role(env, caller, Role::Pauser);
         }
@@ -806,6 +917,13 @@ fn validate_action(env: &Env, action: &PrivilegedAction) -> Result<(), Error> {
                 Ok(())
             }
         }
+        PrivilegedAction::ClearPause(scopes) => {
+            if valid_scopes(*scopes) {
+                Ok(())
+            } else {
+                Err(Error::InvalidPauseScope)
+            }
+        }
         PrivilegedAction::ProposeAdmin(_) | PrivilegedAction::Unpause => Ok(()),
     }
 }
@@ -831,6 +949,22 @@ fn apply_action(env: &Env, action: &PrivilegedAction) -> Result<(), Error> {
         }
         PrivilegedAction::SetMinDelay(delay) => {
             env.storage().instance().set(&MIN_DELAY, delay);
+            Ok(())
+        }
+        PrivilegedAction::ClearPause(scopes) => {
+            let mut state = read_pause_record(env);
+            for scope in SCOPE_LIST {
+                if scopes & scope != 0 {
+                    state.scopes &= !scope;
+                    set_until(&mut state, scope, 0);
+                }
+            }
+            env.storage().instance().set(&PAUSE, &state);
+            PauseChanged {
+                scopes: active_scopes(env, &state),
+                until_ledger: 0,
+            }
+            .publish(env);
             Ok(())
         }
     }
@@ -1005,6 +1139,80 @@ impl Kitewell {
         env.storage().instance().get(&PAUSED).unwrap_or(false)
     }
 
+    /// Pause the listed scopes, optionally until `until_ledger` (`0` = no
+    /// expiry). Admin or pauser; takes effect immediately.
+    ///
+    /// A pause can be added or extended here but never shortened: the expiry
+    /// must be a future ledger, and for a scope that is already active it
+    /// must not be earlier than the current one. Ending a pause sooner is an
+    /// unpause and goes through `clear_pause`, which is delayed.
+    pub fn set_pause(
+        env: Env,
+        caller: Address,
+        scopes: u32,
+        until_ledger: u32,
+    ) -> Result<(), Error> {
+        caller.require_auth();
+        require_admin_or_pauser(&env, &caller)?;
+        if !valid_scopes(scopes) {
+            return Err(Error::InvalidPauseScope);
+        }
+        if until_ledger != 0 && until_ledger <= env.ledger().sequence() {
+            return Err(Error::InvalidPauseExpiry);
+        }
+
+        let mut state = read_pause_record(&env);
+        for scope in SCOPE_LIST {
+            if scopes & scope == 0 {
+                continue;
+            }
+            if scope_bit_active(&env, &state, scope) {
+                let current = until_of(&state, scope);
+                if until_ledger != 0 && (current == 0 || until_ledger < current) {
+                    return Err(Error::InvalidPauseExpiry);
+                }
+            }
+            state.scopes |= scope;
+            set_until(&mut state, scope, until_ledger);
+        }
+        env.storage().instance().set(&PAUSE, &state);
+
+        PauseChanged {
+            scopes,
+            until_ledger,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Queue the removal of the listed pause scopes and return the action id.
+    ///
+    /// Admin or pauser. Like unpausing, the scopes are only cleared when the
+    /// queued `ClearPause` action is executed after the delay.
+    pub fn clear_pause(env: Env, caller: Address, scopes: u32) -> Result<u64, Error> {
+        caller.require_auth();
+        queue_action(&env, &caller, PrivilegedAction::ClearPause(scopes))
+    }
+
+    /// Scopes that are active now, with their expiry ledgers (`0` = none).
+    pub fn pause_state(env: Env) -> PauseState {
+        let raw = read_pause_record(&env);
+        let live = |scope: u32| {
+            if scope_bit_active(&env, &raw, scope) {
+                until_of(&raw, scope)
+            } else {
+                0
+            }
+        };
+        PauseState {
+            scopes: active_scopes(&env, &raw),
+            until_register: live(SCOPE_REGISTER),
+            until_rename: live(SCOPE_RENAME),
+            until_unregister: live(SCOPE_UNREGISTER),
+            until_all: live(SCOPE_ALL),
+        }
+    }
+
     /// Queue a grant of `role` to `address`. Admin only; the admin must sign.
     /// The role is applied only when the queued action is executed.
     pub fn grant_role(env: Env, admin: Address, address: Address, role: Role) -> Result<(), Error> {
@@ -1058,8 +1266,10 @@ impl Kitewell {
         if address_has_role(&env, &pending.proposer, Role::Admin) {
             touch_role(&env, &pending.proposer, Role::Admin);
         }
-        if matches!(pending.action, PrivilegedAction::Unpause)
-            && address_has_role(&env, &pending.proposer, Role::Pauser)
+        if matches!(
+            pending.action,
+            PrivilegedAction::Unpause | PrivilegedAction::ClearPause(_)
+        ) && address_has_role(&env, &pending.proposer, Role::Pauser)
         {
             touch_role(&env, &pending.proposer, Role::Pauser);
         }
@@ -1244,8 +1454,7 @@ impl Kitewell {
     pub fn endorse(env: Env, from: Address, to: Address) -> Result<(), Error> {
         from.require_auth();
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        if write_paused(&env, SCOPE_ALL) {
             return Err(Error::Paused);
         }
 
@@ -1296,8 +1505,7 @@ impl Kitewell {
     pub fn revoke_endorsement(env: Env, from: Address, to: Address) -> Result<(), Error> {
         from.require_auth();
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        if write_paused(&env, SCOPE_ALL) {
             return Err(Error::Paused);
         }
 
@@ -1347,8 +1555,7 @@ impl Kitewell {
             return Err(Error::Blocked);
         }
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        if write_paused(&env, SCOPE_REGISTER) {
             return Err(Error::Paused);
         }
 
@@ -1399,8 +1606,7 @@ impl Kitewell {
             return Err(Error::EmptyName);
         }
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        if write_paused(&env, SCOPE_RENAME) {
             return Err(Error::Paused);
         }
 
@@ -1425,8 +1631,7 @@ impl Kitewell {
     pub fn unregister(env: Env, caller: Address) -> Result<(), Error> {
         caller.require_auth();
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        if write_paused(&env, SCOPE_UNREGISTER) {
             return Err(Error::Paused);
         }
 

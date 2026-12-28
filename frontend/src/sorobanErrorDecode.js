@@ -80,6 +80,15 @@ export const CONTRACT_ERROR_TABLES = Object.freeze({
       name: "EndorsementReceivedCap",
       message: "This builder already holds the maximum number of endorsements.",
     }),
+    21: Object.freeze({
+      name: "InvalidPauseScope",
+      message: "The pause scopes are empty or not recognised.",
+    }),
+    22: Object.freeze({
+      name: "InvalidPauseExpiry",
+      message:
+        "The pause expiry must be a future ledger and cannot end an active pause sooner. Clear the scope through the action queue instead.",
+    }),
   }),
 });
 

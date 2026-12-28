@@ -12,6 +12,9 @@ On-chain builder check-in for the Kitewell Testnet experience.
 | `propose_admin(admin, new_admin)` | Queues a successor proposal |
 | `accept_admin(new_admin)` | Pending admin accepts and takes over |
 | `set_paused(admin, paused)` | Pause immediately; unpause is queued |
+| `set_pause(caller, scopes, until_ledger)` | Pause `register` (1), `rename` (2), `unregister` (4) or every builder write (8) at once, optionally until a ledger; admin or pauser. A scope can be extended, not shortened |
+| `clear_pause(caller, scopes)` | Queue the removal of pause scopes (`ClearPause` action, same delay as unpause); admin or pauser |
+| `pause_state()` | Active scopes and their expiry ledgers |
 | `grant_role(admin, address, role)` | Queues a grant of `Admin`, `Pauser`, or `Moderator` |
 | `revoke_role(admin, address, role)` | Queues a role revoke |
 | `schedule(admin, action)` | Queues a privileged action and returns its id |
