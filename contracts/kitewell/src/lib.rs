@@ -1,15 +1,63 @@
 #![no_std]
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, Address,
-    Env, String, Symbol, Vec,
+    contract, contracterror, contractevent, contractimpl, contractmeta, contracttype, symbol_short,
+    Address, Env, String, Symbol, Vec,
 };
+
+/// Interface revision of the registry entry points and events.
+///
+/// Keep in sync with the `interface_version` contract metadata entry.
+pub const INTERFACE_VERSION: u32 = 1;
+
+contractmeta!(key = "name", val = "Kitewell Registry");
+contractmeta!(
+    key = "desc",
+    val = "On-chain builder check-in registry for the Kitewell Testnet lab"
+);
+contractmeta!(
+    key = "source_repo",
+    val = "https://github.com/Kitewell-lab/Kitewell"
+);
+contractmeta!(key = "version", val = env!("CARGO_PKG_VERSION"));
+contractmeta!(key = "interface_version", val = "1");
+#[cfg(has_build_commit)]
+contractmeta!(key = "commit", val = env!("KITEWELL_BUILD_COMMIT_VALUE"));
 
 const LAB: Symbol = symbol_short!("KITEWELL");
 const COUNT: Symbol = symbol_short!("COUNT");
 const INDEX: Symbol = symbol_short!("INDEX");
+const GIVEN: Symbol = symbol_short!("GIVEN");
+const RECVD: Symbol = symbol_short!("RECVD");
 
 /// Hard cap on one `list_builders` page, so a single read stays small.
 const BUILDER_PAGE_MAX: u32 = 50;
+
+/// Per-address cap on endorsements a builder may give at once.
+const ENDORSEMENT_GIVEN_MAX: u32 = 10;
+
+/// Per-address cap on endorsements a builder may hold at once.
+///
+/// Together with `ENDORSEMENT_GIVEN_MAX` this bounds how many ledger entries
+/// `unregister` and `moderate_remove` touch while they clean up: at most
+/// `ENDORSEMENT_GIVEN_MAX + ENDORSEMENT_RECEIVED_MAX` lists of other
+/// builders, whatever the size of the registry.
+const ENDORSEMENT_RECEIVED_MAX: u32 = 20;
+
+const TTL_THRESHOLD: u32 = 1000;
+const TTL_EXTEND: u32 = 5000;
+
+/// Hard cap on one `list_role_members` page.
+const ROLE_PAGE_MAX: u32 = 50;
+
+/// TTL bump used for every role write, matching builder storage.
+const ROLE_TTL_THRESHOLD: u32 = 1000;
+const ROLE_TTL_EXTEND_TO: u32 = 5000;
+
+/// TTL bump used for every removal record. Expiry alone never lifts a block:
+/// `register` treats a stored record as active even after the original TTL
+/// window, and a read of the record extends its TTL again.
+const REMOVAL_TTL_THRESHOLD: u32 = 1000;
+const REMOVAL_TTL_EXTEND_TO: u32 = 5000;
 
 fn read_index(env: &Env) -> Vec<Address> {
     env.storage()
@@ -29,12 +77,86 @@ fn index_position(index: &Vec<Address>, address: &Address) -> Option<u32> {
     None
 }
 
+fn is_registered(env: &Env, address: &Address) -> bool {
+    env.storage().persistent().has(&(LAB, address.clone()))
+}
+
+fn endorsement_key(kind: &Symbol, address: &Address) -> (Symbol, Address) {
+    (kind.clone(), address.clone())
+}
+
+/// Read one address's endorsement list: the builders it endorses (`GIVEN`)
+/// or the builders endorsing it (`RECVD`). A missing list reads as empty.
+fn read_endorsements(env: &Env, kind: &Symbol, address: &Address) -> Vec<Address> {
+    env.storage()
+        .persistent()
+        .get(&endorsement_key(kind, address))
+        .unwrap_or(Vec::new(env))
+}
+
+/// Store an endorsement list, or delete its entry once it is empty.
+fn write_endorsements(env: &Env, kind: &Symbol, address: &Address, list: &Vec<Address>) {
+    let key = endorsement_key(kind, address);
+    if list.is_empty() {
+        env.storage().persistent().remove(&key);
+        return;
+    }
+    env.storage().persistent().set(&key, list);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
+}
+
+/// Remove `member` from `owner`'s list when it is there.
+fn drop_endorsement(env: &Env, kind: &Symbol, owner: &Address, member: &Address) {
+    let mut list = read_endorsements(env, kind, owner);
+    if let Some(position) = index_position(&list, member) {
+        list.remove(position);
+        write_endorsements(env, kind, owner, &list);
+    }
+}
+
+/// Drop every endorsement that names `leaving`, in both directions.
+///
+/// The two lists of `leaving` name every other party, so the cleanup touches
+/// at most `ENDORSEMENT_GIVEN_MAX + ENDORSEMENT_RECEIVED_MAX` other lists and
+/// never walks the builder index. After this returns the leaving address has
+/// no stored lists and no other list names it.
+fn clear_endorsements_for(env: &Env, leaving: &Address) {
+    let given = read_endorsements(env, &GIVEN, leaving);
+    let mut cursor = 0u32;
+    while cursor < given.len() {
+        if let Some(other) = given.get(cursor) {
+            drop_endorsement(env, &RECVD, &other, leaving);
+        }
+        cursor += 1;
+    }
+    // An empty list has no stored entry, so there is nothing to delete.
+    if !given.is_empty() {
+        env.storage()
+            .persistent()
+            .remove(&endorsement_key(&GIVEN, leaving));
+    }
+
+    let received = read_endorsements(env, &RECVD, leaving);
+    let mut cursor = 0u32;
+    while cursor < received.len() {
+        if let Some(other) = received.get(cursor) {
+            drop_endorsement(env, &GIVEN, &other, leaving);
+        }
+        cursor += 1;
+    }
+    if !received.is_empty() {
+        env.storage()
+            .persistent()
+            .remove(&endorsement_key(&RECVD, leaving));
+    }
+}
+
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const PENDING_ADMIN: Symbol = symbol_short!("PENDING");
 const PAUSED: Symbol = symbol_short!("PAUSED");
 const PAUSE: Symbol = symbol_short!("PAUSE");
-const PAUSER: Symbol = symbol_short!("PAUSER");
-const UNPAUSER: Symbol = symbol_short!("UNPAUSE");
 
 /// Pause `register` only. `unregister` stays open.
 pub const SCOPE_REGISTER: u32 = 1;
@@ -42,10 +164,16 @@ pub const SCOPE_REGISTER: u32 = 1;
 pub const SCOPE_RENAME: u32 = 2;
 /// Pause `unregister` only.
 pub const SCOPE_UNREGISTER: u32 = 4;
-/// Pause every non-admin write (`register`, `rename`, `unregister`).
+/// Pause every non-admin write, like the global `set_paused` flag.
 pub const SCOPE_ALL: u32 = 8;
 
+const KNOWN_SCOPES: u32 = SCOPE_REGISTER | SCOPE_RENAME | SCOPE_UNREGISTER | SCOPE_ALL;
+const SCOPE_LIST: [u32; 4] = [SCOPE_REGISTER, SCOPE_RENAME, SCOPE_UNREGISTER, SCOPE_ALL];
+
 /// Compact instance-storage pause record. Expiry `0` means no ledger expiry.
+///
+/// This sits beside the global `PAUSED` flag: `set_paused` and the queued
+/// `Unpause` action keep working on that flag alone.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PauseState {
@@ -55,30 +183,6 @@ pub struct PauseState {
     pub until_unregister: u32,
     pub until_all: u32,
 }
-
-impl PauseState {
-    fn empty() -> Self {
-        Self {
-            scopes: 0,
-            until_register: 0,
-            until_rename: 0,
-            until_unregister: 0,
-            until_all: 0,
-        }
-    }
-
-    fn legacy_all() -> Self {
-        Self {
-            scopes: SCOPE_ALL,
-            until_register: 0,
-            until_rename: 0,
-            until_unregister: 0,
-            until_all: 0,
-        }
-    }
-}
-
-const KNOWN_SCOPES: u32 = SCOPE_REGISTER | SCOPE_RENAME | SCOPE_UNREGISTER | SCOPE_ALL;
 
 fn until_of(state: &PauseState, scope: u32) -> u32 {
     match scope {
@@ -99,8 +203,7 @@ fn set_until(state: &mut PauseState, scope: u32, until: u32) {
 }
 
 /// A scope is live when its bit is set and the expiry ledger has not arrived.
-/// `until == 0` means the pause has no ledger expiry. `sequence >= until`
-/// treats a same-ledger or past expiry as already inactive.
+/// `until == 0` means the pause has no ledger expiry.
 fn scope_bit_active(env: &Env, state: &PauseState, scope: u32) -> bool {
     if state.scopes & scope == 0 {
         return false;
@@ -109,13 +212,9 @@ fn scope_bit_active(env: &Env, state: &PauseState, scope: u32) -> bool {
     until == 0 || env.ledger().sequence() < until
 }
 
-fn scope_active(env: &Env, state: &PauseState, scope: u32) -> bool {
-    scope_bit_active(env, state, scope) || scope_bit_active(env, state, SCOPE_ALL)
-}
-
 fn active_scopes(env: &Env, state: &PauseState) -> u32 {
     let mut live = 0;
-    for scope in [SCOPE_REGISTER, SCOPE_RENAME, SCOPE_UNREGISTER, SCOPE_ALL] {
+    for scope in SCOPE_LIST {
         if scope_bit_active(env, state, scope) {
             live |= scope;
         }
@@ -123,97 +222,83 @@ fn active_scopes(env: &Env, state: &PauseState) -> u32 {
     live
 }
 
-fn live_until(env: &Env, until: u32, scopes: u32, scope: u32) -> u32 {
-    let probe = PauseState {
-        scopes,
-        until_register: until,
-        until_rename: until,
-        until_unregister: until,
-        until_all: until,
-    };
-    if scope_bit_active(env, &probe, scope) {
-        until
-    } else {
-        0
-    }
-}
-
 fn read_pause_record(env: &Env) -> PauseState {
-    if let Some(state) = env.storage().instance().get(&PAUSE) {
-        return state;
-    }
-    let legacy: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-    if legacy {
-        PauseState::legacy_all()
-    } else {
-        PauseState::empty()
-    }
+    env.storage().instance().get(&PAUSE).unwrap_or(PauseState {
+        scopes: 0,
+        until_register: 0,
+        until_rename: 0,
+        until_unregister: 0,
+        until_all: 0,
+    })
 }
 
-fn write_pause_record(env: &Env, state: &PauseState) {
-    env.storage().instance().set(&PAUSE, state);
-    let blocked = scope_active(env, state, SCOPE_REGISTER);
-    env.storage().instance().set(&PAUSED, &blocked);
+/// True when `scope` is blocked: by the global flag, by the scope itself, or
+/// by `SCOPE_ALL`. Pass `SCOPE_ALL` for writes that have no scope of their own.
+fn write_paused(env: &Env, scope: u32) -> bool {
+    let global: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
+    if global {
+        return true;
+    }
+    let state = read_pause_record(env);
+    scope_bit_active(env, &state, scope) || scope_bit_active(env, &state, SCOPE_ALL)
 }
 
-fn apply_scopes(state: &mut PauseState, scopes: u32, until_ledger: u32, enable: bool) {
-    let scopes = scopes & KNOWN_SCOPES;
-    for scope in [SCOPE_REGISTER, SCOPE_RENAME, SCOPE_UNREGISTER, SCOPE_ALL] {
-        if scopes & scope == 0 {
-            continue;
-        }
-        if enable {
-            state.scopes |= scope;
-            set_until(state, scope, until_ledger);
-        } else {
-            state.scopes &= !scope;
-            set_until(state, scope, 0);
-        }
-    }
+fn valid_scopes(scopes: u32) -> bool {
+    scopes != 0 && scopes & !KNOWN_SCOPES == 0
+}
+const MIN_DELAY: Symbol = symbol_short!("DELAY");
+const NEXT_ID: Symbol = symbol_short!("NEXT_ID");
+const ACTION_INDEX: Symbol = symbol_short!("ACT_IDX");
+
+/// Default ledger delay stored at creation: about one hour at 5 s per ledger.
+const DEFAULT_MIN_DELAY: u32 = 720;
+
+/// Lowest delay `SetMinDelay` accepts, so the queue cannot be switched off.
+const MIN_DELAY_FLOOR: u32 = 720;
+
+/// Highest delay `SetMinDelay` accepts (about one week), so a typo cannot
+/// lock every privileged change away for months.
+const MIN_DELAY_CEILING: u32 = 120_960;
+
+/// Ledgers after `earliest_ledger` during which a queued action may still execute.
+const ACTION_GRACE_LEDGERS: u32 = 1_000;
+
+/// Hard cap on one `pending_actions` page.
+const ACTION_PAGE_MAX: u32 = 50;
+
+/// Named authority stored per address.
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum Role {
+    Admin,
+    Pauser,
+    Moderator,
 }
 
-fn require_admin(env: &Env, caller: &Address) -> Result<(), Error> {
-    let stored: Address = env
-        .storage()
-        .instance()
-        .get(&ADMIN)
-        .ok_or(Error::NotAdmin)?;
-    if caller != &stored {
-        return Err(Error::NotAdmin);
-    }
-    Ok(())
+/// Persistent keys for role holders and per-role member lists.
+#[contracttype]
+#[derive(Clone)]
+enum RoleKey {
+    Holder(Role, Address),
+    Members(Role),
 }
 
-fn require_pauser(env: &Env, caller: &Address) -> Result<(), Error> {
-    let admin: Address = env
-        .storage()
-        .instance()
-        .get(&ADMIN)
-        .ok_or(Error::NotAdmin)?;
-    if caller == &admin {
-        return Ok(());
-    }
-    let pauser: Option<Address> = env.storage().instance().get(&PAUSER);
-    if pauser.as_ref() == Some(caller) {
-        return Ok(());
-    }
-    Err(Error::NotAdmin)
+/// Persistent key for one address's moderator removal record.
+#[contracttype]
+#[derive(Clone)]
+enum RemovalKey {
+    Record(Address),
 }
 
-fn require_unpauser(env: &Env, caller: &Address) -> Result<(), Error> {
-    let admin: Address = env
-        .storage()
-        .instance()
-        .get(&ADMIN)
-        .ok_or(Error::NotAdmin)?;
-    if caller == &admin {
-        return Ok(());
-    }
-    let unpauser: Option<Address> = env.storage().instance().get(&UNPAUSER);
-    if unpauser.as_ref() == Some(caller) {
-        return Ok(());
-    }
-    Err(Error::NotAdmin)
+/// Record written when a moderator removes or blocks an address.
+///
+/// The reason is a code, not free text. The record stays until `lift_block`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Removal {
+    pub moderator: Address,
+    pub reason: u32,
+    pub ledger: u32,
 }
 
 /// Contract errors.
@@ -233,6 +318,76 @@ pub enum Error {
     Paused = 4,
     NoPendingAdmin = 5,
     NotRegistered = 6,
+    AlreadyHasRole = 7,
+    RoleNotHeld = 8,
+    LastAdmin = 9,
+    Blocked = 10,
+    NotBlocked = 11,
+    TooEarly = 12,
+    Expired = 13,
+    UnknownAction = 14,
+    InvalidDelay = 15,
+    SelfEndorsement = 16,
+    AlreadyEndorsed = 17,
+    NotEndorsed = 18,
+    EndorsementCap = 19,
+    EndorsementReceivedCap = 20,
+    /// `scopes` is zero or names a bit that is not a pause scope.
+    InvalidPauseScope = 21,
+    /// The expiry ledger is not in the future, or it would end an active
+    /// scope sooner than it ends now. Shortening a pause is an unpause and
+    /// goes through the action queue (`clear_pause`).
+    InvalidPauseExpiry = 22,
+}
+
+/// Received and given endorsement totals for one address.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EndorsementCounts {
+    pub received: u32,
+    pub given: u32,
+}
+
+/// Privileged change that can only take effect through the action queue.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PrivilegedAction {
+    GrantRole(Address, Role),
+    RevokeRole(Address, Role),
+    ProposeAdmin(Address),
+    Unpause,
+    SetMinDelay(u32),
+    /// Clear the listed pause scopes (bit mask of `SCOPE_*`).
+    ClearPause(u32),
+}
+
+/// One scheduled action waiting for its delay (or cancellation).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingAction {
+    pub id: u64,
+    pub action: PrivilegedAction,
+    pub proposer: Address,
+    pub earliest_ledger: u32,
+    pub expiry_ledger: u32,
+}
+
+/// Persistent key for a queued action body.
+#[contracttype]
+#[derive(Clone)]
+enum ActionKey {
+    Entry(u64),
+}
+
+/// Emitted when pause scopes are set or cleared.
+///
+/// Topics: `("pause",)`, data: `(scopes, until_ledger)`. For `set_pause` the
+/// scopes written and their expiry; for an executed `ClearPause` the scopes
+/// still active and `0`.
+#[contractevent(topics = ["pause"], data_format = "vec")]
+pub struct PauseChanged {
+    pub scopes: u32,
+    pub until_ledger: u32,
 }
 
 /// Emitted by every successful `register`.
@@ -257,13 +412,599 @@ pub struct Paused {
     pub paused: bool,
 }
 
-/// Emitted by `set_pause` / `clear_pause` with the scopes written and expiry.
+/// Emitted by every successful `endorse`.
 ///
-/// Topics: `("pause",)`, data: `(scopes, until_ledger)`.
-#[contractevent(topics = ["pause"], data_format = "vec")]
-pub struct PauseChanged {
-    pub scopes: u32,
-    pub until_ledger: u32,
+/// Topics: `("endorse", from, to)`. Both addresses sit in the topics so an
+/// indexer can follow who endorsed whom without reading the payload.
+#[contractevent(topics = ["endorse"], data_format = "map")]
+pub struct Endorse {
+    #[topic]
+    pub from: Address,
+    #[topic]
+    pub to: Address,
+}
+
+/// Emitted by every successful `revoke_endorsement`.
+///
+/// Topics: `("revoke", from, to)`.
+#[contractevent(topics = ["revoke"], data_format = "map")]
+pub struct Revoke {
+    #[topic]
+    pub from: Address,
+    #[topic]
+    pub to: Address,
+}
+
+/// Emitted when an address is granted a role.
+///
+/// Topics: `("role_granted", address)`, data: the granted `Role`.
+#[contractevent(topics = ["role_granted"], data_format = "single-value")]
+pub struct RoleGranted {
+    #[topic]
+    pub address: Address,
+    pub role: Role,
+}
+
+/// Emitted when an address loses a role.
+///
+/// Topics: `("role_revoked", address)`, data: the revoked `Role`.
+#[contractevent(topics = ["role_revoked"], data_format = "single-value")]
+pub struct RoleRevoked {
+    #[topic]
+    pub address: Address,
+    pub role: Role,
+}
+
+/// Emitted when a moderator removes or blocks an address.
+///
+/// Topics: `("moderate_remove", address)`, data: the reason code.
+#[contractevent(topics = ["moderate_remove"], data_format = "single-value")]
+pub struct ModerateRemove {
+    #[topic]
+    pub address: Address,
+    pub reason: u32,
+}
+
+/// Emitted when a moderator or admin lifts a block.
+///
+/// Topics: `("lift_block", address)`, data: the reason code that was stored.
+#[contractevent(topics = ["lift_block"], data_format = "single-value")]
+pub struct LiftBlock {
+    #[topic]
+    pub address: Address,
+    pub reason: u32,
+}
+
+/// Emitted when a privileged action is queued.
+///
+/// Topics: `("scheduled", id)`, data: the proposer.
+#[contractevent(topics = ["scheduled"], data_format = "single-value")]
+pub struct ActionScheduled {
+    #[topic]
+    pub id: u64,
+    pub proposer: Address,
+}
+
+/// Emitted when a queued action is applied.
+///
+/// Topics: `("executed", id)`.
+#[contractevent(topics = ["executed"], data_format = "single-value")]
+pub struct ActionExecuted {
+    #[topic]
+    pub id: u64,
+    pub caller: Address,
+}
+
+/// Emitted when a queued action is cancelled.
+///
+/// Topics: `("cancelled", id)`.
+#[contractevent(topics = ["cancelled"], data_format = "single-value")]
+pub struct ActionCancelled {
+    #[topic]
+    pub id: u64,
+    pub admin: Address,
+}
+
+fn holder_key(role: Role, address: &Address) -> RoleKey {
+    RoleKey::Holder(role, address.clone())
+}
+
+fn members_key(role: Role) -> RoleKey {
+    RoleKey::Members(role)
+}
+
+fn read_members(env: &Env, role: Role) -> Vec<Address> {
+    env.storage()
+        .persistent()
+        .get(&members_key(role))
+        .unwrap_or(Vec::new(env))
+}
+
+fn write_members(env: &Env, role: Role, members: &Vec<Address>) {
+    env.storage().persistent().set(&members_key(role), members);
+    env.storage().persistent().extend_ttl(
+        &members_key(role),
+        ROLE_TTL_THRESHOLD,
+        ROLE_TTL_EXTEND_TO,
+    );
+}
+
+/// A role holder entry is a plain marker: a role lasts until it is revoked.
+/// Only the storage TTL is extended, never the meaning of the entry.
+fn holder_live(env: &Env, address: &Address, role: Role) -> bool {
+    env.storage().persistent().has(&holder_key(role, address))
+}
+
+/// Keep a role holder entry from archiving while the role is in use.
+fn touch_role(env: &Env, address: &Address, role: Role) {
+    let key = holder_key(role, address);
+    if env.storage().persistent().has(&key) {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, ROLE_TTL_THRESHOLD, ROLE_TTL_EXTEND_TO);
+    }
+}
+
+fn primary_admin(env: &Env) -> Option<Address> {
+    env.storage().instance().get(&ADMIN)
+}
+
+/// True when the persistent Admin member list has never been written, which
+/// is how a contract deployed before roles looks: only the `ADMIN` key is set.
+fn roles_uninitialized(env: &Env) -> bool {
+    env.storage()
+        .persistent()
+        .get::<_, Vec<Address>>(&members_key(Role::Admin))
+        .is_none()
+}
+
+fn address_has_role(env: &Env, address: &Address, role: Role) -> bool {
+    if holder_live(env, address, role) {
+        return true;
+    }
+
+    // A missing holder must not grant a role by itself. The one exception is
+    // the primary admin on a pre-roles deployment: the instance `ADMIN` key is
+    // the long-lived source of that authority.
+    if role == Role::Admin {
+        if let Some(admin) = primary_admin(env) {
+            if address == &admin {
+                return roles_uninitialized(env) || !holder_live(env, address, role);
+            }
+        }
+    }
+
+    false
+}
+
+fn live_role_members(env: &Env, role: Role) -> Vec<Address> {
+    let stored = read_members(env, role);
+    let mut live = Vec::new(env);
+    let mut cursor = 0;
+    while cursor < stored.len() {
+        if let Some(address) = stored.get(cursor) {
+            if address_has_role(env, &address, role) {
+                live.push_back(address);
+            }
+        }
+        cursor += 1;
+    }
+
+    if role == Role::Admin {
+        if let Some(admin) = primary_admin(env) {
+            if address_has_role(env, &admin, Role::Admin) && index_position(&live, &admin).is_none()
+            {
+                live.push_back(admin);
+            }
+        }
+    }
+
+    live
+}
+
+fn admin_count(env: &Env) -> u32 {
+    live_role_members(env, Role::Admin).len()
+}
+
+fn require_admin(env: &Env, caller: &Address) -> Result<(), Error> {
+    if address_has_role(env, caller, Role::Admin) {
+        touch_role(env, caller, Role::Admin);
+        Ok(())
+    } else {
+        Err(Error::NotAdmin)
+    }
+}
+
+fn require_admin_or_pauser(env: &Env, caller: &Address) -> Result<(), Error> {
+    if address_has_role(env, caller, Role::Admin) {
+        touch_role(env, caller, Role::Admin);
+        Ok(())
+    } else if address_has_role(env, caller, Role::Pauser) {
+        touch_role(env, caller, Role::Pauser);
+        Ok(())
+    } else {
+        Err(Error::NotAdmin)
+    }
+}
+
+fn require_moderator(env: &Env, caller: &Address) -> Result<(), Error> {
+    if address_has_role(env, caller, Role::Moderator) {
+        Ok(())
+    } else {
+        Err(Error::NotAdmin)
+    }
+}
+
+fn require_moderator_or_admin(env: &Env, caller: &Address) -> Result<(), Error> {
+    if address_has_role(env, caller, Role::Moderator) || address_has_role(env, caller, Role::Admin)
+    {
+        Ok(())
+    } else {
+        Err(Error::NotAdmin)
+    }
+}
+
+fn removal_key(address: &Address) -> RemovalKey {
+    RemovalKey::Record(address.clone())
+}
+
+fn bump_removal_ttl(env: &Env, address: &Address) {
+    let key = removal_key(address);
+    if env.storage().persistent().has(&key) {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, REMOVAL_TTL_THRESHOLD, REMOVAL_TTL_EXTEND_TO);
+    }
+}
+
+/// Read a removal record if one is stored. A lapsed TTL does not clear the
+/// block: presence of the record is enough, and the read extends TTL so later
+/// checks keep seeing it.
+fn read_removal(env: &Env, address: &Address) -> Option<Removal> {
+    let record = env.storage().persistent().get(&removal_key(address));
+    if record.is_some() {
+        bump_removal_ttl(env, address);
+    }
+    record
+}
+
+fn write_removal(env: &Env, address: &Address, record: &Removal) {
+    let key = removal_key(address);
+    env.storage().persistent().set(&key, record);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, REMOVAL_TTL_THRESHOLD, REMOVAL_TTL_EXTEND_TO);
+}
+
+/// Drop a builder entry, its index row and one count unit when present.
+/// Returns whether an entry existed. Count and index stay unchanged when the
+/// address was never registered.
+fn drop_builder_if_present(env: &Env, address: &Address) -> bool {
+    let key = (LAB, address.clone());
+    if !env.storage().persistent().has(&key) {
+        return false;
+    }
+    env.storage().persistent().remove(&key);
+
+    let mut index = read_index(env);
+    if let Some(position) = index_position(&index, address) {
+        index.remove(position);
+        env.storage().persistent().set(&INDEX, &index);
+        env.storage().persistent().extend_ttl(&INDEX, 1000, 5000);
+    }
+
+    let count: u32 = env.storage().instance().get(&COUNT).unwrap_or(0);
+    env.storage()
+        .instance()
+        .set(&COUNT, &count.saturating_sub(1));
+    true
+}
+
+fn persist_role(env: &Env, address: &Address, role: Role) {
+    env.storage()
+        .persistent()
+        .set(&holder_key(role, address), &true);
+    env.storage().persistent().extend_ttl(
+        &holder_key(role, address),
+        ROLE_TTL_THRESHOLD,
+        ROLE_TTL_EXTEND_TO,
+    );
+
+    let mut members = read_members(env, role);
+    if index_position(&members, address).is_none() {
+        members.push_back(address.clone());
+    }
+    write_members(env, role, &members);
+
+    RoleGranted {
+        address: address.clone(),
+        role,
+    }
+    .publish(env);
+}
+
+fn grant_role_internal(env: &Env, address: &Address, role: Role) -> Result<(), Error> {
+    if address_has_role(env, address, role) {
+        return Err(Error::AlreadyHasRole);
+    }
+    persist_role(env, address, role);
+    Ok(())
+}
+
+fn drop_role_storage(env: &Env, address: &Address, role: Role) {
+    env.storage()
+        .persistent()
+        .remove(&holder_key(role, address));
+
+    let mut members = read_members(env, role);
+    if let Some(position) = index_position(&members, address) {
+        members.remove(position);
+        write_members(env, role, &members);
+    }
+
+    RoleRevoked {
+        address: address.clone(),
+        role,
+    }
+    .publish(env);
+}
+
+fn revoke_role_internal(env: &Env, address: &Address, role: Role) -> Result<(), Error> {
+    if !address_has_role(env, address, role) {
+        return Err(Error::RoleNotHeld);
+    }
+
+    if role == Role::Admin && admin_count(env) <= 1 {
+        return Err(Error::LastAdmin);
+    }
+
+    drop_role_storage(env, address, role);
+
+    // Keep `get_admin` aligned with a remaining Admin if the primary loses it.
+    if role == Role::Admin {
+        if let Some(current) = primary_admin(env) {
+            if address == &current {
+                if let Some(next) = live_role_members(env, Role::Admin).get(0) {
+                    env.storage().instance().set(&ADMIN, &next);
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn ensure_primary_admin_role(env: &Env) {
+    if let Some(admin) = primary_admin(env) {
+        if !holder_live(env, &admin, Role::Admin) {
+            persist_role(env, &admin, Role::Admin);
+        }
+    }
+}
+
+fn min_delay(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&MIN_DELAY)
+        .unwrap_or(DEFAULT_MIN_DELAY)
+}
+
+fn next_action_id(env: &Env) -> u64 {
+    env.storage().instance().get(&NEXT_ID).unwrap_or(1)
+}
+
+fn read_action_index(env: &Env) -> Vec<u64> {
+    env.storage()
+        .persistent()
+        .get(&ACTION_INDEX)
+        .unwrap_or(Vec::new(env))
+}
+
+fn write_action_index(env: &Env, index: &Vec<u64>, ttl: u32) {
+    env.storage().persistent().set(&ACTION_INDEX, index);
+    env.storage()
+        .persistent()
+        .extend_ttl(&ACTION_INDEX, ttl, ttl);
+}
+
+fn action_key(id: u64) -> ActionKey {
+    ActionKey::Entry(id)
+}
+
+fn read_action(env: &Env, id: u64) -> Option<PendingAction> {
+    env.storage().persistent().get(&action_key(id))
+}
+
+fn action_ttl_ledgers(env: &Env, pending: &PendingAction) -> u32 {
+    let now = env.ledger().sequence();
+    pending
+        .expiry_ledger
+        .saturating_sub(now)
+        .saturating_add(100)
+        .max(ROLE_TTL_EXTEND_TO)
+}
+
+fn write_action(env: &Env, pending: &PendingAction) {
+    let key = action_key(pending.id);
+    env.storage().persistent().set(&key, pending);
+    let ttl = action_ttl_ledgers(env, pending);
+    env.storage().persistent().extend_ttl(&key, ttl, ttl);
+}
+
+fn remaining_index_ttl(env: &Env, index: &Vec<u64>) -> u32 {
+    let mut ttl = ROLE_TTL_EXTEND_TO;
+    let mut cursor = 0;
+    while cursor < index.len() {
+        if let Some(id) = index.get(cursor) {
+            if let Some(pending) = read_action(env, id) {
+                ttl = ttl.max(action_ttl_ledgers(env, &pending));
+            }
+        }
+        cursor += 1;
+    }
+    ttl
+}
+
+fn drop_action(env: &Env, id: u64) {
+    env.storage().persistent().remove(&action_key(id));
+    let mut index = read_action_index(env);
+    let mut cursor = 0;
+    while cursor < index.len() {
+        if index.get(cursor) == Some(id) {
+            index.remove(cursor);
+            let ttl = remaining_index_ttl(env, &index);
+            write_action_index(env, &index, ttl);
+            return;
+        }
+        cursor += 1;
+    }
+}
+
+fn proposer_can_authorize(env: &Env, proposer: &Address, action: &PrivilegedAction) -> bool {
+    match action {
+        PrivilegedAction::Unpause | PrivilegedAction::ClearPause(_) => {
+            address_has_role(env, proposer, Role::Admin)
+                || address_has_role(env, proposer, Role::Pauser)
+        }
+        _ => address_has_role(env, proposer, Role::Admin),
+    }
+}
+
+fn require_scheduler(env: &Env, caller: &Address, action: &PrivilegedAction) -> Result<(), Error> {
+    if proposer_can_authorize(env, caller, action) {
+        // Refresh holder TTL on use, matching the admin/pauser guards.
+        if address_has_role(env, caller, Role::Admin) {
+            touch_role(env, caller, Role::Admin);
+        }
+        if matches!(
+            action,
+            PrivilegedAction::Unpause | PrivilegedAction::ClearPause(_)
+        ) && address_has_role(env, caller, Role::Pauser)
+        {
+            touch_role(env, caller, Role::Pauser);
+        }
+        Ok(())
+    } else {
+        Err(Error::NotAdmin)
+    }
+}
+
+fn validate_action(env: &Env, action: &PrivilegedAction) -> Result<(), Error> {
+    match action {
+        PrivilegedAction::GrantRole(address, role) => {
+            if address_has_role(env, address, *role) {
+                Err(Error::AlreadyHasRole)
+            } else {
+                Ok(())
+            }
+        }
+        PrivilegedAction::RevokeRole(address, role) => {
+            // A revoke may be queued before a conflicting grant executes, so
+            // a missing role is checked only when the action is applied.
+            if *role == Role::Admin
+                && address_has_role(env, address, Role::Admin)
+                && admin_count(env) <= 1
+            {
+                Err(Error::LastAdmin)
+            } else {
+                Ok(())
+            }
+        }
+        PrivilegedAction::SetMinDelay(delay) => {
+            if *delay < MIN_DELAY_FLOOR || *delay > MIN_DELAY_CEILING {
+                Err(Error::InvalidDelay)
+            } else {
+                Ok(())
+            }
+        }
+        PrivilegedAction::ClearPause(scopes) => {
+            if valid_scopes(*scopes) {
+                Ok(())
+            } else {
+                Err(Error::InvalidPauseScope)
+            }
+        }
+        PrivilegedAction::ProposeAdmin(_) | PrivilegedAction::Unpause => Ok(()),
+    }
+}
+
+fn apply_action(env: &Env, action: &PrivilegedAction) -> Result<(), Error> {
+    match action {
+        PrivilegedAction::GrantRole(address, role) => {
+            ensure_primary_admin_role(env);
+            grant_role_internal(env, address, *role)
+        }
+        PrivilegedAction::RevokeRole(address, role) => {
+            ensure_primary_admin_role(env);
+            revoke_role_internal(env, address, *role)
+        }
+        PrivilegedAction::ProposeAdmin(new_admin) => {
+            env.storage().instance().set(&PENDING_ADMIN, new_admin);
+            Ok(())
+        }
+        PrivilegedAction::Unpause => {
+            env.storage().instance().set(&PAUSED, &false);
+            Paused { paused: false }.publish(env);
+            Ok(())
+        }
+        PrivilegedAction::SetMinDelay(delay) => {
+            env.storage().instance().set(&MIN_DELAY, delay);
+            Ok(())
+        }
+        PrivilegedAction::ClearPause(scopes) => {
+            let mut state = read_pause_record(env);
+            for scope in SCOPE_LIST {
+                if scopes & scope != 0 {
+                    state.scopes &= !scope;
+                    set_until(&mut state, scope, 0);
+                }
+            }
+            env.storage().instance().set(&PAUSE, &state);
+            PauseChanged {
+                scopes: active_scopes(env, &state),
+                until_ledger: 0,
+            }
+            .publish(env);
+            Ok(())
+        }
+    }
+}
+
+fn queue_action(env: &Env, proposer: &Address, action: PrivilegedAction) -> Result<u64, Error> {
+    require_scheduler(env, proposer, &action)?;
+    validate_action(env, &action)?;
+
+    let id = next_action_id(env);
+    let now = env.ledger().sequence();
+    let earliest = now.saturating_add(min_delay(env));
+    let pending = PendingAction {
+        id,
+        action,
+        proposer: proposer.clone(),
+        earliest_ledger: earliest,
+        expiry_ledger: earliest.saturating_add(ACTION_GRACE_LEDGERS),
+    };
+
+    write_action(env, &pending);
+    let mut index = read_action_index(env);
+    index.push_back(id);
+    write_action_index(env, &index, action_ttl_ledgers(env, &pending));
+    env.storage()
+        .instance()
+        .set(&NEXT_ID, &id.saturating_add(1));
+    // Keep the instance live at least until the action can expire.
+    let instance_ttl = action_ttl_ledgers(env, &pending).max(5000);
+    env.storage()
+        .instance()
+        .extend_ttl(instance_ttl, instance_ttl);
+
+    ActionScheduled {
+        id,
+        proposer: proposer.clone(),
+    }
+    .publish(env);
+
+    Ok(id)
 }
 
 #[contract]
@@ -271,36 +1012,43 @@ pub struct Kitewell;
 
 #[contractimpl]
 impl Kitewell {
-    /// One-time initialiser that sets the admin address.
+    /// Set the admin in the same transaction that creates the contract.
+    ///
+    /// The named admin must authorise deployment. A failed constructor aborts
+    /// creation, so a contract id never exists without an admin.
+    pub fn __constructor(env: Env, admin: Address) {
+        admin.require_auth();
+        env.storage().instance().set(&ADMIN, &admin);
+        env.storage().instance().set(&MIN_DELAY, &DEFAULT_MIN_DELAY);
+        env.storage().instance().set(&NEXT_ID, &1u64);
+        persist_role(&env, &admin, Role::Admin);
+    }
+
+    /// Legacy initialiser for contracts deployed before the constructor.
+    ///
+    /// Decision: keep `init` so an older two-step deployment that was never
+    /// initialised can still be claimed after an upgrade (constructors do not
+    /// run on upgrade). Once a constructor has stored `ADMIN`, every later
+    /// `init` returns `AlreadyInit`. New Lab deployments never call this.
     pub fn init(env: Env, admin: Address) -> Result<(), Error> {
         if env.storage().instance().has(&ADMIN) {
             return Err(Error::AlreadyInit);
         }
+        admin.require_auth();
         env.storage().instance().set(&ADMIN, &admin);
+        env.storage().instance().set(&MIN_DELAY, &DEFAULT_MIN_DELAY);
+        env.storage().instance().set(&NEXT_ID, &1u64);
+        persist_role(&env, &admin, Role::Admin);
         Ok(())
     }
 
     /// Propose a successor admin. Current admin only.
     ///
-    /// `admin` must be the stored admin and must sign the call. The successor
-    /// is recorded as *pending* only — it gains no rights until it calls
-    /// `accept_admin`, so a mistaken proposal never moves control on its own.
-    /// Proposing again overwrites any earlier pending admin.
-    pub fn propose_admin(
-        env: Env,
-        admin: Address,
-        new_admin: Address,
-    ) -> Result<(), Error> {
+    /// The proposal is queued; it does not record a pending admin until the
+    /// queued action is executed after the ledger delay.
+    pub fn propose_admin(env: Env, admin: Address, new_admin: Address) -> Result<(), Error> {
         admin.require_auth();
-        let stored: Address = env
-            .storage()
-            .instance()
-            .get(&ADMIN)
-            .ok_or(Error::NotAdmin)?;
-        if admin != stored {
-            return Err(Error::NotAdmin);
-        }
-        env.storage().instance().set(&PENDING_ADMIN, &new_admin);
+        queue_action(&env, &admin, PrivilegedAction::ProposeAdmin(new_admin))?;
         Ok(())
     }
 
@@ -319,12 +1067,36 @@ impl Kitewell {
         if new_admin != pending {
             return Err(Error::NotAdmin);
         }
+        let previous = primary_admin(&env);
         env.storage().instance().set(&ADMIN, &new_admin);
         env.storage().instance().remove(&PENDING_ADMIN);
+
+        // Move the Admin role with the two-step transfer so the previous
+        // admin loses admin-only rights the moment accept succeeds. Last-admin
+        // protection does not apply here: the successor is taking the seat.
+        if let Some(previous_admin) = previous {
+            if previous_admin != new_admin {
+                if holder_live(&env, &previous_admin, Role::Admin)
+                    || index_position(&read_members(&env, Role::Admin), &previous_admin).is_some()
+                {
+                    drop_role_storage(&env, &previous_admin, Role::Admin);
+                } else {
+                    RoleRevoked {
+                        address: previous_admin,
+                        role: Role::Admin,
+                    }
+                    .publish(&env);
+                }
+            }
+        }
+        if !holder_live(&env, &new_admin, Role::Admin) {
+            persist_role(&env, &new_admin, Role::Admin);
+        }
+
         Ok(())
     }
 
-    /// Read the current admin, if `init` has run.
+    /// Read the current admin, if the constructor or legacy `init` has run.
     pub fn get_admin(env: Env) -> Option<Address> {
         env.storage().instance().get(&ADMIN)
     }
@@ -334,56 +1106,46 @@ impl Kitewell {
         env.storage().instance().get(&PENDING_ADMIN)
     }
 
-    /// Compatibility toggle: pause or unpause every non-admin write.
+    /// Pause / unpause toggle for an admin or a pauser.
     ///
-    /// On success it publishes the legacy `paused` event. A rejected caller
-    /// publishes nothing.
+    /// Pausing takes effect immediately. Unpausing is queued and only clears
+    /// the flag when the scheduled action is executed after the delay.
+    /// On an immediate pause it publishes the `paused` event: topic
+    /// `("paused",)`, data the new `paused` flag. A rejected caller publishes
+    /// nothing.
     pub fn set_paused(env: Env, admin: Address, paused: bool) -> Result<(), Error> {
         admin.require_auth();
-        require_admin(&env, &admin)?;
+        require_admin_or_pauser(&env, &admin)?;
 
-        let mut state = read_pause_record(&env);
         if paused {
-            apply_scopes(&mut state, SCOPE_ALL, 0, true);
-        } else {
-            apply_scopes(
-                &mut state,
-                SCOPE_ALL | SCOPE_REGISTER | SCOPE_RENAME | SCOPE_UNREGISTER,
-                0,
-                false,
-            );
+            env.storage().instance().set(&PAUSED, &true);
+            Paused { paused: true }.publish(&env);
+            return Ok(());
         }
-        write_pause_record(&env, &state);
 
-        // Legacy observers still follow the single `paused` flag. The scoped
-        // event is published by `set_pause` / `clear_pause` only, so existing
-        // event assertions for this entry point stay exact.
-        Paused { paused }.publish(&env);
+        let currently_paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
+        if currently_paused {
+            queue_action(&env, &admin, PrivilegedAction::Unpause)?;
+            return Ok(());
+        }
+
+        env.storage().instance().set(&PAUSED, &false);
+        Paused { paused: false }.publish(&env);
         Ok(())
     }
 
-    /// Grant pause and unpause rights independently of the admin key.
-    ///
-    /// Until roles from #718 land, this is the registry's narrow grant:
-    /// `pauser` may call `set_pause`, `unpauser` may call `clear_pause`, and
-    /// the admin may always do both.
-    pub fn set_pause_roles(
-        env: Env,
-        admin: Address,
-        pauser: Address,
-        unpauser: Address,
-    ) -> Result<(), Error> {
-        admin.require_auth();
-        require_admin(&env, &admin)?;
-        env.storage().instance().set(&PAUSER, &pauser);
-        env.storage().instance().set(&UNPAUSER, &unpauser);
-        Ok(())
+    /// Whether registration is currently paused.
+    pub fn paused(env: Env) -> bool {
+        env.storage().instance().get(&PAUSED).unwrap_or(false)
     }
 
-    /// Set pause scopes with an optional expiry ledger (`0` = no expiry).
+    /// Pause the listed scopes, optionally until `until_ledger` (`0` = no
+    /// expiry). Admin or pauser; takes effect immediately.
     ///
-    /// An expiry in the past is stored and immediately treated as inactive.
-    /// Authority: admin or the granted pauser.
+    /// A pause can be added or extended here but never shortened: the expiry
+    /// must be a future ledger, and for a scope that is already active it
+    /// must not be earlier than the current one. Ending a pause sooner is an
+    /// unpause and goes through `clear_pause`, which is delayed.
     pub fn set_pause(
         env: Env,
         caller: Address,
@@ -391,17 +1153,30 @@ impl Kitewell {
         until_ledger: u32,
     ) -> Result<(), Error> {
         caller.require_auth();
-        require_pauser(&env, &caller)?;
+        require_admin_or_pauser(&env, &caller)?;
+        if !valid_scopes(scopes) {
+            return Err(Error::InvalidPauseScope);
+        }
+        if until_ledger != 0 && until_ledger <= env.ledger().sequence() {
+            return Err(Error::InvalidPauseExpiry);
+        }
 
         let mut state = read_pause_record(&env);
-        apply_scopes(&mut state, scopes, until_ledger, true);
-        write_pause_record(&env, &state);
-
-        let registration_blocked = scope_active(&env, &state, SCOPE_REGISTER);
-        Paused {
-            paused: registration_blocked,
+        for scope in SCOPE_LIST {
+            if scopes & scope == 0 {
+                continue;
+            }
+            if scope_bit_active(&env, &state, scope) {
+                let current = until_of(&state, scope);
+                if until_ledger != 0 && (current == 0 || until_ledger < current) {
+                    return Err(Error::InvalidPauseExpiry);
+                }
+            }
+            state.scopes |= scope;
+            set_until(&mut state, scope, until_ledger);
         }
-        .publish(&env);
+        env.storage().instance().set(&PAUSE, &state);
+
         PauseChanged {
             scopes,
             until_ledger,
@@ -410,47 +1185,178 @@ impl Kitewell {
         Ok(())
     }
 
-    /// Clear the listed pause scopes. Admin or the granted unpauser.
-    pub fn clear_pause(env: Env, caller: Address, scopes: u32) -> Result<(), Error> {
+    /// Queue the removal of the listed pause scopes and return the action id.
+    ///
+    /// Admin or pauser. Like unpausing, the scopes are only cleared when the
+    /// queued `ClearPause` action is executed after the delay.
+    pub fn clear_pause(env: Env, caller: Address, scopes: u32) -> Result<u64, Error> {
         caller.require_auth();
-        require_unpauser(&env, &caller)?;
+        queue_action(&env, &caller, PrivilegedAction::ClearPause(scopes))
+    }
 
-        let mut state = read_pause_record(&env);
-        apply_scopes(&mut state, scopes, 0, false);
-        write_pause_record(&env, &state);
+    /// Scopes that are active now, with their expiry ledgers (`0` = none).
+    pub fn pause_state(env: Env) -> PauseState {
+        let raw = read_pause_record(&env);
+        let live = |scope: u32| {
+            if scope_bit_active(&env, &raw, scope) {
+                until_of(&raw, scope)
+            } else {
+                0
+            }
+        };
+        PauseState {
+            scopes: active_scopes(&env, &raw),
+            until_register: live(SCOPE_REGISTER),
+            until_rename: live(SCOPE_RENAME),
+            until_unregister: live(SCOPE_UNREGISTER),
+            until_all: live(SCOPE_ALL),
+        }
+    }
 
-        let registration_blocked = scope_active(&env, &state, SCOPE_REGISTER);
-        Paused {
-            paused: registration_blocked,
-        }
-        .publish(&env);
-        PauseChanged {
-            scopes: active_scopes(&env, &state),
-            until_ledger: 0,
-        }
-        .publish(&env);
+    /// Queue a grant of `role` to `address`. Admin only; the admin must sign.
+    /// The role is applied only when the queued action is executed.
+    pub fn grant_role(env: Env, admin: Address, address: Address, role: Role) -> Result<(), Error> {
+        admin.require_auth();
+        queue_action(&env, &admin, PrivilegedAction::GrantRole(address, role))?;
         Ok(())
     }
 
-    /// Active scopes and their expiries after dropping anything past its ledger.
-    pub fn pause_state(env: Env) -> PauseState {
-        let raw = read_pause_record(&env);
-        PauseState {
-            scopes: active_scopes(&env, &raw),
-            until_register: live_until(&env, raw.until_register, raw.scopes, SCOPE_REGISTER),
-            until_rename: live_until(&env, raw.until_rename, raw.scopes, SCOPE_RENAME),
-            until_unregister: live_until(&env, raw.until_unregister, raw.scopes, SCOPE_UNREGISTER),
-            until_all: live_until(&env, raw.until_all, raw.scopes, SCOPE_ALL),
-        }
+    /// Queue a revoke of `role` from `address`. Admin only; the admin must sign.
+    ///
+    /// The last remaining admin cannot drop its own `Admin` role, so the
+    /// contract cannot be left without one. The revoke takes effect on execute.
+    pub fn revoke_role(
+        env: Env,
+        admin: Address,
+        address: Address,
+        role: Role,
+    ) -> Result<(), Error> {
+        admin.require_auth();
+        queue_action(&env, &admin, PrivilegedAction::RevokeRole(address, role))?;
+        Ok(())
     }
 
-    /// Whether registration is currently paused.
+    /// Queue a privileged action and return its id.
     ///
-    /// Compatibility read: true when the register scope or the global scope
-    /// is active, including a legacy single-flag pause.
-    pub fn paused(env: Env) -> bool {
-        let state = read_pause_record(&env);
-        scope_active(&env, &state, SCOPE_REGISTER)
+    /// Admins may schedule any action kind. A pauser may schedule `Unpause`.
+    /// The stored delay decides `earliest_ledger`; expiry is a fixed grace
+    /// window after that ledger.
+    pub fn schedule(env: Env, admin: Address, action: PrivilegedAction) -> Result<u64, Error> {
+        admin.require_auth();
+        queue_action(&env, &admin, action)
+    }
+
+    /// Apply a queued action once the delay has elapsed and before expiry.
+    ///
+    /// Anyone may call this after the delay; the original proposer must still
+    /// hold the role required to schedule that action.
+    pub fn execute(env: Env, caller: Address, id: u64) -> Result<(), Error> {
+        caller.require_auth();
+        let pending = read_action(&env, id).ok_or(Error::UnknownAction)?;
+        let now = env.ledger().sequence();
+        if now < pending.earliest_ledger {
+            return Err(Error::TooEarly);
+        }
+        if now > pending.expiry_ledger {
+            return Err(Error::Expired);
+        }
+        if !proposer_can_authorize(&env, &pending.proposer, &pending.action) {
+            return Err(Error::NotAdmin);
+        }
+        if address_has_role(&env, &pending.proposer, Role::Admin) {
+            touch_role(&env, &pending.proposer, Role::Admin);
+        }
+        if matches!(
+            pending.action,
+            PrivilegedAction::Unpause | PrivilegedAction::ClearPause(_)
+        ) && address_has_role(&env, &pending.proposer, Role::Pauser)
+        {
+            touch_role(&env, &pending.proposer, Role::Pauser);
+        }
+
+        apply_action(&env, &pending.action)?;
+        drop_action(&env, id);
+
+        ActionExecuted { id, caller }.publish(&env);
+        Ok(())
+    }
+
+    /// Cancel a queued action. Admin only.
+    pub fn cancel(env: Env, admin: Address, id: u64) -> Result<(), Error> {
+        admin.require_auth();
+        require_admin(&env, &admin)?;
+        if read_action(&env, id).is_none() {
+            return Err(Error::UnknownAction);
+        }
+        drop_action(&env, id);
+        ActionCancelled { id, admin }.publish(&env);
+        Ok(())
+    }
+
+    /// Page queued actions that have not been executed or cancelled.
+    pub fn pending_actions(env: Env, start: u32, limit: u32) -> Vec<PendingAction> {
+        let index = read_action_index(&env);
+        let len = index.len();
+        let mut page = Vec::new(&env);
+
+        if limit == 0 || start >= len {
+            return page;
+        }
+
+        let end = start.saturating_add(limit.min(ACTION_PAGE_MAX)).min(len);
+        let mut cursor = start;
+        while cursor < end {
+            if let Some(id) = index.get(cursor) {
+                if let Some(pending) = read_action(&env, id) {
+                    page.push_back(pending);
+                }
+            }
+            cursor += 1;
+        }
+
+        page
+    }
+
+    /// Current minimum delay in ledgers, as stored at init or by a queued change.
+    pub fn get_min_delay(env: Env) -> u32 {
+        min_delay(&env)
+    }
+
+    /// Whether `address` currently holds `role`. Readable without auth.
+    pub fn has_role(env: Env, address: Address, role: Role) -> bool {
+        address_has_role(&env, &address, role)
+    }
+
+    /// Page through addresses that currently hold `role`. Readable without auth.
+    ///
+    /// Expired holder entries are omitted. `start` past the end returns an
+    /// empty page. Pages are capped at `ROLE_PAGE_MAX`.
+    pub fn list_role_members(env: Env, role: Role, start: u32, limit: u32) -> Vec<Address> {
+        let members = live_role_members(&env, role);
+        let len = members.len();
+        let mut page = Vec::new(&env);
+
+        if limit == 0 || start >= len {
+            return page;
+        }
+
+        let end = start.saturating_add(limit.min(ROLE_PAGE_MAX)).min(len);
+        let mut cursor = start;
+        while cursor < end {
+            if let Some(address) = members.get(cursor) {
+                page.push_back(address);
+            }
+            cursor += 1;
+        }
+
+        page
+    }
+
+    /// Interface revision of the registry entry points and events.
+    ///
+    /// Always matches the `interface_version` contract metadata entry.
+    pub fn interface_version(_env: Env) -> u32 {
+        INTERFACE_VERSION
     }
 
     /// Returns the lab name. Useful as a smoke-test invoke.
@@ -490,6 +1396,142 @@ impl Kitewell {
         page
     }
 
+    /// Received and given endorsement counts for `address`.
+    ///
+    /// The counts are the lengths of the address's two endorsement lists, so
+    /// a never-endorsed builder reads as zero without a stored row.
+    pub fn endorsement_counts(env: Env, address: Address) -> EndorsementCounts {
+        EndorsementCounts {
+            received: read_endorsements(&env, &RECVD, &address).len(),
+            given: read_endorsements(&env, &GIVEN, &address).len(),
+        }
+    }
+
+    /// Whether `from` currently endorses `to`.
+    pub fn has_endorsed(env: Env, from: Address, to: Address) -> bool {
+        index_position(&read_endorsements(&env, &GIVEN, &from), &to).is_some()
+    }
+
+    /// Page through the builders who currently endorse `address`.
+    ///
+    /// Reads the address's own received list, in endorsement order; the
+    /// builder index is not scanned. `start` past the end and `limit` of zero
+    /// both return an empty page. Pages are capped at the same
+    /// `BUILDER_PAGE_MAX` used by `list_builders`.
+    pub fn list_endorsers(env: Env, address: Address, start: u32, limit: u32) -> Vec<Address> {
+        let endorsers = read_endorsements(&env, &RECVD, &address);
+        let len = endorsers.len();
+        let mut page = Vec::new(&env);
+
+        if limit == 0 || start >= len {
+            return page;
+        }
+
+        let end = start.saturating_add(limit.min(BUILDER_PAGE_MAX)).min(len);
+        let mut cursor = start;
+        while cursor < end {
+            if let Some(endorser) = endorsers.get(cursor) {
+                page.push_back(endorser);
+            }
+            cursor += 1;
+        }
+
+        page
+    }
+
+    /// Record that `from` endorses `to`.
+    ///
+    /// Requires `from`'s auth. Both addresses must be registered. Self
+    /// endorsement and a repeat of the same pair are rejected, and the call
+    /// is blocked while paused. A builder may give at most
+    /// `ENDORSEMENT_GIVEN_MAX` endorsements and hold at most
+    /// `ENDORSEMENT_RECEIVED_MAX` at once.
+    ///
+    /// On success `to` joins `from`'s given list, `from` joins `to`'s
+    /// received list, and the `endorse` event publishes `from` and `to` as
+    /// topics. The call reads and writes those two lists only, whatever the
+    /// size of the registry.
+    pub fn endorse(env: Env, from: Address, to: Address) -> Result<(), Error> {
+        from.require_auth();
+
+        if write_paused(&env, SCOPE_ALL) {
+            return Err(Error::Paused);
+        }
+
+        if from == to {
+            return Err(Error::SelfEndorsement);
+        }
+        if !is_registered(&env, &from) || !is_registered(&env, &to) {
+            return Err(Error::NotRegistered);
+        }
+
+        let mut given = read_endorsements(&env, &GIVEN, &from);
+        if index_position(&given, &to).is_some() {
+            return Err(Error::AlreadyEndorsed);
+        }
+        if given.len() >= ENDORSEMENT_GIVEN_MAX {
+            return Err(Error::EndorsementCap);
+        }
+
+        // The received list is only appended when `from` is missing from it,
+        // so the two lists cannot end up naming a pair twice.
+        let mut received = read_endorsements(&env, &RECVD, &to);
+        if index_position(&received, &from).is_none() {
+            if received.len() >= ENDORSEMENT_RECEIVED_MAX {
+                return Err(Error::EndorsementReceivedCap);
+            }
+            received.push_back(from.clone());
+        }
+        given.push_back(to.clone());
+
+        write_endorsements(&env, &GIVEN, &from, &given);
+        write_endorsements(&env, &RECVD, &to, &received);
+
+        Endorse {
+            from: from.clone(),
+            to: to.clone(),
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
+    /// Remove `from`'s endorsement of `to`.
+    ///
+    /// Requires `from`'s auth, both addresses registered, an existing
+    /// endorsement, and an unpaused registry. On success each address leaves
+    /// the other's list and the `revoke` event publishes both addresses as
+    /// topics.
+    pub fn revoke_endorsement(env: Env, from: Address, to: Address) -> Result<(), Error> {
+        from.require_auth();
+
+        if write_paused(&env, SCOPE_ALL) {
+            return Err(Error::Paused);
+        }
+
+        if from == to {
+            return Err(Error::SelfEndorsement);
+        }
+        if !is_registered(&env, &from) || !is_registered(&env, &to) {
+            return Err(Error::NotRegistered);
+        }
+
+        if index_position(&read_endorsements(&env, &GIVEN, &from), &to).is_none() {
+            return Err(Error::NotEndorsed);
+        }
+
+        drop_endorsement(&env, &GIVEN, &from, &to);
+        drop_endorsement(&env, &RECVD, &to, &from);
+
+        Revoke {
+            from: from.clone(),
+            to: to.clone(),
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
     /// Check in a builder nickname for `caller`. Overwrites previous name.
     ///
     /// Rejects an empty nickname, so a stored builder always has a name.
@@ -506,8 +1548,14 @@ impl Kitewell {
             return Err(Error::EmptyName);
         }
 
-        let pause = read_pause_record(&env);
-        if scope_active(&env, &pause, SCOPE_REGISTER) {
+        // A moderator block outlives pause: a removed address stays blocked
+        // even while self-service registration is closed, and the more
+        // specific `Blocked` error is what the register simulation reports.
+        if read_removal(&env, &caller).is_some() {
+            return Err(Error::Blocked);
+        }
+
+        if write_paused(&env, SCOPE_REGISTER) {
             return Err(Error::Paused);
         }
 
@@ -558,8 +1606,7 @@ impl Kitewell {
             return Err(Error::EmptyName);
         }
 
-        let pause = read_pause_record(&env);
-        if scope_active(&env, &pause, SCOPE_RENAME) {
+        if write_paused(&env, SCOPE_RENAME) {
             return Err(Error::Paused);
         }
 
@@ -584,8 +1631,7 @@ impl Kitewell {
     pub fn unregister(env: Env, caller: Address) -> Result<(), Error> {
         caller.require_auth();
 
-        let pause = read_pause_record(&env);
-        if scope_active(&env, &pause, SCOPE_UNREGISTER) {
+        if write_paused(&env, SCOPE_UNREGISTER) {
             return Err(Error::Paused);
         }
 
@@ -594,6 +1640,12 @@ impl Kitewell {
             return Err(Error::NotRegistered);
         }
         env.storage().persistent().remove(&key);
+
+        // Removal strategy: eagerly drop the leaving builder from the list
+        // of every address its own two lists name, then delete those two
+        // lists. Both are capped, so the cleanup stays bounded, and a later
+        // re-register starts from zero with old endorsements gone.
+        clear_endorsements_for(&env, &caller);
 
         // Drop the caller's row from the index so its length keeps matching
         // `COUNT`. The entry is known to exist, so a stored index built by
@@ -608,7 +1660,9 @@ impl Kitewell {
         // `COUNT` is only bumped together with a stored entry, so it is at
         // least 1 here; saturating_sub keeps the never-below-zero invariant.
         let count: u32 = env.storage().instance().get(&COUNT).unwrap_or(0);
-        env.storage().instance().set(&COUNT, &count.saturating_sub(1));
+        env.storage()
+            .instance()
+            .set(&COUNT, &count.saturating_sub(1));
 
         Ok(())
     }
@@ -618,17 +1672,137 @@ impl Kitewell {
         let key = (LAB, address);
         env.storage().persistent().get(&key)
     }
+
+    /// Remove a builder (or block an unregistered address) as a moderator.
+    ///
+    /// Restricted to the moderator role. Pause does not apply: this is not a
+    /// self-service call. An address that is not currently registered is still
+    /// blocked, so it cannot check in later. The builder entry, index row and
+    /// count change only when an entry existed, and the builder's endorsements
+    /// are cleared with it. On success a persistent
+    /// `Removal` is stored and a `moderate_remove` event is published with the
+    /// address as a topic and the reason code as data.
+    pub fn moderate_remove(
+        env: Env,
+        moderator: Address,
+        address: Address,
+        reason: u32,
+    ) -> Result<(), Error> {
+        moderator.require_auth();
+        require_moderator(&env, &moderator)?;
+
+        // A removed builder leaves no endorsements behind, exactly as after
+        // `unregister`.
+        if drop_builder_if_present(&env, &address) {
+            clear_endorsements_for(&env, &address);
+        }
+
+        write_removal(
+            &env,
+            &address,
+            &Removal {
+                moderator,
+                reason,
+                ledger: env.ledger().sequence(),
+            },
+        );
+
+        ModerateRemove { address, reason }.publish(&env);
+
+        Ok(())
+    }
+
+    /// The active removal record for `address`, if a moderator block is in
+    /// force. Readable without auth.
+    pub fn removal_of(env: Env, address: Address) -> Option<Removal> {
+        read_removal(&env, &address)
+    }
+
+    /// Clear a moderator block so `address` may register again.
+    ///
+    /// A moderator or an admin may call this. Pause does not apply. Lifting a
+    /// block that does not exist is rejected with `NotBlocked`. On success the
+    /// record is deleted and a `lift_block` event is published with the
+    /// address as a topic and the former reason code as data.
+    pub fn lift_block(env: Env, caller: Address, address: Address) -> Result<(), Error> {
+        caller.require_auth();
+        require_moderator_or_admin(&env, &caller)?;
+
+        let record = read_removal(&env, &address).ok_or(Error::NotBlocked)?;
+        env.storage().persistent().remove(&removal_key(&address));
+
+        LiftBlock {
+            address,
+            reason: record.reason,
+        }
+        .publish(&env);
+
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{testutils::Address as _, Env};
+    use soroban_sdk::{
+        testutils::{Address as _, Ledger as _},
+        Env,
+    };
+
+    fn read_meta_u32(bytes: &[u8], cursor: &mut usize) -> u32 {
+        let mut buffer = [0u8; 4];
+        buffer.copy_from_slice(&bytes[*cursor..*cursor + 4]);
+        *cursor += 4;
+        u32::from_be_bytes(buffer)
+    }
+
+    fn read_meta_text<'a>(bytes: &'a [u8], cursor: &mut usize) -> &'a str {
+        let length = read_meta_u32(bytes, cursor) as usize;
+        let start = *cursor;
+        let end = start + length;
+        let text = core::str::from_utf8(&bytes[start..end]).expect("UTF-8 metadata");
+        *cursor = start + ((length + 3) & !3);
+        text
+    }
+
+    #[test]
+    fn interface_version_matches_contract_meta() {
+        // Generated by `contractmeta!` for key "interface_version".
+        let metadata: &[u8] = &super::__CONTRACT_KEY_696e746572666163655f76657273696f6e;
+        let mut cursor = 0;
+        assert_eq!(read_meta_u32(metadata, &mut cursor), 0);
+        assert_eq!(read_meta_text(metadata, &mut cursor), "interface_version");
+        let version = read_meta_text(metadata, &mut cursor);
+        assert_eq!(cursor, metadata.len());
+        assert_eq!(
+            version.parse::<u32>().expect("integer version"),
+            INTERFACE_VERSION
+        );
+    }
+
+    #[test]
+    fn interface_version_accessor_matches_constant() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = env.register(Kitewell, (Address::generate(&env),));
+        let client = KitewellClient::new(&env, &id);
+        assert_eq!(client.interface_version(), INTERFACE_VERSION);
+    }
+
+    fn execute_latest(env: &Env, client: &KitewellClient, caller: &Address) {
+        let page = client.pending_actions(&0, &50);
+        let pending = page.get(page.len() - 1).expect("queued action");
+        env.ledger().with_mut(|info| {
+            info.sequence_number = pending.earliest_ledger;
+        });
+        client.execute(caller, &pending.id);
+    }
 
     #[test]
     fn lab_name_works() {
         let env = Env::default();
-        let id = env.register(Kitewell, ());
+        env.mock_all_auths();
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         assert_eq!(client.lab_name(), String::from_str(&env, "Kitewell"));
     }
@@ -637,24 +1811,21 @@ mod test {
     fn register_and_count() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
         assert_eq!(client.builder_count(), 0);
         client.register(&a, &String::from_str(&env, "cem"));
         assert_eq!(client.builder_count(), 1);
-        assert_eq!(
-            client.get_builder(&a),
-            Some(String::from_str(&env, "cem"))
-        );
+        assert_eq!(client.get_builder(&a), Some(String::from_str(&env, "cem")));
     }
 
     #[test]
     fn register_rejects_empty_name() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
@@ -672,12 +1843,11 @@ mod test {
     fn register_rejects_empty_name_while_paused() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin.clone(),));
+        let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
-        client.init(&admin);
         client.set_paused(&admin, &true);
 
         // Empty name is payload validation, so pause does not change the error.
@@ -692,7 +1862,8 @@ mod test {
     #[test]
     fn get_builder_never_registered_is_none() {
         let env = Env::default();
-        let id = env.register(Kitewell, ());
+        env.mock_all_auths();
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         let stranger = Address::generate(&env);
 
@@ -704,7 +1875,7 @@ mod test {
     fn register_twice_keeps_count_and_latest_name() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
@@ -723,23 +1894,23 @@ mod test {
     #[test]
     fn init_sets_admin() {
         let env = Env::default();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
+        env.mock_all_auths();
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin.clone(),));
+        let client = KitewellClient::new(&env, &id);
 
-        assert!(client.try_init(&admin).is_ok());
-        // The connected account that signs the Lab deploy becomes the admin.
+        // The constructor stores the admin in the create step.
         assert_eq!(client.get_admin(), Some(admin));
     }
 
     #[test]
     fn init_fails_if_already_set() {
         let env = Env::default();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
+        env.mock_all_auths();
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin.clone(),));
+        let client = KitewellClient::new(&env, &id);
 
-        client.init(&admin);
         assert_eq!(client.try_init(&admin), Err(Ok(Error::AlreadyInit)));
     }
 
@@ -747,11 +1918,10 @@ mod test {
     fn set_paused_works_as_admin() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin.clone(),));
+        let client = KitewellClient::new(&env, &id);
 
-        client.init(&admin);
         assert!(client.try_set_paused(&admin, &true).is_ok());
     }
 
@@ -759,12 +1929,11 @@ mod test {
     fn set_paused_rejects_non_admin() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin.clone(),));
+        let client = KitewellClient::new(&env, &id);
         let other = Address::generate(&env);
 
-        client.init(&admin);
         assert_eq!(
             client.try_set_paused(&other, &true),
             Err(Ok(Error::NotAdmin))
@@ -775,12 +1944,14 @@ mod test {
     fn set_paused_rejects_before_init() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin,));
+        let client = KitewellClient::new(&env, &id);
+        let stranger = Address::generate(&env);
 
+        // Constructor already stored an admin, so a different caller is rejected.
         assert_eq!(
-            client.try_set_paused(&admin, &true),
+            client.try_set_paused(&stranger, &true),
             Err(Ok(Error::NotAdmin))
         );
     }
@@ -789,12 +1960,11 @@ mod test {
     fn register_rejects_when_paused() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin.clone(),));
+        let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
-        client.init(&admin);
         client.set_paused(&admin, &true);
 
         assert_eq!(
@@ -808,14 +1978,14 @@ mod test {
     fn register_resumes_after_unpause() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin.clone(),));
+        let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
-        client.init(&admin);
         client.set_paused(&admin, &true);
         client.set_paused(&admin, &false);
+        execute_latest(&env, &client, &admin);
 
         client.register(&a, &String::from_str(&env, "cem"));
         assert_eq!(client.builder_count(), 1);
@@ -825,18 +1995,19 @@ mod test {
     fn paused_defaults_false_and_follows_set_paused() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin.clone(),));
+        let client = KitewellClient::new(&env, &id);
 
         // A contract that was never paused reports false, not a missing value.
         assert!(!client.paused());
 
-        client.init(&admin);
         client.set_paused(&admin, &true);
         assert!(client.paused());
 
         client.set_paused(&admin, &false);
+        assert!(client.paused());
+        execute_latest(&env, &client, &admin);
         assert!(!client.paused());
     }
 
@@ -844,7 +2015,7 @@ mod test {
     fn get_builder_unregistered_address_is_none() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         let known = Address::generate(&env);
         let stranger = Address::generate(&env);
@@ -865,17 +2036,14 @@ mod test {
     fn rename_changes_name_without_changing_count() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
         // Register first
         client.register(&a, &String::from_str(&env, "typo"));
         assert_eq!(client.builder_count(), 1);
-        assert_eq!(
-            client.get_builder(&a),
-            Some(String::from_str(&env, "typo"))
-        );
+        assert_eq!(client.get_builder(&a), Some(String::from_str(&env, "typo")));
 
         // Rename keeps the count stable
         client.rename(&a, &String::from_str(&env, "fixed"));
@@ -890,7 +2058,7 @@ mod test {
     fn rename_twice_keeps_count_stable() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
@@ -912,7 +2080,7 @@ mod test {
     fn rename_rejects_unregistered_caller() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
@@ -928,7 +2096,7 @@ mod test {
     fn rename_rejects_empty_name() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
+        let id = env.register(Kitewell, (Address::generate(&env),));
         let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
@@ -948,12 +2116,11 @@ mod test {
     fn rename_rejects_when_paused() {
         let env = Env::default();
         env.mock_all_auths();
-        let id = env.register(Kitewell, ());
-        let client = KitewellClient::new(&env, &id);
         let admin = Address::generate(&env);
+        let id = env.register(Kitewell, (admin.clone(),));
+        let client = KitewellClient::new(&env, &id);
         let a = Address::generate(&env);
 
-        client.init(&admin);
         client.register(&a, &String::from_str(&env, "before"));
         client.set_paused(&admin, &true);
 

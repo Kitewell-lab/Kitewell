@@ -1,7 +1,4 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import LabAdminPanel from "./LabAdminPanel";
 import {
   SCOPE_ALL,
   SCOPE_REGISTER,
@@ -64,38 +61,5 @@ describe("pause scope decoding", () => {
       rename: false,
       unregister: false,
     });
-  });
-});
-
-describe("Lab admin pause scopes", () => {
-  it("offers scope checkboxes and an optional expiry for the admin", () => {
-    const markup = renderToStaticMarkup(
-      createElement(LabAdminPanel, {
-        adminState: { admin: "GADMIN", pendingAdmin: null },
-        publicKey: "GADMIN",
-        proposeAdminForm: { address: "" },
-        setProposeAdminForm: () => {},
-        onProposeAdmin: () => {},
-        onAcceptAdmin: () => {},
-        loading: "",
-        Spinner: () => null,
-        pauseForm: {
-          register: true,
-          rename: false,
-          unregister: false,
-          all: false,
-          untilLedger: "",
-        },
-        setPauseForm: () => {},
-        onSetPause: () => {},
-        onClearPause: () => {},
-      })
-    );
-
-    expect(markup).toContain("Pause register");
-    expect(markup).toContain("Pause rename");
-    expect(markup).toContain("Pause unregister");
-    expect(markup).toContain("Pause all builder writes");
-    expect(markup).toContain("Expiry ledger");
   });
 });

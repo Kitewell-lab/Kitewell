@@ -9,6 +9,12 @@ export const HORIZON_FAILURE_CODE = "HORIZON_FAILURE";
 /** Result sentence stored for a cancelled Freighter prompt. */
 export const CANCELLED_RESULT = "cancelled";
 
+/** A submission whose outcome stayed unknown until its time bound passed. */
+export const SUBMIT_EXPIRED_CODE = "SUBMIT_EXPIRED";
+
+/** Result sentence stored when an unknown outcome expires. */
+export const EXPIRED_RESULT = "expired";
+
 /**
  * Build an Error tagged as a Freighter cancellation.
  * Toast can still show `message`; the failed list records `cancelled`.
@@ -38,6 +44,7 @@ export function horizonFailureError(resultSentence, cause) {
 export function submitFailureResult(error) {
   if (!error) return "Submit failed.";
   if (error.code === FREIGHTER_CANCELLED_CODE) return CANCELLED_RESULT;
+  if (error.code === SUBMIT_EXPIRED_CODE) return EXPIRED_RESULT;
   if (error.code === HORIZON_FAILURE_CODE && error.message) {
     const operationExplanation = error.transactionFailure?.operations?.find(
       (operation) => operation.explanation

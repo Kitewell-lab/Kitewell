@@ -43,6 +43,9 @@ describe("fetchAccountViaApi success", () => {
 
     await fetchAccountViaApi("GTEST");
 
-    expect(fetchMock).toHaveBeenCalledWith(`${API_BASE}/api/account/GTEST`);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_BASE}/api/account/GTEST`,
+      expect.objectContaining({ headers: expect.objectContaining({ traceparent: expect.any(String) }) })
+    );
   });
 });

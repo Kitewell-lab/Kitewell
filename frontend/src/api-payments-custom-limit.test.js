@@ -24,7 +24,8 @@ describe("fetchPaymentsViaApi custom limit", () => {
     await fetchPaymentsViaApi("GTEST", 7);
 
     expect(fetchMock).toHaveBeenCalledWith(
-      `${API_BASE}/api/payments/GTEST?limit=7`
+      `${API_BASE}/api/payments/GTEST?limit=7`,
+      expect.objectContaining({ headers: expect.objectContaining({ traceparent: expect.any(String) }) })
     );
   });
 });
