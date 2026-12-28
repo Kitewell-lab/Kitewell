@@ -114,6 +114,7 @@ function sourceAccountAuthEntry() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sorobanServerMock.simulateTransaction.mockReset();
 });
 
 describe("parseSimulationFees", () => {

@@ -96,6 +96,7 @@ function simOk(retval) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sorobanServerMock.simulateTransaction.mockReset();
   getNetworkDetailsMock.mockResolvedValue({
     network: "TESTNET",
     networkPassphrase: StellarSdk.Networks.TESTNET,
@@ -506,14 +507,14 @@ describe("registerBuilderWithFreighter", () => {
       sorobanServerMock.getTransaction.mockResolvedValue({ status: "NOT_FOUND" });
 
       const promise = registerBuilderWithFreighter(USER, CONTRACT_ID, "alice");
-      // 15 polls x 2s — flush the polling loop.
-      await vi.advanceTimersByTimeAsync(31_000);
+      // Wait until the transaction's 60s time bound passes.
+      await vi.advanceTimersByTimeAsync(61_000);
       await expect(promise).resolves.toEqual({
         hash: "pending123",
         returnValue: null,
         confirmed: false,
       });
-      expect(sorobanServerMock.getTransaction).toHaveBeenCalledTimes(15);
+      expect(sorobanServerMock.getTransaction.mock.calls.length).toBeGreaterThan(1);
     } finally {
       vi.useRealTimers();
     }

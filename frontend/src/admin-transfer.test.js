@@ -64,7 +64,8 @@ const TEST_CONTRACT_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCY
 
 beforeEach(() => {
   vi.clearAllMocks();
-  
+  mockSimulateTransaction.mockReset();
+
   mockGetAccount.mockResolvedValue(
     new StellarSdk.Account(TEST_ADMIN, "1000")
   );
@@ -316,6 +317,9 @@ describe("acceptAdminWithFreighter", () => {
     mockPrepareTransaction.mockImplementation((tx) => {
       expect(tx.operations).toHaveLength(1);
       expect(tx.operations[0].type).toBe("invokeHostFunction");
+      const invoke = tx.operations[0].func.value();
+      expect(invoke.functionName().toString()).toBe("accept_admin");
+      expect(StellarSdk.scValToNative(invoke.args()[0])).toBe(TEST_NEW_ADMIN);
       return Promise.resolve(tx);
     });
 

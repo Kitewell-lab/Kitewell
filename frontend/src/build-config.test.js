@@ -40,7 +40,7 @@ describe("bundle configuration", () => {
       "AccountOperationExport",
       "MultisigCosignPanel",
       "TransactionHashLookup",
-      "ComposePanel",
+      "OperationComposer",
     ]) {
       expect(app).toContain(`lazy(() => import("./${panel}"))`);
       expect(app).not.toMatch(new RegExp(`^import ${panel} from`, "m"));

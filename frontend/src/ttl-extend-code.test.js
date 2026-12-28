@@ -5,6 +5,7 @@ const { sorobanServerMock, signTransactionMock } = vi.hoisted(() => ({
     getAccount: vi.fn(),
     prepareTransaction: vi.fn(),
     sendTransaction: vi.fn(),
+    getTransaction: vi.fn(),
     getLatestLedger: vi.fn(),
     getLedgerEntries: vi.fn(),
   },
@@ -84,6 +85,7 @@ describe("extendCodeTTL", () => {
       status: "PENDING",
       hash: "abc123def456",
     });
+    sorobanServerMock.getTransaction.mockResolvedValue({ status: "SUCCESS" });
 
     // The wallet signs exactly the transaction it is given.
     signTransactionMock.mockImplementation(async (xdr) => ({ signedTxXdr: xdr }));
