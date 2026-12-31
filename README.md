@@ -371,3 +371,9 @@ one place.
 - Latest-ledger values come from the selected network's Horizon endpoint, refresh while the page
   is visible, and retain the last successful values with a warning when a refresh fails.
 - No Mainnet funds are ever used.
+
+The backend serves its [OpenAPI document](backend/src/openapi.json) at `/openapi.json`; it lists every route
+with its method, parameters and authentication. `npm run generate:api` regenerates the
+[route table](docs/api-routes.md) from it and `npm run generate:contract` regenerates the
+[contract interface](frontend/src/generated/kitewellContract.js) from the built contract. See
+[CONTRIBUTING.md](CONTRIBUTING.md#regenerating-interfaces).

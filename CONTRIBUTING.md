@@ -162,3 +162,20 @@ switches to Arabic, which also turns the page right-to-left.
 parameters differ. Messages are rendered as text, never as markup. So far
 the catalogue is used by the navigation tabs, the language selector and toast
 text that matches a catalogue entry; other screens are still English only.
+
+## Regenerating interfaces
+
+Two committed files are generated, and the `Generated interfaces` workflow
+fails when either no longer matches its source.
+
+- `npm run generate:contract` builds the `kitewell` contract and rewrites
+  `frontend/src/generated/kitewellContract.js` from the specification in the
+  Wasm: every function with its argument and result types, the error enum,
+  the user-defined types and the events. Run it after changing
+  `contracts/kitewell`. It needs the Stellar CLI and the Rust
+  `wasm32v1-none` target.
+- `npm run generate:api` rewrites `docs/api-routes.md` from
+  `backend/src/openapi.json`. When you add, rename or remove a backend route,
+  edit that document first; `backend/src/openapi-contract.test.js` fails
+  while the document and `backend/src/app.js` disagree. `docs/api.md` is
+  hand-written and is not touched by the generator.

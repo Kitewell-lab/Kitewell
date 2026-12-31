@@ -1,4 +1,5 @@
 import express from "express";
+import { readFileSync } from "node:fs";
 import cors from "cors";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { mapBalances } from "./mapBalances.js";
@@ -64,6 +65,11 @@ const ACCOUNT_BATCH_MAX = 20;
 function readValue(result) {
   return result?.value ?? null;
 }
+
+/** Machine-readable route description, served at `/openapi.json`. */
+const openApiDocument = JSON.parse(
+  readFileSync(new URL("./openapi.json", import.meta.url), "utf8"),
+);
 
 /**
  * Build the Kitewell Express app.
@@ -486,6 +492,10 @@ export function createApp({
       .status(500)
       .json(formatErrorResponse("AUTH_ERROR", "Authentication request failed."));
   }
+
+  // The OpenAPI document lists every route; openapi-contract.test.js fails
+  // when a route is added here without being added to it.
+  app.get("/openapi.json", (_req, res) => res.json(openApiDocument));
 
   let healthContract = null;
   app.get("/health", async (req, res) => {

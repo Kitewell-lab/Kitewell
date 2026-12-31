@@ -1,0 +1,2132 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Kitewell Backend API",
+    "version": "0.1.0",
+    "description": "Every HTTP route of the Kitewell backend with its method, path, parameters and authentication. Operations marked `x-kitewell-schema: full` carry response schemas that the backend tests validate against live responses. Operations marked `listed` are named here so that clients and tests can rely on the route table, and their bodies are described in docs/api.md until schemas are added."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8787",
+      "description": "Local development"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Service"
+    },
+    {
+      "name": "Registry"
+    },
+    {
+      "name": "Verification"
+    },
+    {
+      "name": "Webhooks"
+    },
+    {
+      "name": "Sponsorship"
+    },
+    {
+      "name": "Multisig"
+    },
+    {
+      "name": "Accounts"
+    },
+    {
+      "name": "Authentication"
+    },
+    {
+      "name": "Transactions"
+    },
+    {
+      "name": "Audit"
+    }
+  ],
+  "paths": {
+    "/openapi.json": {
+      "get": {
+        "operationId": "openapi",
+        "summary": "Download this document",
+        "tags": [
+          "Service"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "full",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenApi"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Read service liveness and shared-state health",
+        "tags": [
+          "Service"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "full",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Service is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contract-status": {
+      "get": {
+        "operationId": "contractStatus",
+        "summary": "Check whether the registry contract exists on the selected network",
+        "tags": [
+          "Registry"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/verification": {
+      "get": {
+        "operationId": "verification",
+        "summary": "Verify a builder address against its home domain",
+        "tags": [
+          "Verification"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "builderAddress",
+            "in": "query",
+            "required": true,
+            "description": "Stellar address to verify.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/verification/directory": {
+      "get": {
+        "operationId": "verificationDirectory",
+        "summary": "List home-domain verification results for registered builders",
+        "tags": [
+          "Verification"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/webhooks/subscriptions": {
+      "post": {
+        "operationId": "createWebhookSubscription",
+        "summary": "Create a webhook subscription",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listWebhookSubscriptions",
+        "summary": "List the caller's webhook subscriptions",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/webhooks/subscriptions/{id}": {
+      "get": {
+        "operationId": "getWebhookSubscription",
+        "summary": "Read one webhook subscription",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Subscription identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWebhookSubscription",
+        "summary": "Delete a webhook subscription",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Subscription identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/webhooks/subscriptions/{id}/rotate-secret": {
+      "post": {
+        "operationId": "rotateWebhookSecret",
+        "summary": "Rotate a subscription's signing secret",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Subscription identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/webhooks/subscriptions/{id}/pause": {
+      "post": {
+        "operationId": "pauseWebhookSubscription",
+        "summary": "Pause deliveries for a subscription",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Subscription identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/webhooks/subscriptions/{id}/resume": {
+      "post": {
+        "operationId": "resumeWebhookSubscription",
+        "summary": "Resume deliveries for a subscription",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Subscription identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/webhooks/deliveries": {
+      "get": {
+        "operationId": "listWebhookDeliveries",
+        "summary": "List the caller's webhook deliveries",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/webhooks/deliveries/{id}/replay": {
+      "post": {
+        "operationId": "replayWebhookDelivery",
+        "summary": "Replay one webhook delivery",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Delivery identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/webhooks/metrics": {
+      "get": {
+        "operationId": "webhookMetrics",
+        "summary": "Read delivery metrics for the caller's subscriptions",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/sponsor/readiness": {
+      "get": {
+        "operationId": "sponsorReadiness",
+        "summary": "Report whether the fee-bump sponsor can pay",
+        "tags": [
+          "Sponsorship"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/sponsor/challenge/{subject}": {
+      "get": {
+        "operationId": "sponsorChallenge",
+        "summary": "Issue a sponsor sign-in challenge for an account",
+        "tags": [
+          "Sponsorship"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "subject",
+            "in": "path",
+            "required": true,
+            "description": "Stellar public key that will sign the challenge.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/sponsor/session": {
+      "post": {
+        "operationId": "sponsorSession",
+        "summary": "Exchange a signed sponsor challenge for a sponsor session",
+        "tags": [
+          "Sponsorship"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/sponsor/fee-bump": {
+      "post": {
+        "operationId": "sponsorFeeBump",
+        "summary": "Wrap a signed transaction in a sponsored fee bump",
+        "tags": [
+          "Sponsorship"
+        ],
+        "x-kitewell-auth": "sponsor session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "sponsorSession": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/multisig/auth/challenge": {
+      "post": {
+        "operationId": "multisigChallenge",
+        "summary": "Issue a multisig inbox sign-in challenge",
+        "tags": [
+          "Multisig"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/multisig/auth/session": {
+      "post": {
+        "operationId": "multisigSession",
+        "summary": "Exchange a signed multisig challenge for an inbox session",
+        "tags": [
+          "Multisig"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/multisig/proposals": {
+      "get": {
+        "operationId": "listMultisigProposals",
+        "summary": "List proposals visible to the signed-in signer",
+        "tags": [
+          "Multisig"
+        ],
+        "x-kitewell-auth": "multisig inbox session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "multisigSession": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createMultisigProposal",
+        "summary": "Create a multisig proposal",
+        "tags": [
+          "Multisig"
+        ],
+        "x-kitewell-auth": "multisig inbox session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "multisigSession": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/multisig/proposals/{id}": {
+      "get": {
+        "operationId": "getMultisigProposal",
+        "summary": "Read one multisig proposal",
+        "tags": [
+          "Multisig"
+        ],
+        "x-kitewell-auth": "multisig inbox session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "multisigSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Proposal identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMultisigProposal",
+        "summary": "Withdraw a multisig proposal",
+        "tags": [
+          "Multisig"
+        ],
+        "x-kitewell-auth": "multisig inbox session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "multisigSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Proposal identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/multisig/proposals/{id}/signatures": {
+      "post": {
+        "operationId": "signMultisigProposal",
+        "summary": "Add a signature to a multisig proposal",
+        "tags": [
+          "Multisig"
+        ],
+        "x-kitewell-auth": "multisig inbox session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "multisigSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Proposal identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/multisig/proposals/{id}/submit": {
+      "post": {
+        "operationId": "submitMultisigProposal",
+        "summary": "Submit a fully signed multisig proposal",
+        "tags": [
+          "Multisig"
+        ],
+        "x-kitewell-auth": "multisig inbox session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "multisigSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Proposal identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/network": {
+      "get": {
+        "operationId": "network",
+        "summary": "Read the selected network's endpoints and registry contract",
+        "tags": [
+          "Service"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "full",
+        "security": [],
+        "parameters": [
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Network configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Network"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unsupported network",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/registry": {
+      "get": {
+        "operationId": "registry",
+        "summary": "Read the registry summary",
+        "tags": [
+          "Registry"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/registry/builders": {
+      "get": {
+        "operationId": "registryBuilders",
+        "summary": "Page through registered builders",
+        "tags": [
+          "Registry"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "description": "Zero-based index of the first builder.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/registry/builders/{address}": {
+      "get": {
+        "operationId": "registryBuilder",
+        "summary": "Read one registered builder",
+        "tags": [
+          "Registry"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Stellar public key.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/account/{address}": {
+      "get": {
+        "operationId": "account",
+        "summary": "Read a Stellar account and its balances",
+        "tags": [
+          "Accounts"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Stellar public key.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Invalid address or network",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/account/{address}/balance-history": {
+      "get": {
+        "operationId": "accountBalanceHistory",
+        "summary": "Read an account's balance history",
+        "tags": [
+          "Accounts"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Stellar public key.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/accounts": {
+      "get": {
+        "operationId": "accounts",
+        "summary": "Read several accounts in one request",
+        "tags": [
+          "Accounts"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/payments/{address}": {
+      "get": {
+        "operationId": "payments",
+        "summary": "Page backward through an account's payments",
+        "tags": [
+          "Accounts"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Stellar public key.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor of the previous page.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Invalid address, network, limit or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/registry/events": {
+      "get": {
+        "operationId": "registryEvents",
+        "summary": "Read indexed registry events",
+        "tags": [
+          "Registry"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/stream/account/{address}": {
+      "get": {
+        "operationId": "accountStream",
+        "summary": "Stream account updates as server-sent events",
+        "tags": [
+          "Accounts"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Stellar public key.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Server-sent event stream, or a JSON error; described in docs/api.md"
+          }
+        }
+      }
+    },
+    "/api/auth": {
+      "get": {
+        "operationId": "authChallenge",
+        "summary": "Issue a SEP-10 challenge transaction",
+        "tags": [
+          "Authentication"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "account",
+            "in": "query",
+            "required": true,
+            "description": "Stellar public key that will sign the challenge.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      },
+      "post": {
+        "operationId": "authToken",
+        "summary": "Exchange a signed SEP-10 challenge for a session token",
+        "tags": [
+          "Authentication"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/auth/revoke": {
+      "post": {
+        "operationId": "authRevoke",
+        "summary": "Revoke the presented session token",
+        "tags": [
+          "Authentication"
+        ],
+        "x-kitewell-auth": "SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/transactions": {
+      "post": {
+        "operationId": "submitTransaction",
+        "summary": "Submit a signed transaction idempotently",
+        "tags": [
+          "Transactions"
+        ],
+        "x-kitewell-auth": "optional SEP-10 session",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {},
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "description": "Client-chosen key that makes a retried submit return the first result.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/transactions/{hash}": {
+      "get": {
+        "operationId": "transactionStatus",
+        "summary": "Read the status of a transaction",
+        "tags": [
+          "Transactions"
+        ],
+        "x-kitewell-auth": "none",
+        "x-kitewell-schema": "listed",
+        "security": [],
+        "parameters": [
+          {
+            "name": "hash",
+            "in": "path",
+            "required": true,
+            "description": "Transaction hash, 64 hexadecimal characters.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Requested network. Takes precedence over the x-kitewell-network header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kitewell-network",
+            "in": "header",
+            "description": "Requested network when the network query parameter is omitted.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "Seconds to wait for a final status.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/registry/snapshot": {
+      "post": {
+        "operationId": "registrySnapshot",
+        "summary": "Record a registry snapshot for recovery",
+        "tags": [
+          "Audit"
+        ],
+        "x-kitewell-auth": "SEP-10 session of a configured audit operator",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/audit": {
+      "get": {
+        "operationId": "auditLog",
+        "summary": "Page through the audit log",
+        "tags": [
+          "Audit"
+        ],
+        "x-kitewell-auth": "SEP-10 session of a configured audit operator",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Sequence number to read after.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    },
+    "/api/audit/export": {
+      "get": {
+        "operationId": "auditExport",
+        "summary": "Export the audit log with its hash chain",
+        "tags": [
+          "Audit"
+        ],
+        "x-kitewell-auth": "SEP-10 session of a configured audit operator",
+        "x-kitewell-schema": "listed",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimited"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON body described in docs/api.md; no schema is recorded here yet"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Session token issued by POST /api/auth after a SEP-10 challenge."
+      },
+      "sponsorSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Session issued by POST /api/sponsor/session."
+      },
+      "multisigSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Session issued by POST /api/multisig/auth/session."
+      }
+    },
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "required": [
+          "ok",
+          "service",
+          "network",
+          "horizon",
+          "instanceId",
+          "degraded",
+          "sharedState"
+        ],
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "service": {
+            "const": "kitewell-backend"
+          },
+          "network": {
+            "type": "string"
+          },
+          "horizon": {
+            "type": "string"
+          },
+          "instanceId": {
+            "type": "string"
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "sharedState": {
+            "type": "object",
+            "required": [
+              "kind",
+              "healthy"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "healthy": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "contract": {
+            "type": "object",
+            "required": [
+              "contractId",
+              "status"
+            ],
+            "properties": {
+              "contractId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "Network": {
+        "type": "object",
+        "required": [
+          "network",
+          "horizonUrl",
+          "friendbotUrl",
+          "explorerBase",
+          "sorobanRpcUrl",
+          "passphrase",
+          "contract"
+        ],
+        "properties": {
+          "network": {
+            "type": "string"
+          },
+          "horizonUrl": {
+            "type": "string"
+          },
+          "friendbotUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "explorerBase": {
+            "type": "string"
+          },
+          "sorobanRpcUrl": {
+            "type": "string"
+          },
+          "passphrase": {
+            "type": "string"
+          },
+          "contract": {
+            "type": "object",
+            "description": "Registry contract on the selected network. Fields beyond these depend on what Soroban RPC returns for the instance.",
+            "required": [
+              "kitewell",
+              "status"
+            ],
+            "properties": {
+              "kitewell": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string"
+              },
+              "wasmHash": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "Error": {
+        "type": "object",
+        "description": "Error body. `error` is a sentence on most routes and an object with `code` and `message` on routes that return coded errors.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": true
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "RateLimited": {
+        "type": "object",
+        "required": [
+          "error",
+          "retryAfterMs"
+        ],
+        "properties": {
+          "error": {
+            "const": "Too many requests"
+          },
+          "retryAfterMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpenApi": {
+        "type": "object",
+        "required": [
+          "openapi",
+          "info",
+          "paths",
+          "components"
+        ],
+        "properties": {
+          "openapi": {
+            "type": "string"
+          },
+          "info": {
+            "type": "object"
+          },
+          "servers": {
+            "type": "array"
+          },
+          "tags": {
+            "type": "array"
+          },
+          "paths": {
+            "type": "object"
+          },
+          "components": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}
