@@ -1,0 +1,77 @@
+name: Local Stellar integration
+
+# Runs frontend/integration against a Quickstart ledger started in the job.
+# Not part of every pull request: nightly, on demand, and when the contracts
+# or the suite itself change.
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'contracts/**'
+      - 'rust-toolchain.toml'
+      - 'frontend/integration/**'
+      - 'frontend/vitest.integration.config.js'
+      - 'scripts/run-integration.sh'
+      - '.github/workflows/stellar-integration.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stellar-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-ledger:
+    name: Integration on a local ledger
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.13'
+          cache: 'npm'
+
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        run: echo "channel=$(sed -n 's/^channel = \"\([^\"]*\)\"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: wasm32v1-none
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: contracts
+
+      - name: Install Stellar CLI
+        uses: stellar/stellar-cli@91ab0ef30cfe5c01264433970f496d54fac70b7a # v30.1.0
+        with:
+          # Pinned by SHA, so name the release explicitly for the download.
+          version: 25.2.0
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run the integration suite
+        env:
+          KITEWELL_INTEGRATION_LOG: ${{ runner.temp }}/kitewell-quickstart.log
+        run: npm run test:integration
+
+      - name: Upload Quickstart log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kitewell-quickstart-log
+          path: ${{ runner.temp }}/kitewell-quickstart.log
+          if-no-files-found: ignore

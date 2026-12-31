@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.js",
     "bundle:report": "node scripts/bundle-report.mjs",
     "build:report": "vite build && node scripts/bundle-report.mjs",
     "test:coverage": "vitest run --coverage"

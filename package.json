@@ -19,6 +19,7 @@
     "test": "npm run test -w frontend",
     "build:contracts": "stellar contract build --manifest-path contracts/Cargo.toml --locked",
     "test:contracts": "cargo test --manifest-path contracts/Cargo.toml --workspace --locked",
+    "test:integration": "bash scripts/run-integration.sh",
     "bundle:report": "npm run bundle:report -w frontend",
     "build:report": "npm run build:report -w frontend",
     "coverage:baseline": "node scripts/coverage-ratchet.mjs baseline coverage/baseline.json frontend/coverage/coverage-summary.json backend/coverage/coverage-summary.json coverage/contracts.json"

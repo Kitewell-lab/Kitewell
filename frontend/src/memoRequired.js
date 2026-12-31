@@ -143,8 +143,15 @@ function readAccountMemoRequiredValue(account) {
     if (entry) return entry.value;
   }
 
-  const fallbackData =
-    typeof account.data === "function" ? account.data() : account.data;
+  // On a Horizon account response `data_attr` holds the entries and `data` is
+  // the SDK's link loader for a single entry: calling it without a key starts
+  // a request that fails with nobody awaiting it. Only call `data()` on
+  // shapes that have no `data_attr`.
+  const hasDataAttr = Boolean(dataAttr) && typeof dataAttr === "object";
+  let fallbackData = account.data;
+  if (typeof fallbackData === "function") {
+    fallbackData = hasDataAttr ? null : account.data();
+  }
   if (
     fallbackData &&
     typeof fallbackData === "object" &&

@@ -162,3 +162,17 @@ switches to Arabic, which also turns the page right-to-left.
 parameters differ. Messages are rendered as text, never as markup. So far
 the catalogue is used by the navigation tabs, the language selector and toast
 text that matches a catalogue entry; other screens are still English only.
+
+## Integration tests on a local ledger
+
+`npm run test:integration` runs `frontend/integration` against a local
+Stellar ledger. It needs a running Docker daemon, the Stellar CLI, Rust with
+the `wasm32v1-none` target, `curl`, and `npm ci`. The script starts a pinned
+Quickstart container on a free loopback port, waits for Horizon, Soroban RPC
+and Friendbot, builds the `kitewell` Wasm, runs the suite and removes the
+container; the container log is kept in `kitewell-quickstart.log`.
+
+The suite deploys its own contract and funds its own accounts, so tests do
+not depend on each other. It is separate from `npm test`, which never needs
+the container. CI runs it nightly, on demand, and on pull requests that
+change `contracts/` or the suite.

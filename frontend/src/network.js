@@ -132,8 +132,58 @@ export function getAvailableNetworks() {
   return customNetwork ? [...Object.values(NETWORKS), customNetwork] : Object.values(NETWORKS);
 }
 
+/**
+ * Local developer ledger used by the integration suite
+ * (`npm run test:integration`). It is not a selectable network: it is never
+ * listed by `getAvailableNetworks`, never read from storage, only exists
+ * after `configureLocalNetwork` ran, and that function refuses to run
+ * outside the test runner, so a production build cannot reach it.
+ */
+let localNetwork = null;
+
+function normalizeLoopbackUrl(value, field) {
+  let url;
+  try {
+    url = new URL(String(value || "").trim());
+  } catch {
+    throw new Error(`${field} must be a loopback HTTP URL.`);
+  }
+  if (url.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(url.hostname)) {
+    throw new Error(`${field} must be a loopback HTTP URL.`);
+  }
+  return url.toString().replace(/\/$/, "");
+}
+
+/**
+ * Register the local ledger as network id `LOCAL` for the integration suite.
+ *
+ * @param {{ horizonUrl: string, rpcUrl: string, friendbotUrl: string, passphrase: string }} endpoints
+ * @returns {object} The local network descriptor.
+ * @throws {Error} Outside the test runner, or for a URL that is not loopback HTTP.
+ */
+export function configureLocalNetwork({ horizonUrl, rpcUrl, friendbotUrl, passphrase } = {}) {
+  if (import.meta.env?.MODE !== "test") {
+    throw new Error("The local network is only available to the integration suite.");
+  }
+  const normalizedPassphrase = String(passphrase || "").trim();
+  if (!normalizedPassphrase) throw new Error("Network passphrase is required.");
+  localNetwork = Object.freeze({
+    id: "LOCAL",
+    label: "Local",
+    horizonUrl: normalizeLoopbackUrl(horizonUrl, "Horizon URL"),
+    rpcUrl: normalizeLoopbackUrl(rpcUrl, "RPC URL"),
+    passphrase: normalizedPassphrase,
+    explorerBase: null,
+    friendbotUrl: normalizeLoopbackUrl(friendbotUrl, "Friendbot URL"),
+  });
+  return localNetwork;
+}
+
 export function getNetworkById(id) {
-  return Object.hasOwn(NETWORKS, id) ? NETWORKS[id] : id === "CUSTOM" ? customNetwork : null;
+  if (Object.hasOwn(NETWORKS, id)) return NETWORKS[id];
+  if (id === "CUSTOM") return customNetwork;
+  if (id === "LOCAL") return localNetwork;
+  return null;
 }
 
 function readStoredNetworkId() {
