@@ -16,5 +16,13 @@
     "Unlicense",
     "WTFPL",
     "Zlib"
+  ],
+  "npmExceptions": [
+    {
+      "package": "@creit.tech/xbull-wallet-connect@0.4.0",
+      "license": "AGPL-3.0 (upstream repository); none declared in the published package",
+      "reason": "The published package declares no license, so the checker reports UNKNOWN. Its upstream repository (github.com/Creit-Tech/xbull-wallet-connect) is licensed AGPL-3.0, which is not a generally allowed license here. Accepted by the maintainer for this package and version only, as the xBull wallet adapter; any other version must be reviewed again.",
+      "reviewed": "2026-12-31"
+    }
   ]
 }

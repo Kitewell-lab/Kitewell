@@ -46,6 +46,10 @@ All wallet access goes through one signer adapter boundary (`frontend/src/wallet
   [`security/advisory-allowlist.json`](security/advisory-allowlist.json). Each
   entry must name the ecosystem, advisory, package, expiry date, and reason.
   Expired and unused entries fail CI; remove an entry when its fix lands.
+- npm license exceptions belong in `npmExceptions` in
+  [`security/license-policy.json`](security/license-policy.json). Each entry
+  must name one exact `name@version`, its license, the reason, and the review
+  date. Do not add a license to `npmAllowed` to admit a single package.
 - `scripts/check-pr-artifacts.sh` checks workflow download commands. Any new
   `curl`, `wget`, or `gh release download` command must verify a checksum in
   the same workflow step.

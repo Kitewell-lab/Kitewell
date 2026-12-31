@@ -13,6 +13,7 @@ on:
       - "contracts/deny.toml"
       - "security/**"
       - "scripts/check-advisories.mjs"
+      - "scripts/license-exceptions.mjs"
       - ".github/workflows/dependency-security.yml"
   schedule:
     - cron: "17 5 * * 1"
@@ -74,7 +75,12 @@ jobs:
         shell: bash
         run: |
           allowed="$(node -e 'process.stdout.write(require("./security/license-policy.json").npmAllowed.join(";"))')"
-          npm exec --yes --package=license-checker-rseidelsohn@4.4.2 -- license-checker-rseidelsohn --start . --excludePrivatePackages --onlyAllow "$allowed"
+          exceptions="$(node scripts/license-exceptions.mjs security/license-policy.json)"
+          args=(--start . --excludePrivatePackages --onlyAllow "$allowed")
+          if [ -n "$exceptions" ]; then
+            args+=(--excludePackages "$exceptions")
+          fi
+          npm exec --yes --package=license-checker-rseidelsohn@4.4.2 -- license-checker-rseidelsohn "${args[@]}"
 
       - name: Test advisory policy fixtures
-        run: node --test scripts/check-advisories.test.mjs
+        run: node --test scripts/check-advisories.test.mjs scripts/license-exceptions.test.mjs
