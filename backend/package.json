@@ -7,14 +7,12 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:coverage": "c8 --all --include 'src/**/*.js' --exclude 'src/**/*.test.js' --reporter=json-summary --reporter=lcov --report-dir=coverage node --test"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^16.0.1",
     "cors": "^2.8.5",
     "express": "^5.1.0"
-  },
-  "devDependencies": {
-    "ajv": "^8.17.1"
   }
 }

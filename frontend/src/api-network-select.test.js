@@ -23,7 +23,8 @@ describe("backend network selection", () => {
     await fetchAccountViaApi("GTEST", "FUTURENET");
 
     expect(fetchMock).toHaveBeenCalledWith(
-      `${API_BASE}/api/account/GTEST?network=FUTURENET`
+      `${API_BASE}/api/account/GTEST?network=FUTURENET`,
+      expect.objectContaining({ headers: expect.objectContaining({ traceparent: expect.any(String) }) })
     );
   });
 
@@ -48,6 +49,9 @@ describe("backend network selection", () => {
 
     await fetchAccountViaApi("GTEST");
 
-    expect(fetchMock).toHaveBeenCalledWith(`${API_BASE}/api/account/GTEST`);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_BASE}/api/account/GTEST`,
+      expect.objectContaining({ headers: expect.objectContaining({ traceparent: expect.any(String) }) })
+    );
   });
 });

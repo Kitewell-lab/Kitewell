@@ -1,43 +1,77 @@
-name: API and contract interfaces
+name: Generated interfaces
+
+# Fails when a committed generated file no longer matches its source:
+#   docs/api-routes.md                          <- backend/src/openapi.json
+#   frontend/src/generated/kitewellContract.js  <- the built kitewell Wasm
+# The route list itself is held against backend/src/app.js by the backend
+# tests in ci.yml.
 
 on:
-  pull_request:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - 'contracts/**'
+      - 'rust-toolchain.toml'
+      - 'backend/src/openapi.json'
+      - 'docs/api-routes.md'
+      - 'frontend/src/generated/**'
+      - 'scripts/generate-api-reference.mjs'
+      - 'scripts/generate-contract-client.mjs'
+      - 'package-lock.json'
+      - '.github/workflows/interfaces.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: interfaces-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   generated-interfaces:
+    name: Generated interfaces are up to date
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+          node-version: '22.13'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Check the generated API route table
+        run: node scripts/generate-api-reference.mjs --check
+
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        run: echo "channel=$(sed -n 's/^channel = \"\([^\"]*\)\"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           targets: wasm32v1-none
-      - uses: Swatinem/rust-cache@v2
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: contracts
-      - name: Install Stellar CLI 27.0.0
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v27.0.0 -R stellar/stellar-cli --pattern stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz --dir "$RUNNER_TEMP"
-          tar -xzf "$RUNNER_TEMP/stellar-cli-27.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP"
-          bin="$(find "$RUNNER_TEMP" -type f -name stellar -perm /111 -print -quit)"
-          test -n "$bin"
-          echo "$(dirname "$bin")" >> "$GITHUB_PATH"
-      - run: npm ci
-      - name: Check generated OpenAPI documentation and frontend types
-        run: node scripts/generate-api-reference.mjs --check
-      - name: Verify live backend responses against OpenAPI
-        run: npm test -w backend
-      - name: Build and verify the generated contract binding
-        run: |
-          stellar contract build --manifest-path contracts/kitewell/Cargo.toml --locked
-          node scripts/generate-contract-client.mjs --check
+
+      - name: Install Stellar CLI
+        uses: stellar/stellar-cli@28484880988199233a7e8e87c97cb12dac323cb3 # v25.2.0
+        with:
+          # Pinned by SHA, so name the release explicitly for the download.
+          version: 25.2.0
+
+      - name: Build the kitewell contract Wasm
+        run: stellar contract build --manifest-path contracts/Cargo.toml --package kitewell --locked
+
+      - name: Check the generated contract interface
+        run: node scripts/generate-contract-client.mjs --check

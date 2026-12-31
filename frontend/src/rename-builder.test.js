@@ -11,7 +11,7 @@ const mockGetTransaction = vi.fn();
 const mockGetAccount = vi.fn();
 const mockPrepareTransaction = vi.fn();
 
-vi.mock("@stellar/freighter-api", () => ({
+const freighterApi = {
   getNetwork: vi.fn().mockResolvedValue({
     network: "TESTNET",
     networkPassphrase: "Test SDF Network ; September 2015",
@@ -28,7 +28,9 @@ vi.mock("@stellar/freighter-api", () => ({
   signTransaction: vi.fn().mockImplementation((xdr) => ({
     signedTxXdr: xdr,
   })),
-}));
+};
+const { installWalletStub } = await import("./walletTestUtils");
+installWalletStub(freighterApi);
 
 vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
   const actual = await importOriginal();
@@ -71,6 +73,10 @@ describe("renameBuilderWithFreighter", () => {
       // Verify the transaction has invokeHostFunction operation
       expect(tx.operations).toHaveLength(1);
       expect(tx.operations[0].type).toBe("invokeHostFunction");
+      const invoke = tx.operations[0].func.value();
+      expect(invoke.functionName().toString()).toBe("rename");
+      expect(StellarSdk.scValToNative(invoke.args()[0])).toBe(TEST_PUBLIC_KEY);
+      expect(StellarSdk.scValToNative(invoke.args()[1])).toBe("new-name");
       
       // Return a prepared transaction
       return Promise.resolve(tx);
@@ -189,30 +195,40 @@ describe("renameBuilderWithFreighter", () => {
     ).rejects.toThrow(/Contract invoke failed on-chain/);
   });
 
-  it("returns unconfirmed when polling times out", async () => {
-    mockPrepareTransaction.mockImplementation((tx) => Promise.resolve(tx));
-    
-    mockSendTransaction.mockResolvedValue({
-      status: "PENDING",
-      hash: "rename-hash-timeout",
-    });
+  it("returns unconfirmed when the transaction time bound passes", async () => {
+    vi.useFakeTimers();
+    try {
+      mockPrepareTransaction.mockImplementation((tx) => Promise.resolve(tx));
 
-    // Always return NOT_FOUND to simulate timeout
-    mockGetTransaction.mockResolvedValue({ status: "NOT_FOUND" });
+      mockSendTransaction.mockResolvedValue({
+        status: "PENDING",
+        hash: "rename-hash-timeout",
+      });
 
-    const result = await renameBuilderWithFreighter(
-      TEST_PUBLIC_KEY,
-      TEST_CONTRACT_ID,
-      "timeout-name"
-    );
+      // Always return NOT_FOUND until the rename transaction's 60s bound.
+      mockGetTransaction.mockResolvedValue({ status: "NOT_FOUND" });
 
-    expect(result.hash).toBe("rename-hash-timeout");
-    expect(result.confirmed).toBe(false);
-  }, 35000); // 35 second timeout
+      const promise = renameBuilderWithFreighter(
+        TEST_PUBLIC_KEY,
+        TEST_CONTRACT_ID,
+        "timeout-name"
+      );
+      await vi.advanceTimersByTimeAsync(61_000);
+      const result = await promise;
+
+      expect(result.hash).toBe("rename-hash-timeout");
+      expect(result.confirmed).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 10000);
 
   it("trims whitespace from the name", async () => {
     mockPrepareTransaction.mockImplementation((tx) => {
       // The trimmed name should be used
+      const invoke = tx.operations[0].func.value();
+      expect(invoke.functionName().toString()).toBe("rename");
+      expect(StellarSdk.scValToNative(invoke.args()[1])).toBe("trimmed-name");
       return Promise.resolve(tx);
     });
     
