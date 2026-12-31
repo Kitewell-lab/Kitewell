@@ -1,4 +1,7 @@
-import { useState, useCallback, useEffect, useRef, useMemo, lazy, Suspense } from "react";
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from "react";
+import { createWalletStore, WalletStoreProvider } from "./walletStore.jsx";
+import Spinner from "./Spinner.jsx";
+import { formatCreatedAt } from "./formatCreatedAt.js";
 import { persistentStore } from "./persistentStore.js";
 import { PanelBoundary, PanelSkeleton } from "./ErrorBoundary.jsx";
 import CapabilityStatusChip from "./CapabilityStatusChip.jsx";
@@ -153,7 +156,6 @@ import { getCurrentTraceId } from "./tracing";
 import { TransactionSources } from "./TransactionSources";
 import { SponsorRefusalNotice } from "./SponsorRefusalNotice";
 import { OfferFillSummary } from "./OfferFillSummary";
-import { TradeSettlement } from "./TradeSettlement";
 import { formatHistoryFee } from "./historyFee";
 import {
   buildMuxedAddress,
@@ -400,6 +402,11 @@ const ContractInvokePanel = lazy(() => import("./ContractInvokePanel"));
 const AnchorTransferPanel = lazy(() => import("./AnchorTransferPanel"));
 const CommitRevealPanel = lazy(() => import("./CommitRevealPanel"));
 const AccountOperationExport = lazy(() => import("./AccountOperationExport"));
+// Feature views read wallet and network state from the shared store (#784).
+const FeesView = lazy(() => import("./features/fees/View.jsx"));
+const MuxedView = lazy(() => import("./features/muxed/View.jsx"));
+const PendingView = lazy(() => import("./features/pending/View.jsx"));
+const TradesView = lazy(() => import("./features/trades/View.jsx"));
 function readHideZeroAssetsPreference() {
   return readNetworkSetting("hideZeroAssets") ?? false;
 }
@@ -412,7 +419,6 @@ function readHideLookalikeRowsPreference() {
   }
 }
 
-const FEE_PERCENTILES = [{ key: "mode", label: "Mode" }, { key: "p10", label: "10th percentile" }, { key: "p99", label: "99th percentile" }];
 const PATH_MODE_FIELDS = {
   strictSend: {
     amountLabel: "Amount to send",
@@ -1235,6 +1241,14 @@ export default function App() {
   }
   const memoField = MEMO_FIELDS[sendForm.memoType];
   const activeNetwork = getActiveNetwork();
+  // Feature views subscribe to this store instead of taking wallet state through props.
+  // App still owns the state; it is published before the browser paints each commit.
+  const [walletStore] = useState(() =>
+    createWalletStore({ publicKey, networkId, balances, accountDetails, loading })
+  );
+  useLayoutEffect(() => {
+    walletStore.publish({ publicKey, networkId, balances, accountDetails, loading });
+  }, [walletStore, publicKey, networkId, balances, accountDetails, loading]);
   const memoCheckNetworkKey = `${activeNetwork.id}|${activeNetwork.horizonUrl}`;
   const sendMemoCheck = useMemoRequiredCheck({
     destination: sendForm.destination,
@@ -6576,6 +6590,7 @@ export default function App() {
     : null;
 
   return (
+    <WalletStoreProvider store={walletStore}>
     <div className="app">
       <div className="aurora" aria-hidden="true" />
 
@@ -10099,291 +10114,33 @@ export default function App() {
           )}
 
           {activeTab === "Muxed" && (
-            <div className="section">
-              <h2>Muxed accounts</h2>
-              <p className="muted">
-                An M… address combines a G… base account with an unsigned 64-bit
-                id. A payment to the M… address still credits the base account.
-              </p>
-
-              {muxedError && (
-                <div className="info-box info-box--warning" role="alert">
-                  <span className="eyebrow">Muxed address</span>
-                  <p className="muted">{muxedError}</p>
-                </div>
-              )}
-
-              <form className="form" onSubmit={handleBuildMuxed}>
-                <div className="subhead">Build an M address</div>
-                <label className="label" htmlFor="muxed-base-address">
-                  Base account (G…)
-                </label>
-                <input
-                  id="muxed-base-address"
-                  className="input"
-                  type="text"
-                  placeholder="G…"
-                  value={muxedBuildForm.gAddress}
-                  onChange={(e) =>
-                    setMuxedBuildForm({
-                      ...muxedBuildForm,
-                      gAddress: e.target.value,
-                    })
-                  }
-                />
-                <label className="label" htmlFor="muxed-id">
-                  Id (unsigned 64-bit)
-                </label>
-                <input
-                  id="muxed-id"
-                  className="input"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  placeholder="0"
-                  value={muxedBuildForm.id}
-                  onChange={(e) =>
-                    setMuxedBuildForm({
-                      ...muxedBuildForm,
-                      id: e.target.value,
-                    })
-                  }
-                />
-                <button className="btn btn--secondary" type="submit">
-                  Build M address
-                </button>
-              </form>
-
-              {muxedBuildResult && (
-                <div className="info-box">
-                  <span className="eyebrow">Muxed address</span>
-                  <code>{muxedBuildResult}</code>
-                </div>
-              )}
-
-              <form className="form" onSubmit={handleSplitMuxed}>
-                <div className="subhead">Split an M address</div>
-                <label className="label" htmlFor="muxed-address">
-                  Muxed address (M…)
-                </label>
-                <input
-                  id="muxed-address"
-                  className="input"
-                  type="text"
-                  placeholder="M…"
-                  value={muxedSplitForm.mAddress}
-                  onChange={(e) =>
-                    setMuxedSplitForm({ mAddress: e.target.value })
-                  }
-                />
-                <button className="btn btn--secondary" type="submit">
-                  Split M address
-                </button>
-              </form>
-
-              {muxedSplitResult && (
-                <div className="info-box">
-                  <span className="eyebrow">Base account and id</span>
-                  <div className="metadata-grid">
-                    <div>
-                      <span className="metadata-label">Base account</span>
-                      <span className="metadata-value">
-                        {muxedSplitResult.gAddress}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="metadata-label">Id</span>
-                      <span className="metadata-value">
-                        {muxedSplitResult.id}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="muted" style={{ marginTop: 6 }}>
-                    Payments to this M address arrive at the base account above.
-                  </p>
-                </div>
-              )}
-            </div>
+            <MuxedView
+              error={muxedError}
+              buildForm={muxedBuildForm}
+              onBuildFormChange={setMuxedBuildForm}
+              buildResult={muxedBuildResult}
+              onBuild={handleBuildMuxed}
+              splitForm={muxedSplitForm}
+              onSplitFormChange={setMuxedSplitForm}
+              splitResult={muxedSplitResult}
+              onSplit={handleSplitMuxed}
+            />
           )}
 
           {activeTab === "Fees" && (
-            <div className="section">
-              <div className="section__row">
-                <h2>Network fee</h2>
-                <button
-                  className="btn btn--secondary"
-                  type="button"
-                  onClick={loadFeeStats}
-                  disabled={loading === "feestats"}
-                >
-                  {loading === "feestats" ? (
-                    <>
-                      <Spinner /> Loading…
-                    </>
-                  ) : (
-                    "Refresh stats"
-                  )}
-                </button>
-              </div>
-              <p className="muted">
-                Horizon reports the fees charged in the last ledger. Pick one of its
-                percentiles or type your own; the next payment, trustline, or path
-                payment uses that fee per operation.
-              </p>
-
-              <div className="info-box">
-                <span className="eyebrow">Current fee</span>
-                <code>
-                  {feeSetting
-                    ? `${feeSetting.stroops} stroops per operation`
-                    : "SDK default (100 stroops per operation)"}
-                </code>
-                {feeSetting && (
-                  <p className="muted" style={{ marginTop: 6 }}>
-                    Source:{" "}
-                    {feeSetting.source === "custom"
-                      ? "custom"
-                      : `Horizon ${feeSetting.source}`}
-                  </p>
-                )}
-              </div>
-
-              {feeStatsError && (
-                <div className="info-box info-box--warning" role="alert">
-                  <span className="eyebrow">Fee stats</span>
-                  <p className="muted">{feeStatsError}</p>
-                </div>
-              )}
-
-              {feeStats && (
-                <div className="info-box">
-                  <span className="eyebrow">
-                    Last ledger
-                    {feeStats.lastLedger ? ` · ${feeStats.lastLedger}` : ""}
-                  </span>
-                  <div className="metadata-grid">
-                    {FEE_PERCENTILES.map(({ key, label }) => (
-                      <div key={key}>
-                        <span className="metadata-label">{label}</span>
-                        <span className="metadata-value">
-                          {feeStats[key]} stroops
-                        </span>
-                        <button
-                          className="btn btn--secondary"
-                          type="button"
-                          onClick={() => applyFeePreset(key)}
-                        >
-                          Use {label}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <form className="form" onSubmit={handleCustomFee}>
-                <label className="label" htmlFor="custom-fee">
-                  Custom fee (stroops per operation)
-                </label>
-                <input
-                  id="custom-fee"
-                  className="input"
-                  type="number"
-                  min="1"
-                  step="1"
-                  placeholder="e.g. 500"
-                  value={customFee}
-                  onChange={(e) => setCustomFee(e.target.value)}
-                />
-                <button className="btn btn--secondary" type="submit">
-                  Use custom fee
-                </button>
-              </form>
-
-              <form className="form" onSubmit={handleSaveSorobanFeeControls}>
-                <h3 className="subhead">Soroban resource margins and ceiling</h3>
-                <p className="muted">
-                  Contract calls use the fee above, with an optional contract-call
-                  override, safety margins, and a total fee ceiling. Resource fees
-                  come from simulation and include the margin.
-                </p>
-                <label className="label" htmlFor="contract-fee-override">
-                  Contract-call inclusion fee override (stroops)
-                </label>
-                <input
-                  id="contract-fee-override"
-                  className="input"
-                  type="number"
-                  min="1"
-                  step="1"
-                  placeholder="Use the network fee"
-                  value={sorobanFeeControls.contractFee ?? ""}
-                  onChange={(e) =>
-                    setSorobanFeeControls({
-                      ...sorobanFeeControls,
-                      contractFee: e.target.value,
-                    })
-                  }
-                />
-                <label className="label" htmlFor="instruction-margin">
-                  Instruction safety margin (%)
-                </label>
-                <input
-                  id="instruction-margin"
-                  className="input"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={sorobanFeeControls.instructionMarginPercent}
-                  onChange={(e) =>
-                    setSorobanFeeControls({
-                      ...sorobanFeeControls,
-                      instructionMarginPercent: e.target.value,
-                    })
-                  }
-                />
-                <label className="label" htmlFor="resource-margin">
-                  Resource fee safety margin (%)
-                </label>
-                <input
-                  id="resource-margin"
-                  className="input"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={sorobanFeeControls.resourceMarginPercent}
-                  onChange={(e) =>
-                    setSorobanFeeControls({
-                      ...sorobanFeeControls,
-                      resourceMarginPercent: e.target.value,
-                    })
-                  }
-                />
-                <label className="label" htmlFor="fee-ceiling">
-                  Total fee ceiling (stroops)
-                </label>
-                <input
-                  id="fee-ceiling"
-                  className="input"
-                  type="number"
-                  min="1"
-                  step="1"
-                  placeholder="No ceiling"
-                  value={sorobanFeeControls.maxFee ?? ""}
-                  onChange={(e) =>
-                    setSorobanFeeControls({
-                      ...sorobanFeeControls,
-                      maxFee: e.target.value,
-                    })
-                  }
-                />
-                <button className="btn btn--secondary" type="submit">
-                  Save Soroban fee controls
-                </button>
-              </form>
-            </div>
+            <FeesView
+              feeSetting={feeSetting}
+              feeStats={feeStats}
+              feeStatsError={feeStatsError}
+              onRefresh={loadFeeStats}
+              onApplyPreset={applyFeePreset}
+              customFee={customFee}
+              onCustomFeeChange={setCustomFee}
+              onCustomFeeSubmit={handleCustomFee}
+              sorobanFeeControls={sorobanFeeControls}
+              onSorobanFeeControlsChange={setSorobanFeeControls}
+              onSaveSorobanFeeControls={handleSaveSorobanFeeControls}
+            />
           )}
 
           {activeTab === "Offers" && (
@@ -13142,38 +12899,11 @@ export default function App() {
           )}
 
           {activeTab === "Pending" && (
-            <div className="section">
-              <div className="section__row">
-                <h2>Pending transactions</h2>
-                <button
-                  className="btn btn--secondary"
-                  type="button"
-                  onClick={refreshPending}
-                  disabled={!publicKey}
-                >
-                  Refresh
-                </button>
-              </div>
-              {!publicKey ? (
-                <p className="muted">Connect Freighter to read the pending transaction queue.</p>
-              ) : pendingError ? (
-                <div className="info-box info-box--warning" role="alert">
-                  <span className="eyebrow">Pending queue</span>
-                  <p className="muted">{pendingError}</p>
-                </div>
-              ) : pendingTransactions.length ? (
-                <ul className="balance-list">
-                  {pendingTransactions.map((tx) => (
-                    <li key={tx.hash} className="balance-row">
-                      <code>{tx.hash}</code>
-                      <span className="muted">Fee {tx.fee || "—"} · {tx.status}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted">No pending transactions.</p>
-              )}
-            </div>
+            <PendingView
+              pendingError={pendingError}
+              pendingTransactions={pendingTransactions}
+              onRefresh={refreshPending}
+            />
           )}
 
           {activeTab === "Web auth" && (
@@ -13622,136 +13352,17 @@ export default function App() {
           )}
 
           {activeTab === "Trades" && (
-            <div className="section">
-              <div className="section__row">
-                <h2>Trade history</h2>
-                <button
-                  className="btn btn--secondary"
-                  type="button"
-                  onClick={handleTrades}
-                  disabled={loading === "trades" || requireWallet}
-                >
-                  {loading === "trades" ? (
-                    <>
-                      <Spinner /> Loading…
-                    </>
-                  ) : (
-                    "Refresh"
-                  )}
-                </button>
-              </div>
-              <p className="muted">
-                Trades that filled offers on the decentralized exchange. This list is
-                separate from payment history.
-              </p>
-              <label className="label">
-                <input
-                  type="checkbox"
-                  checked={hideLookalikeRows}
-                  onChange={(event) =>
-                    toggleHideLookalikeRows(event.target.checked)
-                  }
-                />{" "}
-                Hide marked look-alike rows
-              </label>
-              {displayedTrades.length > 0 ? (
-                <div className="tx-list">
-                  {displayedTrades.map((trade) => {
-                    const isSeller = trade.base_account === publicKey;
-                    const soldAsset = isSeller
-                      ? trade.base_asset_code || "XLM"
-                      : trade.counter_asset_code || "XLM";
-                    const boughtAsset = isSeller
-                      ? trade.counter_asset_code || "XLM"
-                      : trade.base_asset_code || "XLM";
-                    const soldAmount = isSeller ? trade.base_amount : trade.counter_amount;
-                    const boughtAmount = isSeller ? trade.counter_amount : trade.base_amount;
-                    const price = trade.price?.n && trade.price?.d
-                      ? (parseFloat(trade.price.n) / parseFloat(trade.price.d)).toFixed(7)
-                      : "—";
-                    const tradeTime = formatCreatedAt(trade.ledger_close_time);
-                    const flag = classifyTradeRow(trade);
-                    const counterparty = counterpartyAddress(trade, publicKey);
-
-                    return (
-                      <div
-                        key={trade.id}
-                        className={`tx-item${flag.marked ? " tx-item--lookalike" : ""}`}
-                      >
-                        <div className="tx-item__direction">Trade</div>
-                        <div className="tx-item__amount">
-                          Sold {parseFloat(soldAmount).toLocaleString()} {soldAsset}
-                        </div>
-                        <div className="tx-item__amount">
-                          Bought {parseFloat(boughtAmount).toLocaleString()} {boughtAsset}
-                        </div>
-                        <div className="tx-item__addr muted">
-                          Price: {price}
-                        </div>
-                        {counterparty && (
-                          <div className="tx-item__addr muted">
-                            Counterparty:{" "}
-                            <AddressDisplay address={counterparty} />
-                          </div>
-                        )}
-                        {flag.marked && (
-                          <div
-                            className="lookalike-marker"
-                            role="note"
-                            aria-label={flag.accessibleLabel}
-                          >
-                            <strong>Look-alike destination</strong>{" "}
-                            <span>
-                              This address resembles{" "}
-                              {flag.matches[0]?.label ||
-                                flag.matches[0]?.address ||
-                                "a known contact"}{" "}
-                              but is not the same account. The amount is very
-                              small.
-                            </span>
-                          </div>
-                        )}
-                        <TradeSettlement trade={trade} network={activeNetwork} />
-                        {tradeTime && (
-                          <time
-                            className="tx-item__time"
-                            dateTime={trade.ledger_close_time}
-                          >
-                            {tradeTime}
-                          </time>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                !loading && (
-                  <p className="muted">
-                    {trades.length > 0 && hideLookalikeRows
-                      ? "Look-alike trades are hidden by the setting."
-                      : "No trades yet."}
-                  </p>
-                )
-              )}
-              {tradesNextCursor && (
-                <div className="section__row">
-                  <button
-                    className="btn btn--secondary"
-                    type="button"
-                    onClick={handleLoadMoreTrades}
-                    disabled={loading === "trades-more"}
-                  >
-                    {loading === "trades-more" ? (
-                      <>
-                        <Spinner /> Loading…
-                      </>
-                    ) : (
-                      "Load more"
-                    )}
-                  </button>
-                </div>
-              )}
-            </div>
+            <TradesView
+              trades={trades}
+              displayedTrades={displayedTrades}
+              hideLookalikeRows={hideLookalikeRows}
+              onToggleHideLookalikeRows={toggleHideLookalikeRows}
+              classifyTradeRow={classifyTradeRow}
+              tradesNextCursor={tradesNextCursor}
+              onRefresh={handleTrades}
+              onLoadMore={handleLoadMoreTrades}
+              network={activeNetwork}
+            />
           )}
           </fieldset>
             </Suspense>
@@ -13770,6 +13381,7 @@ export default function App() {
         </a>
       </footer>
     </div>
+    </WalletStoreProvider>
   );
 }
 
@@ -13884,13 +13496,6 @@ function streamStatusLabel(state) {
   return "Payments stream not running.";
 }
 
-function formatCreatedAt(value) {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleString();
-}
-
 function KitewellMark() {
   return (
     <svg className="mark" width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden>
@@ -13900,23 +13505,6 @@ function KitewellMark() {
         <path d="M18 3v4M18 29v4M3 18h4M29 18h4" />
         <path d="M7.8 7.8l2.8 2.8M25.4 25.4l2.8 2.8M7.8 28.2l2.8-2.8M25.4 10.6l2.8-2.8" />
       </g>
-    </svg>
-  );
-}
-
-function Spinner({ size = 16 }) {
-  return (
-    <svg
-      className="spinner"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      aria-hidden
-    >
-      <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
     </svg>
   );
 }
