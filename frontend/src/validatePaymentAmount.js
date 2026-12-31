@@ -1,4 +1,3 @@
-import { AppError } from "./i18n/core.js";
 /**
  * Validate a payment amount string before it reaches Freighter/Horizon.
  *
@@ -23,20 +22,20 @@ export function validatePaymentAmount(value, label = "Amount") {
   const text = String(value ?? "").trim();
 
   if (!text) {
-    throw new AppError("LABEL_IS_REQUIRED", { label: String(label) });
+    throw new Error(`${label} is required.`);
   }
 
   if (!/^\d+(\.\d+)?$/.test(text)) {
-    throw new AppError("LABEL_MUST_BE_A_POSITIVE_NUMBER_E_G_10_OR_0", { label: String(label) });
+    throw new Error(`${label} must be a positive number, e.g. 10 or 0.5.`);
   }
 
   const [, fraction = ""] = text.split(".");
   if (fraction.length > 7) {
-    throw new AppError("LABEL_SUPPORTS_AT_MOST_7_DECIMAL_PLACES", { label: String(label) });
+    throw new Error(`${label} supports at most 7 decimal places.`);
   }
 
   if (!/[1-9]/.test(text)) {
-    throw new AppError("LABEL_MUST_BE_GREATER_THAN_ZERO", { label: String(label) });
+    throw new Error(`${label} must be greater than zero.`);
   }
 
   return text;

@@ -1,4 +1,3 @@
-import { AppError } from "./i18n/core.js";
 import { StrKey } from "@stellar/stellar-sdk";
 
 const MAX_MUXED_ID = (1n << 64n) - 1n;
@@ -48,12 +47,12 @@ export function buildMuxedAddress(gAddress, id) {
     throw new TypeError("Base address must be a string.");
   }
   if (!StrKey.isValidEd25519PublicKey(gAddress)) {
-    throw new AppError("BASE_ADDRESS_MUST_BE_A_VALID_STELLAR_PUBLIC_KEY_G");
+    throw new Error("Base address must be a valid Stellar public key (G…).");
   }
 
   const bigId = coerceMuxedId(id);
   if (bigId > MAX_MUXED_ID) {
-    throw new AppError("ID_MUST_BE_IN_THE_RANGE_0_2_64_1");
+    throw new Error("id must be in the range [0, 2^64 - 1].");
   }
 
   const raw = new Uint8Array(40);
@@ -75,7 +74,7 @@ export function splitMuxedAddress(muxedAddress) {
     throw new TypeError("Muxed address must be a string.");
   }
   if (!StrKey.isValidMed25519PublicKey(muxedAddress)) {
-    throw new AppError("MUXED_ADDRESS_MUST_BE_A_VALID_M_ADDRESS");
+    throw new Error("Muxed address must be a valid M… address.");
   }
 
   const raw = StrKey.decodeMed25519PublicKey(muxedAddress);

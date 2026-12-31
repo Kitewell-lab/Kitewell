@@ -3,6 +3,16 @@ dist
 dist-ssr
 *.local
 target
+frontend/coverage
+backend/coverage
+coverage/*
+!coverage/baseline.json
+
+# Local environment files (created from .env.example by the bootstrap script)
+.env
+backend/.env
+frontend/.env
+backend/sponsor.sqlite*
 
 # Editor directories and files
 .vscode/*
@@ -15,9 +25,17 @@ target
 *.sln
 *.sw?
 
+# Backend persistence (file driver)
+backend/data/
+data/
+
 # Logs
 logs
 *.log
+
+# Backend persistence (file driver)
+backend/data/
+data/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

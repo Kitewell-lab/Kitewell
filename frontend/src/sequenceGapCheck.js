@@ -1,4 +1,3 @@
-import { AppError } from "./i18n/core.js";
 /**
  * Account sequence staleness check.
  *
@@ -48,27 +47,27 @@ import { AppError } from "./i18n/core.js";
  */
 export function checkSequenceGap(cachedSequence, currentSequence) {
   if (cachedSequence === undefined || cachedSequence === null || cachedSequence === "") {
-    throw new AppError("CACHED_SEQUENCE_IS_REQUIRED");
+    throw new Error("Cached sequence is required.");
   }
   if (currentSequence === undefined || currentSequence === null || currentSequence === "") {
-    throw new AppError("CURRENT_SEQUENCE_IS_REQUIRED");
+    throw new Error("Current sequence is required.");
   }
 
   const cachedStr = String(cachedSequence).trim();
   const currentStr = String(currentSequence).trim();
 
   if (!/^\d+$/.test(cachedStr)) {
-    throw new AppError("CACHED_SEQUENCE_MUST_BE_A_NON_NEGATIVE_INTEGER");
+    throw new Error("Cached sequence must be a non-negative integer.");
   }
   if (!/^\d+$/.test(currentStr)) {
-    throw new AppError("CURRENT_SEQUENCE_MUST_BE_A_NON_NEGATIVE_INTEGER");
+    throw new Error("Current sequence must be a non-negative integer.");
   }
 
   const cached = BigInt(cachedStr);
   const current = BigInt(currentStr);
 
   if (cached < 0n || current < 0n) {
-    throw new AppError("SEQUENCE_NUMBERS_MUST_BE_NON_NEGATIVE");
+    throw new Error("Sequence numbers must be non-negative.");
   }
 
   const stale = cached < current;

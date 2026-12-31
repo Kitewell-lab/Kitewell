@@ -1,4 +1,3 @@
-import { AppError } from "./i18n/core.js";
 import { buildAsset } from "./stellar";
 import { getActiveNetwork } from "./network";
 
@@ -69,17 +68,23 @@ function mapPathRecord(record) {
   };
 }
 
-async function requestPaths(path, params, horizonUrl) {
+async function requestPaths(path, params, horizonUrl, signal) {
   const query = new URLSearchParams(params).toString();
   const base = horizonUrl || getActiveNetwork().horizonUrl;
-  const response = await fetch(`${base}${path}?${query}`);
+  const response = await fetch(`${base}${path}?${query}`, { signal });
 
   if (!response.ok) {
-    throw new AppError("HORIZON_PATH_LOOKUP_FAILED_HTTP_STATUS", { status: String(response.status) });
+    throw new Error(`Horizon path lookup failed (HTTP ${response.status}).`);
   }
 
+  const fetchedAt = Date.now();
+  const latestLedger = response.headers?.get?.("x-horizon-ledger") ?? null;
   const body = await response.json();
-  return (body?._embedded?.records || []).map(mapPathRecord);
+  return (body?._embedded?.records || []).map((record) => ({
+    ...mapPathRecord(record),
+    fetchedAt,
+    ledger: latestLedger,
+  }));
 }
 
 /**
@@ -95,6 +100,7 @@ export async function fetchStrictSendPaths({
   destination,
   amount,
   horizonUrl,
+  signal,
 } = {}) {
   const source = buildAsset(sendAsset);
   const target = buildAsset(destAsset);
@@ -107,7 +113,8 @@ export async function fetchStrictSendPaths({
       source_amount: String(amount),
       destination: destination,
     },
-    horizonUrl
+    horizonUrl,
+    signal
   );
 }
 
@@ -121,6 +128,7 @@ export async function fetchStrictReceivePaths({
   destination,
   amount,
   horizonUrl,
+  signal,
 } = {}) {
   const source = buildAsset(sendAsset);
   const target = buildAsset(destAsset);
@@ -133,7 +141,8 @@ export async function fetchStrictReceivePaths({
       destination_amount: String(amount),
       destination: destination,
     },
-    horizonUrl
+    horizonUrl,
+    signal
   );
 }
 
@@ -156,6 +165,7 @@ export async function fetchPathQuote({
   destination,
   amount,
   horizonUrl,
+  signal,
 } = {}) {
   if (mode === "strictReceive") {
     return fetchStrictReceivePaths({
@@ -164,6 +174,7 @@ export async function fetchPathQuote({
       destination,
       amount,
       horizonUrl,
+      signal,
     });
   }
   if (mode === "strictSend") {
@@ -173,7 +184,8 @@ export async function fetchPathQuote({
       destination,
       amount,
       horizonUrl,
+      signal,
     });
   }
-  throw new AppError("UNSUPPORTED_PATH_PAYMENT_MODE_MODE", { mode: String(mode) });
+  throw new Error(`Unsupported path payment mode: ${mode}`);
 }

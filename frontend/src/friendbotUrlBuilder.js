@@ -1,4 +1,3 @@
-import { AppError } from "./i18n/core.js";
 /**
  * Friendbot URL builder.
  *
@@ -57,19 +56,19 @@ function resolveFriendbotBase(network) {
     network === undefined ||
     (typeof network === "string" && !network.trim())
   ) {
-    throw new AppError("NETWORK_IS_REQUIRED");
+    throw new Error("Network is required.");
   }
 
   if (typeof network === "string") {
     const id = normalizeNetworkId(network);
 
     if (NETWORKS_WITHOUT_FRIENDBOT.includes(id)) {
-      throw new AppError("FRIENDBOT_IS_NOT_AVAILABLE_ON_VALUE1", { value1: String(NETWORK_LABELS[id]) });
+      throw new Error(`Friendbot is not available on ${NETWORK_LABELS[id]}.`);
     }
 
     const base = FRIENDBOT_URLS[id];
     if (!base) {
-      throw new AppError("UNKNOWN_NETWORK_ID", { id: String(id) });
+      throw new Error(`Unknown network: ${id}.`);
     }
 
     return base;
@@ -83,13 +82,13 @@ function resolveFriendbotBase(network) {
       const id =
         typeof network.id === "string" ? normalizeNetworkId(network.id) : "";
       const label = network.label || NETWORK_LABELS[id] || id || "this network";
-      throw new AppError("FRIENDBOT_IS_NOT_AVAILABLE_ON_LABEL", { label: String(label) });
+      throw new Error(`Friendbot is not available on ${label}.`);
     }
 
     return base.replace(/\/+$/, "");
   }
 
-  throw new AppError("NETWORK_MUST_BE_A_NETWORK_ID_OR_DESCRIPTOR");
+  throw new Error("Network must be a network id or descriptor.");
 }
 
 /**
@@ -101,17 +100,17 @@ function resolveFriendbotBase(network) {
  */
 function normalizeAddress(address) {
   if (typeof address !== "string") {
-    throw new AppError("A_STELLAR_ADDRESS_IS_REQUIRED");
+    throw new Error("A Stellar address is required.");
   }
 
   const value = address.trim();
 
   if (!value) {
-    throw new AppError("A_STELLAR_ADDRESS_IS_REQUIRED");
+    throw new Error("A Stellar address is required.");
   }
 
   if (!STELLAR_ADDRESS.test(value)) {
-    throw new AppError("INVALID_STELLAR_ADDRESS_EXPECTED_A_G_PUBLIC_KEY");
+    throw new Error("Invalid Stellar address. Expected a G... public key.");
   }
 
   return value;

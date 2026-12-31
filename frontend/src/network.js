@@ -1,6 +1,5 @@
-import { AppError } from "./i18n/core.js";
+import { NETWORKS } from "./networkPresets.js";
 import { persistentStore } from "./persistentStore.js";
-import * as StellarSdk from "@stellar/stellar-sdk";
 import { fetchHorizonRoot } from "./api";
 
 /**
@@ -9,26 +8,7 @@ import { fetchHorizonRoot } from "./api";
  * Every Horizon URL, network passphrase, explorer base and Friendbot URL lives
  * here so switching networks never requires touching transaction code.
  */
-export const NETWORKS = {
-  TESTNET: {
-    id: "TESTNET",
-    label: "Testnet",
-    horizonUrl: "https://horizon-testnet.stellar.org",
-    rpcUrl: "https://soroban-testnet.stellar.org",
-    passphrase: StellarSdk.Networks.TESTNET,
-    explorerBase: "https://stellar.expert/explorer/testnet",
-    friendbotUrl: "https://friendbot.stellar.org",
-  },
-  FUTURENET: {
-    id: "FUTURENET",
-    label: "Futurenet",
-    horizonUrl: "https://horizon-futurenet.stellar.org",
-    rpcUrl: "https://rpc-futurenet.stellar.org",
-    passphrase: StellarSdk.Networks.FUTURENET,
-    explorerBase: "https://stellar.expert/explorer/futurenet",
-    friendbotUrl: null,
-  },
-};
+export { NETWORKS };
 
 export const RPC_HEALTH_TIMEOUT_MS = 3000;
 
@@ -120,10 +100,10 @@ function normalizeHttpsUrl(value, field) {
   try {
     url = new URL(String(value || "").trim());
   } catch {
-    throw new AppError("FIELD_MUST_BE_A_VALID_HTTPS_URL", { field: String(field) });
+    throw new Error(`${field} must be a valid HTTPS URL.`);
   }
   if (url.protocol !== "https:") {
-    throw new AppError("FIELD_MUST_USE_HTTPS", { field: String(field) });
+    throw new Error(`${field} must use HTTPS.`);
   }
   return url.toString().replace(/\/$/, "");
 }
@@ -188,7 +168,7 @@ export function isSupportedNetwork(id) {
 /** Switch the active network and persist the preference (best-effort). */
 export function setActiveNetwork(id) {
   if (!isSupportedNetwork(id)) {
-    throw new AppError("UNSUPPORTED_NETWORK_ID", { id: String(id) });
+    throw new Error(`Unsupported network: ${id}`);
   }
 
   activeNetworkId = id;
@@ -201,8 +181,8 @@ export function setActiveNetwork(id) {
 function buildCustomNetwork({ name, horizonUrl, rpcUrl, passphrase }) {
   const label = String(name || "").trim();
   const normalizedPassphrase = String(passphrase || "").trim();
-  if (!label) throw new AppError("CUSTOM_NETWORK_NAME_IS_REQUIRED");
-  if (!normalizedPassphrase) throw new AppError("NETWORK_PASSPHRASE_IS_REQUIRED");
+  if (!label) throw new Error("Custom network name is required.");
+  if (!normalizedPassphrase) throw new Error("Network passphrase is required.");
 
   return {
     id: "CUSTOM",

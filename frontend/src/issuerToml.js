@@ -1,4 +1,3 @@
-import { AppError } from "./i18n/core.js";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { getActiveNetwork } from "./network";
 
@@ -173,7 +172,7 @@ function readKey(text, start, lineNumber) {
  */
 export function parseStellarToml(text) {
   if (typeof text !== "string") {
-    throw new AppError("THERE_IS_NO_STELLAR_TOML_BODY_TO_READ");
+    throw new Error("There is no stellar.toml body to read.");
   }
 
   const parsed = { values: {}, tables: {}, arrays: {} };
@@ -287,26 +286,26 @@ export function currencyRows(parsed) {
  */
 export function normaliseIssuerDomain(domain) {
   if (typeof domain !== "string" || !domain.trim()) {
-    throw new AppError("ENTER_THE_ISSUER_S_HOME_DOMAIN");
+    throw new Error("Enter the issuer's home domain.");
   }
   const trimmed = domain.trim();
   if (/\s/.test(trimmed)) {
-    throw new AppError("A_HOME_DOMAIN_CANNOT_CONTAIN_SPACES");
+    throw new Error("A home domain cannot contain spaces.");
   }
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
-    throw new AppError("A_HOME_DOMAIN_IS_A_HOSTNAME_NOT_A_URL_WITH_A");
+    throw new Error("A home domain is a hostname, not a URL with a scheme.");
   }
   if (/[/?#]/.test(trimmed)) {
-    throw new AppError("A_HOME_DOMAIN_CANNOT_CARRY_A_PATH_QUERY_OR_FRAGMENT");
+    throw new Error("A home domain cannot carry a path, query or fragment.");
   }
   if (trimmed.includes("@")) {
-    throw new AppError("A_HOME_DOMAIN_CANNOT_EMBED_CREDENTIALS");
+    throw new Error("A home domain cannot embed credentials.");
   }
   if (trimmed.includes(":")) {
-    throw new AppError("A_HOME_DOMAIN_CANNOT_NAME_A_PORT");
+    throw new Error("A home domain cannot name a port.");
   }
   if (!/^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(trimmed)) {
-    throw new AppError("A_HOME_DOMAIN_MUST_BE_A_HOSTNAME_WITH_AT_LEAST_ONE");
+    throw new Error("A home domain must be a hostname with at least one dot.");
   }
   return trimmed;
 }
@@ -335,7 +334,7 @@ export async function resolveIssuerHomeDomain({
   loadAccount = (accountId) => readServer().loadAccount(accountId),
 } = {}) {
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(issuerAccount)) {
-    throw new AppError("ENTER_A_VALID_ISSUER_ACCOUNT_G");
+    throw new Error("Enter a valid issuer account (G…).");
   }
   const account = await loadAccount(issuerAccount);
   const homeDomain = account?.home_domain;
@@ -356,15 +355,15 @@ export async function resolveIssuerHomeDomain({
 export async function fetchIssuerToml({ domain, fetchFn = globalThis.fetch } = {}) {
   const url = stellarTomlUrl(domain);
   if (typeof fetchFn !== "function") {
-    throw new AppError("THIS_SESSION_CANNOT_MAKE_REQUESTS_SO_NO_STELLAR_TOML_CAN_BE");
+    throw new Error("This session cannot make requests, so no stellar.toml can be read.");
   }
 
   const response = await fetchFn(url, { method: "GET", headers: { Accept: "text/plain" } });
   if (!response.ok) {
-    throw new AppError("NO_STELLAR_TOML_WAS_PUBLISHED_FOR_THIS_DOMAIN_STATUS", { status: String(response.status) });
+    throw new Error(`No stellar.toml was published for this domain (${response.status}).`);
   }
   if (typeof response.url === "string" && !response.url.toLowerCase().startsWith("https://")) {
-    throw new AppError("THE_STELLAR_TOML_REDIRECT_LEFT_HTTPS_SO_IT_WAS_NOT_READ");
+    throw new Error("The stellar.toml redirect left HTTPS, so it was not read.");
   }
   return { url, text: await response.text() };
 }
@@ -401,7 +400,7 @@ export async function loadIssuerCurrencyList({
 } = {}) {
   const entered = typeof accountOrDomain === "string" ? accountOrDomain.trim() : "";
   if (!entered) {
-    throw new AppError("ENTER_AN_ISSUER_ACCOUNT_OR_A_HOME_DOMAIN");
+    throw new Error("Enter an issuer account or a home domain.");
   }
 
   let kind = "domain";
@@ -412,7 +411,7 @@ export async function loadIssuerCurrencyList({
     account = entered;
     const resolved = await resolveIssuerHomeDomain({ issuerAccount: entered, loadAccount });
     if (!resolved.homeDomain) {
-      throw new AppError("THE_ISSUER_ACCOUNT_ENTERED_PUBLISHES_NO_HOME_DOMAIN_SO_IT_HAS", { entered: String(entered) });
+      throw new Error(`The issuer account ${entered} publishes no home_domain, so it has no stellar.toml.`);
     }
     homeDomain = resolved.homeDomain;
   } else {

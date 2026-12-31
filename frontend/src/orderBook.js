@@ -1,4 +1,3 @@
-import { AppError } from "./i18n/core.js";
 /**
  * Read a Horizon order book for one selling/buying pair without placing an
  * offer.
@@ -22,7 +21,7 @@ function assetKey(asset) {
   const code = String(asset.code ?? "").trim().toUpperCase();
   const issuer = String(asset.issuer ?? "").trim();
   if (!code || !issuer) {
-    throw new AppError("A_CREDIT_ASSET_NEEDS_A_CODE_AND_AN_ISSUER");
+    throw new Error("A credit asset needs a code and an issuer.");
   }
   return `${code}:${issuer}`;
 }
@@ -45,7 +44,9 @@ export function assertTradablePair(selling, buying) {
   const buyingKey = assetKey(buying);
 
   if (sellingKey === buyingKey) {
-    throw new AppError("CHOOSE_TWO_DIFFERENT_ASSETS_AN_ORDER_BOOK_NEEDS_A_DISTINCT_SELLING");
+    throw new Error(
+      "Choose two different assets: an order book needs a distinct selling and a buying asset."
+    );
   }
 
   return { selling: sellingKey, buying: buyingKey };
@@ -109,7 +110,7 @@ export function offerPriceFromRow(row) {
 
   const price = String(row.price ?? "").trim();
   if (!/^\d+(\.\d+)?$/.test(price) || !/[1-9]/.test(price)) {
-    throw new AppError("THAT_ORDER_BOOK_ROW_HAS_NO_USABLE_PRICE");
+    throw new Error("That order book row has no usable price.");
   }
 
   return price;
@@ -136,7 +137,7 @@ export function offerPriceFractionFromRow(row) {
     numerator <= 0 ||
     denominator <= 0
   ) {
-    throw new AppError("THAT_ORDER_BOOK_ROW_HAS_NO_USABLE_PRICE_FRACTION");
+    throw new Error("That order book row has no usable price fraction.");
   }
 
   return { numerator: String(numerator), denominator: String(denominator) };

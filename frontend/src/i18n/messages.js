@@ -1,4 +1,13 @@
-import { translatedMessages } from "./translatedMessages.js";
+/**
+ * Message catalogues. Every entry is `key: [English, Arabic]`; English is the
+ * source text. `{name}` marks a named parameter that `message()` fills in as
+ * plain text. Keys are `group.name`; error codes live in the `errors` group.
+ *
+ * To add a message, add one entry here with both texts. To add a locale, add
+ * its text to every entry, list it in `LOCALE_IDS` below and describe it in
+ * `LOCALES` in core.js; i18n.test.js fails while any entry lacks a text.
+ */
+export const LOCALE_IDS = ["en", "ar"];
 
 const navigation = {
   wallet: ["Wallet", "المحفظة"],
@@ -161,9 +170,9 @@ const errors = {
 const groups = { navigation, shell, errors, history, activity };
 const messages = Object.entries(groups).flatMap(([group, entries]) =>
   Object.entries(entries).map(([name, variants]) => [`${group}.${name}`, variants]),
-).concat(Object.entries(translatedMessages));
+);
 export const catalogues = Object.fromEntries(
-  ["en", "ar"].map((locale, index) => [
+  LOCALE_IDS.map((locale, index) => [
     locale,
     Object.fromEntries(messages.map(([key, variants]) => [key, variants[index]])),
   ]),

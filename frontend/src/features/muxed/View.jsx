@@ -1,112 +1,120 @@
-import { LocalizedMessage } from "../../i18n/LocalizedMessage.jsx";
+/** Build an M… address from a base account and id, or split one back into both. */
 export default function MuxedView({
-  handleBuildMuxed,
-  handleSplitMuxed,
-  muxedBuildForm,
-  muxedBuildResult,
-  muxedError,
-  muxedSplitForm,
-  muxedSplitResult,
-  setMuxedBuildForm,
-  setMuxedSplitForm,
+  error,
+  buildForm,
+  onBuildFormChange,
+  buildResult,
+  onBuild,
+  splitForm,
+  onSplitFormChange,
+  splitResult,
+  onSplit,
 }) {
   return (
-    <>
-      <div className="section">
-        <h2><LocalizedMessage id="ui.muxedAccounts" /></h2>
-        <p className="muted"><LocalizedMessage id="ui.anMAddressCombinesAGBaseAccountWithAnUnsigned" /></p>
+    <div className="section">
+      <h2>Muxed accounts</h2>
+      <p className="muted">
+        An M… address combines a G… base account with an unsigned 64-bit
+        id. A payment to the M… address still credits the base account.
+      </p>
 
-        {muxedError && (
-          <div className="info-box info-box--warning" role="alert">
-            <span className="eyebrow"><LocalizedMessage id="ui.muxedAddress" /></span>
-            <p className="muted">{muxedError}</p>
-          </div>
-        )}
+      {error && (
+        <div className="info-box info-box--warning" role="alert">
+          <span className="eyebrow">Muxed address</span>
+          <p className="muted">{error}</p>
+        </div>
+      )}
 
-        <form className="form" onSubmit={handleBuildMuxed}>
-          <div className="subhead"><LocalizedMessage id="ui.buildAnMAddress" /></div>
-          <label className="label" htmlFor="muxed-base-address"><LocalizedMessage id="ui.baseAccountG" /></label>
-          <input
-            id="muxed-base-address"
-            className="input"
-            type="text"
-            placeholder="G…"
-            value={muxedBuildForm.gAddress}
-            onChange={(e) =>
-              setMuxedBuildForm({
-                ...muxedBuildForm,
-                gAddress: e.target.value,
-              })
-            }
-          />
-          <label className="label" htmlFor="muxed-id"><LocalizedMessage id="ui.idUnsigned64Bit" /></label>
-          <input
-            id="muxed-id"
-            className="input"
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            placeholder="0"
-            value={muxedBuildForm.id}
-            onChange={(e) =>
-              setMuxedBuildForm({
-                ...muxedBuildForm,
-                id: e.target.value,
-              })
-            }
-          />
-          <button className="btn btn--secondary" type="submit"><LocalizedMessage id="ui.buildMAddress" /></button>
-        </form>
+      <form className="form" onSubmit={onBuild}>
+        <div className="subhead">Build an M address</div>
+        <label className="label" htmlFor="muxed-base-address">
+          Base account (G…)
+        </label>
+        <input
+          id="muxed-base-address"
+          className="input"
+          type="text"
+          placeholder="G…"
+          value={buildForm.gAddress}
+          onChange={(e) =>
+            onBuildFormChange({
+              ...buildForm,
+              gAddress: e.target.value,
+            })
+          }
+        />
+        <label className="label" htmlFor="muxed-id">
+          Id (unsigned 64-bit)
+        </label>
+        <input
+          id="muxed-id"
+          className="input"
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          placeholder="0"
+          value={buildForm.id}
+          onChange={(e) =>
+            onBuildFormChange({
+              ...buildForm,
+              id: e.target.value,
+            })
+          }
+        />
+        <button className="btn btn--secondary" type="submit">
+          Build M address
+        </button>
+      </form>
 
-        {muxedBuildResult && (
-          <div className="info-box">
-            <span className="eyebrow"><LocalizedMessage id="ui.muxedAddress" /></span>
-            <code>{muxedBuildResult}</code>
-          </div>
-        )}
+      {buildResult && (
+        <div className="info-box">
+          <span className="eyebrow">Muxed address</span>
+          <code>{buildResult}</code>
+        </div>
+      )}
 
-        <form className="form" onSubmit={handleSplitMuxed}>
-          <div className="subhead"><LocalizedMessage id="ui.splitAnMAddress" /></div>
-          <label className="label" htmlFor="muxed-address"><LocalizedMessage id="ui.muxedAddressM" /></label>
-          <input
-            id="muxed-address"
-            className="input"
-            type="text"
-            placeholder="M…"
-            value={muxedSplitForm.mAddress}
-            onChange={(e) =>
-              setMuxedSplitForm({
-                mAddress: e.target.value,
-              })
-            }
-          />
-          <button className="btn btn--secondary" type="submit"><LocalizedMessage id="ui.splitMAddress" /></button>
-        </form>
+      <form className="form" onSubmit={onSplit}>
+        <div className="subhead">Split an M address</div>
+        <label className="label" htmlFor="muxed-address">
+          Muxed address (M…)
+        </label>
+        <input
+          id="muxed-address"
+          className="input"
+          type="text"
+          placeholder="M…"
+          value={splitForm.mAddress}
+          onChange={(e) =>
+            onSplitFormChange({ mAddress: e.target.value })
+          }
+        />
+        <button className="btn btn--secondary" type="submit">
+          Split M address
+        </button>
+      </form>
 
-        {muxedSplitResult && (
-          <div className="info-box">
-            <span className="eyebrow"><LocalizedMessage id="ui.baseAccountAndId" /></span>
-            <div className="metadata-grid">
-              <div>
-                <span className="metadata-label"><LocalizedMessage id="ui.baseAccount" /></span>
-                <span className="metadata-value">
-                  {muxedSplitResult.gAddress}
-                </span>
-              </div>
-              <div>
-                <span className="metadata-label"><LocalizedMessage id="ui.id" /></span>
-                <span className="metadata-value">{muxedSplitResult.id}</span>
-              </div>
+      {splitResult && (
+        <div className="info-box">
+          <span className="eyebrow">Base account and id</span>
+          <div className="metadata-grid">
+            <div>
+              <span className="metadata-label">Base account</span>
+              <span className="metadata-value">
+                {splitResult.gAddress}
+              </span>
             </div>
-            <p
-              className="muted"
-              style={{
-                marginTop: 6,
-              }}
-            ><LocalizedMessage id="ui.paymentsToThisMAddressArriveAtTheBaseAccountAbove" /></p>
+            <div>
+              <span className="metadata-label">Id</span>
+              <span className="metadata-value">
+                {splitResult.id}
+              </span>
+            </div>
           </div>
-        )}
-      </div>
-    </>
+          <p className="muted" style={{ marginTop: 6 }}>
+            Payments to this M address arrive at the base account above.
+          </p>
+        </div>
+      )}
+    </div>
   );
 }

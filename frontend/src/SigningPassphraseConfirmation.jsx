@@ -1,20 +1,26 @@
-import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
-import { useLocale } from "./i18n/localeContext.js";
 export default function SigningPassphraseConfirmation({
   network,
   onConfirm,
   onCancel,
+  walletName = "Freighter",
+  confirmLabel = `Confirm passphrase & open ${walletName}`,
+  cancelLabel = "Cancel",
 }) {
-  const { t: localizedText } = useLocale();
   return (
-    <div className="info-box info-box--warning" role="dialog" aria-label={localizedText("ui.confirmNetworkPassphrase")}>
-      <span className="eyebrow"><LocalizedMessage id="ui.confirmSigningNetwork" /></span>
-      <p><LocalizedMessage id="ui.freighterWillBindThisSignatureTo" />{" "}<strong>{network.label}</strong>
-        {" "}<LocalizedMessage id="ui.usingTheFullNetworkPassphrase" /></p>
+    <div className="info-box info-box--warning" role="dialog" aria-label="Confirm network passphrase">
+      <span className="eyebrow">Confirm signing network</span>
+      <p>
+        {walletName} will bind this signature to <strong>{network.label}</strong>
+        {" "}using the full network passphrase:
+      </p>
       <code style={{ wordBreak: "break-word" }}>{network.passphrase}</code>
       <div className="section__row" style={{ marginTop: 12 }}>
-        <button className="btn btn--primary btn--sm" type="button" onClick={onConfirm}><LocalizedMessage id="ui.confirmPassphraseOpenFreighter" /></button>
-        <button className="btn btn--secondary btn--sm" type="button" onClick={onCancel}><LocalizedMessage id="ui.cancel" /></button>
+        <button className="btn btn--primary btn--sm" type="button" onClick={onConfirm}>
+          {confirmLabel}
+        </button>
+        <button className="btn btn--secondary btn--sm" type="button" onClick={onCancel}>
+          {cancelLabel}
+        </button>
       </div>
     </div>
   );

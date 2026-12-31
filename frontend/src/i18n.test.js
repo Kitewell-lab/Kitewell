@@ -1,101 +1,253 @@
 // @vitest-environment jsdom
-import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import TabBar from "./TabBar.jsx";
+import { LanguageSwitch } from "./i18n/LanguageSwitch.jsx";
 import { LocaleProvider } from "./i18n/LocaleProvider.jsx";
+import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { useLocale } from "./i18n/localeContext.js";
-import { describe, expect, it } from "vitest";
-import { inspectMessageSources } from "./i18n/sourceUsage.js";
-import { TABS, tabSlug } from "./tabRouting.js";
-import { catalogues } from "./i18n/messages.js";
+import { LOCALE_IDS, catalogues } from "./i18n/messages.js";
 import {
-  AppError, applyLocale, displayMessage, formatAmount, localizedCount, message, messageRef,
+  AppError, LOCALES, LOCALE_KEY, applyLocale, displayMessage, formatAmount, hasMessage,
+  localizedCount, message, messageRef, normalizeLocale,
 } from "./i18n/core.js";
 
-// Tickers, labels for external products, and punctuation-only formats remain identical.
-const localeInvariant = new Set([
-  "ui.codeISSUERCODEISSUER", "ui.codeValue2", "ui.explanation", "ui.freighter",
-  "ui.github", "ui.horizon", "ui.key", "ui.lastledger", "ui.percentage",
-  "ui.sequence", "ui.transactionexplanation", "ui.usdc", "ui.value1",
-  "ui.value1CallerValue3", "ui.value1Value2Value3", "ui.xlm",
-]);
+const parameters = (text) => [...text.matchAll(/\{([a-zA-Z]\w*)\}/g)].map((match) => match[1]).sort();
 
-describe("Kitewell message catalogues", () => {
-  it("only uses known keys and rejects raw toast and error messages", () => {
-    const root = resolve("src");
-    const keys = new Set(Object.keys(catalogues.en));
-    const pluralCategories = ["zero", "one", "two", "few", "many", "other"];
-    const dynamicKeys = new Set([
-      ...TABS.map((tab) => `navigation.${tabSlug(tab)}`),
-      ...pluralCategories.map((category) => `shell.relativeLedger_${category}`),
-    ]);
-    expect(inspectMessageSources(root, keys, dynamicKeys)).toEqual({ problems: [], unused: [] });
+describe("message catalogues", () => {
+  it("describe the same locales in the catalogue and the locale table", () => {
+    expect(Object.keys(catalogues)).toEqual(LOCALE_IDS);
+    expect(Object.keys(LOCALES).sort()).toEqual([...LOCALE_IDS].sort());
+    expect(LOCALES.en.dir).toBe("ltr");
+    expect(LOCALES.ar.dir).toBe("rtl");
   });
 
-  it("has a translation and the same named parameters in each locale", () => {
-    expect(Object.keys(catalogues.ar).sort()).toEqual(Object.keys(catalogues.en).sort());
-    for (const [key, source] of Object.entries(catalogues.en)) {
-      if (!localeInvariant.has(key)) expect(catalogues.ar[key], key).not.toBe(source);
-      expect(catalogues.ar[key].trim(), key).not.toBe("");
-      const parameters = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
-      const english = key.endsWith("_one") || key.endsWith("_two") ? [] : parameters(source);
-      expect(parameters(catalogues.ar[key]), key).toEqual(english);
+  it("have a text with the same named parameters for every key in every locale", () => {
+    const keys = Object.keys(catalogues.en).sort();
+    expect(keys.length).toBeGreaterThan(100);
+    for (const locale of LOCALE_IDS) {
+      expect(Object.keys(catalogues[locale]).sort(), locale).toEqual(keys);
+      for (const key of keys) {
+        const text = catalogues[locale][key];
+        expect(typeof text, `${locale} ${key}`).toBe("string");
+        expect(text.trim(), `${locale} ${key}`).not.toBe("");
+        // A plural form that spells the number out may leave {count} unused.
+        const spelledOut = /_(zero|one|two)$/.test(key);
+        if (!spelledOut) expect(parameters(text), `${locale} ${key}`).toEqual(parameters(catalogues.en[key]));
+      }
     }
   });
 
-  it("formats the active text, plurals and high-precision decimals", () => {
+  it("translate every entry", () => {
+    for (const [key, source] of Object.entries(catalogues.en)) {
+      expect(catalogues.ar[key], key).not.toBe(source);
+    }
+  });
+
+  it("contain no markup", () => {
+    for (const locale of LOCALE_IDS) {
+      for (const [key, text] of Object.entries(catalogues[locale])) {
+        expect(text, `${locale} ${key}`).not.toMatch(/<\/?[a-zA-Z][^>]*>|javascript:|&#|&[a-z]+;/i);
+      }
+    }
+  });
+
+  it("have a plural form for every category of every locale", () => {
+    for (const locale of LOCALE_IDS) {
+      for (const category of new Intl.PluralRules(locale).resolvedOptions().pluralCategories) {
+        expect(hasMessage(`shell.relativeLedger_${category}`), `${locale} ${category}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe("message lookup", () => {
+  it("defaults to English for unknown or missing locales", () => {
+    for (const value of [undefined, null, "", "fr", "en-GB", "xx-AR", {}]) expect(normalizeLocale(value)).toBe("en");
+    for (const value of ["ar", "AR", "ar-SA"]) expect(normalizeLocale(value)).toBe("ar");
+    expect(message("fr", "shell.language")).toBe("Language");
+  });
+
+  it("fills named parameters, plurals and exact decimals", () => {
     expect(message("en", "shell.labNetwork", { network: "Testnet" })).toBe("Stellar Testnet lab");
     expect(message("ar", "shell.labNetwork", { network: "Testnet" })).toBe("مختبر ستيلر Testnet");
     expect(localizedCount("ar", "shell.relativeLedger", 2)).toBe("دفتران");
+    expect(localizedCount("en", "shell.relativeLedger", 1)).toBe("1 ledger");
     expect(localizedCount("en", "shell.relativeLedger", 7)).toBe("7 ledgers");
-    expect(formatAmount("-2000000000000000000000.0000001", "en"))
-      .toBe("-2,000,000,000,000,000,000,000.0000001");
-    expect(formatAmount("0.0000000", "ar")).toMatch(/0[.,]0000000/);
+    expect(formatAmount("-2000000000000000000000.0000001", "en")).toBe("-2,000,000,000,000,000,000,000.0000001");
+    expect(formatAmount("0.0000000", "ar")).toMatch(/^0[.,٫]0000000$/);
+    expect(formatAmount("not a number", "ar")).toBe("not a number");
   });
 
-  it("uses a code instead of error text and leaves external text unmodified", () => {
+  it("rejects unknown keys, including inherited property names", () => {
+    for (const key of ["shell.nope", "constructor", "__proto__", "toString", "", null, undefined, 7]) {
+      expect(hasMessage(key), String(key)).toBe(false);
+      expect(() => message("en", key), String(key)).toThrow("Unknown message key");
+    }
+  });
+
+  it("inserts parameter values as inert text", () => {
+    const markup = '<img src=x onerror="alert(1)">';
+    expect(message("en", "shell.labNetwork", { network: markup })).toBe(`Stellar ${markup} lab`);
+    // A value that looks like a parameter is not expanded again.
+    expect(message("en", "history.to", { address: "{cursor}", cursor: "SECRET" })).toBe("To {cursor}");
+    // Missing, inherited and non-object parameters resolve to nothing.
+    expect(message("en", "history.to")).toBe("To ");
+    expect(message("en", "history.to", null)).toBe("To ");
+    expect(message("en", "history.to", "address")).toBe("To ");
+    expect(message("en", "history.to", Object.create({ address: "inherited" }))).toBe("To ");
+    expect(message("en", "history.to", { address: 5n })).toBe("To 5");
+  });
+});
+
+describe("coded errors", () => {
+  it("carry a code, keep the English text and resolve in the active locale", () => {
     const error = new AppError("PAYMENT_PREFLIGHT_REJECTED", { reason: " (tx_failed)" });
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe("AppError");
+    expect(error.code).toBe("PAYMENT_PREFLIGHT_REJECTED");
     expect(error.message).toBe("Horizon rejected this payment (tx_failed).");
+    expect(displayMessage("en", error)).toBe(error.message);
     expect(displayMessage("ar", error)).toBe("رفض Horizon هذه الدفعة (tx_failed).");
+    expect(() => new AppError("NOT_A_CODE")).toThrow("Unknown message key");
+  });
+
+  it("have a message in every locale for every code", () => {
+    const codes = Object.keys(catalogues.en).filter((key) => key.startsWith("errors."));
+    expect(codes.length).toBeGreaterThan(30);
+    for (const key of codes) {
+      expect(key).toMatch(/^errors\.[A-Z][A-Z0-9_]*$/);
+      for (const locale of LOCALE_IDS) expect(catalogues[locale][key].trim()).not.toBe("");
+    }
+  });
+
+  it("show catalogue text in the active locale and leave other text untouched", () => {
     expect(displayMessage("ar", messageRef("shell.addressCopied"))).toBe("تم نسخ العنوان.");
-    expect(displayMessage("ar", new Error("<external>"))).toBe("<external>");
+    expect(displayMessage("ar", "Connect Freighter first.")).toBe("اتصل بمحفظة Freighter أولاً.");
+    expect(displayMessage("en", "Connect Freighter first.")).toBe("Connect Freighter first.");
+    expect(displayMessage("ar", new Error("Transaction failed."))).toBe("فشلت المعاملة.");
+    expect(displayMessage("ar", new Error("<b>external</b>"))).toBe("<b>external</b>");
+    expect(displayMessage("ar", "op_underfunded")).toBe("op_underfunded");
+    // A template with parameters is not mistaken for a finished sentence.
+    expect(displayMessage("ar", "To {address}")).toBe("To {address}");
+    // Objects that merely have a `key` are not message references.
+    expect(displayMessage("ar", { key: "constructor" })).toBe("[object Object]");
+    expect(displayMessage("ar", null)).toBe("");
   });
+});
 
-  it("updates a mounted message, remembers the locale, and switches direction", async () => {
+describe("locale in the page", () => {
+  let container;
+  let root;
+
+  beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    const container = document.createElement("div");
+    localStorage.removeItem(LOCALE_KEY);
+    container = document.createElement("div");
     document.body.append(container);
-    const root = createRoot(container);
-    localStorage.setItem("kitewell.locale", "en");
-    function TestLanguageSwitch() {
-      const { t, setLocale } = useLocale();
-      return createElement("button", { onClick: () => setLocale("ar") }, t("shell.language"));
-    }
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(() => root.unmount());
+    container.remove();
+    localStorage.removeItem(LOCALE_KEY);
+    applyLocale(document, "en");
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+  });
+
+  const render = (...children) => act(() => root.render(createElement(LocaleProvider, null, ...children)));
+
+  it("sets the root language and direction", () => {
+    const { document: page } = new JSDOM("<!doctype html>").window;
+    applyLocale(page, "ar-SA");
+    expect([page.documentElement.lang, page.documentElement.dir]).toEqual(["ar", "rtl"]);
+    applyLocale(page, "anything");
+    expect([page.documentElement.lang, page.documentElement.dir]).toEqual(["en", "ltr"]);
+  });
+
+  it("starts in English whatever the browser language is", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis.navigator, "language");
+    Object.defineProperty(globalThis.navigator, "language", { value: "ar-SA", configurable: true });
     try {
-      await act(() => root.render(createElement(LocaleProvider, null, createElement(TestLanguageSwitch))));
-      expect(container.textContent).toBe("Language");
-      await act(() => container.querySelector("button").click());
-      expect(container.textContent).toBe("اللغة");
-      expect(localStorage.getItem("kitewell.locale")).toBe("ar");
-      expect(document.documentElement.lang).toBe("ar");
-      expect(document.documentElement.dir).toBe("rtl");
+      await render(createElement(LanguageSwitch));
+      expect(container.querySelector("select").value).toBe("en");
+      expect(container.textContent).toContain("Language");
+      expect(document.documentElement.lang).toBe("en");
+      expect(document.documentElement.dir).toBe("ltr");
     } finally {
-      await act(() => root.unmount());
-      container.remove();
-      localStorage.removeItem("kitewell.locale");
-      applyLocale(document, "en");
-      delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+      if (original) Object.defineProperty(globalThis.navigator, "language", original);
+      else delete globalThis.navigator.language;
     }
   });
 
-  it("switches the root language and text direction", () => {
-    const { document } = new JSDOM("<!doctype html>").window;
-    applyLocale(document, "ar-SA");
+  it("switches language from the selector, remembers it and turns the page right-to-left", async () => {
+    await render(createElement(LanguageSwitch));
+    const select = container.querySelector("select");
+    expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([
+      ["en", "English"], ["ar", "العربية"],
+    ]);
+    await act(() => {
+      select.value = "ar";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("اللغة");
+    expect(localStorage.getItem(LOCALE_KEY)).toBe("ar");
     expect(document.documentElement.lang).toBe("ar");
     expect(document.documentElement.dir).toBe("rtl");
-    applyLocale(document, "en");
+  });
+
+  it("restores a stored choice and ignores a stored value that is not a locale", async () => {
+    localStorage.setItem(LOCALE_KEY, "ar");
+    await render(createElement(LanguageSwitch));
+    expect(container.querySelector("select").value).toBe("ar");
+    await act(() => root.unmount());
+    root = createRoot(container);
+    localStorage.setItem(LOCALE_KEY, '"><script>alert(1)</script>');
+    await render(createElement(LanguageSwitch));
+    expect(container.querySelector("select").value).toBe("en");
     expect(document.documentElement.lang).toBe("en");
-    expect(document.documentElement.dir).toBe("ltr");
+  });
+
+  it("renders interpolated values as text, never as markup", async () => {
+    const markup = '<img src=x onerror="alert(1)"><script>alert(2)</script>';
+    function Probe() {
+      const { t, display } = useLocale();
+      return createElement("p", null, t("history.to", { address: markup }), " | ", display(markup));
+    }
+    await render(
+      createElement(Probe),
+      createElement(LocalizedMessage, { id: "shell.labNetwork", params: { network: markup } }),
+    );
+    expect(container.querySelector("img, script")).toBeNull();
+    expect(container.textContent).toContain(`To ${markup} | ${markup}`);
+    expect(container.textContent).toContain(`Stellar ${markup} lab`);
+  });
+
+  it("labels tabs from the navigation catalogue outside English and keeps their ids", async () => {
+    const tabs = ["Wallet", "Web auth", "Contract data"];
+    const bar = () => createElement(TabBar, { tabs, activeTab: "Wallet", onChange() {} });
+    const labels = () => [...container.querySelectorAll('[role="tab"]')].map((tab) => [tab.id, tab.textContent]);
+
+    await render(bar());
+    expect(labels()).toEqual([
+      ["tab-wallet", "Wallet"], ["tab-web-auth", "Web auth"], ["tab-contract-data", "Contract data"],
+    ]);
+
+    await act(() => root.unmount());
+    root = createRoot(container);
+    localStorage.setItem(LOCALE_KEY, "ar");
+    await render(bar());
+    // "Contract data" has no catalogue entry yet and keeps its English name.
+    expect(labels()).toEqual([
+      ["tab-wallet", "المحفظة"], ["tab-web-auth", "مصادقة الويب"], ["tab-contract-data", "Contract data"],
+    ]);
+  });
+
+  it("works without a provider, in English", async () => {
+    await act(() => root.render(createElement(TabBar, { tabs: ["Wallet"], activeTab: "Wallet", onChange() {} })));
+    expect(container.textContent).toBe("Wallet");
   });
 });

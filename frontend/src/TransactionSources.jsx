@@ -1,6 +1,5 @@
-import { LocalizedMessage } from "./i18n/LocalizedMessage.jsx";
 import { useState } from "react";
-import { shortenAddress } from "./addressShorten";
+import AddressDisplay from "./AddressDisplay.jsx";
 import { copyToClipboardResult } from "./copyToClipboardResult";
 
 /** One labelled address with a button that copies the full address. */
@@ -16,13 +15,15 @@ function SourceAddress({ label, address }) {
 
   return (
     <span className="tx-item__source">
-      {label} <code title={address}>{shortenAddress(address)}</code>{" "}
+      {label} <AddressDisplay address={address} toggleable={false} />{" "}
       <button
         className="tx-item__copy"
         type="button"
         onClick={handleCopy}
         aria-label={`Copy ${label.toLowerCase()} ${address}`}
-      ><LocalizedMessage id="ui.copy" /></button>
+      >
+        Copy
+      </button>
       {status && <span aria-live="polite"> {status}</span>}
     </span>
   );
@@ -36,21 +37,44 @@ function SourceAddress({ label, address }) {
  * source and no outer one. Each address can be copied.
  *
  * @param {{ tx: { fee_bumped?: boolean, fee_account?: string|null,
- *   source_account?: string|null } }} props A mapped history record.
+ *   source_account?: string|null, inner_hash?: string|null, outer_hash?: string|null },
+ *   explorerTxUrl?: (hash: string) => string }} props A mapped history record.
  */
-export function TransactionSources({ tx }) {
+export function TransactionSources({ tx, explorerTxUrl }) {
   if (tx?.fee_bumped === true) {
     return (
       <div className="tx-item__addr muted tx-item__sources">
         {tx.fee_account ? (
           <SourceAddress label="Outer source (paid the fee)" address={tx.fee_account} />
         ) : (
-          <span><LocalizedMessage id="ui.outerSourceUnknown" /></span>
+          <span>Outer source unknown</span>
         )}
         {tx.source_account ? (
           <SourceAddress label="Inner source" address={tx.source_account} />
         ) : (
-          <span><LocalizedMessage id="ui.theInnerTransactionCouldNotBeRead" /></span>
+          <span>The inner transaction could not be read.</span>
+        )}
+        {tx.inner_hash && explorerTxUrl && (
+          <a
+            href={explorerTxUrl(tx.inner_hash)}
+            target="_blank"
+            rel="noreferrer"
+            className="tx-item__link"
+            onClick={(event) => event.stopPropagation()}
+          >
+            Inner transaction ↗
+          </a>
+        )}
+        {tx.outer_hash && explorerTxUrl && (
+          <a
+            href={explorerTxUrl(tx.outer_hash)}
+            target="_blank"
+            rel="noreferrer"
+            className="tx-item__link"
+            onClick={(event) => event.stopPropagation()}
+          >
+            Outer fee-bump transaction ↗
+          </a>
         )}
       </div>
     );
