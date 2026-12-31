@@ -483,22 +483,7 @@ export function webAuthPresentation(challenge, session) {
   ];
 }
 
-/**
- * Run the whole SEP-10 dance for the connected account.
- *
- * @param {object} options
- * @param {string} options.endpoint Web-auth endpoint entered by the user.
- * @param {string} options.account Connected client account.
- * @param {string} options.serverAccount The endpoint's signing account.
- * @param {string[]} [options.homeDomains] Home domains to request.
- * @param {(unsignedXdr: string) => Promise<string>} options.sign Freighter signer.
- * @param {typeof fetch} [options.fetchFn] Injectable fetch, for tests.
- * @param {string} [options.networkPassphrase] Defaults to the active network.
- * @param {number} [options.nowMs] Clock, injectable for tests.
- * @returns {Promise<{ requestUrl: string, challenge: object, session: object,
- *   presentation: string[] }>} The result carries no token.
- */
-export async function completeWebAuthChallenge({
+async function runWebAuthChallenge({
   endpoint,
   account,
   serverAccount,
@@ -544,5 +529,91 @@ export async function completeWebAuthChallenge({
     challenge,
     session,
     presentation: webAuthPresentation(challenge, session),
+    token,
+  };
+}
+
+/**
+ * Run the whole SEP-10 dance for the connected account.
+ *
+ * @param {object} options
+ * @param {string} options.endpoint Web-auth endpoint entered by the user.
+ * @param {string} options.account Connected client account.
+ * @param {string} options.serverAccount The endpoint's signing account.
+ * @param {string[]} [options.homeDomains] Home domains to request.
+ * @param {(unsignedXdr: string) => Promise<string>} options.sign Freighter signer.
+ * @param {typeof fetch} [options.fetchFn] Injectable fetch, for tests.
+ * @param {string} [options.networkPassphrase] Defaults to the active network.
+ * @param {number} [options.nowMs] Clock, injectable for tests.
+ * @returns {Promise<{ requestUrl: string, challenge: object, session: object,
+ *   presentation: string[] }>} The result carries no token.
+ */
+export async function completeWebAuthChallenge(options = {}) {
+  const { requestUrl, challenge, session, presentation } = await runWebAuthChallenge(options);
+  return {
+    requestUrl,
+    challenge,
+    session,
+    presentation,
+  };
+}
+
+/**
+ * Create an in-memory authenticated SEP-10 session handle.
+ *
+ * The raw JWT lives only inside a private closure variable — it is never
+ * attached as an object property, never included in JSON serialisation, and
+ * never persisted to browser storage. Callers read an Authorization header only
+ * while the token is still valid, and `clear()` wipes it immediately.
+ *
+ * @param {object} options Same options as {@link completeWebAuthChallenge}.
+ * @returns {Promise<object>} Session handle with safe metadata and closure auth helpers.
+ */
+export async function authenticateWebAuthSession(options = {}) {
+  const { requestUrl, challenge, session, presentation, token } = await runWebAuthChallenge(options);
+  let activeToken = token;
+
+  function isExpired(nowMs = Date.now()) {
+    return !activeToken || session.expiresAtMs <= nowMs;
+  }
+
+  function remainingMs(nowMs = Date.now()) {
+    if (!activeToken) return 0;
+    return Math.max(0, session.expiresAtMs - nowMs);
+  }
+
+  function getAuthorizationHeader(nowMs = Date.now()) {
+    if (!activeToken) {
+      const error = new Error("Your web-auth session was cleared. Sign in to the anchor again.");
+      error.code = "WEB_AUTH_EXPIRED";
+      throw error;
+    }
+    if (session.expiresAtMs <= nowMs) {
+      activeToken = null;
+      const error = new Error(
+        `Your web-auth session expired at ${new Date(session.expiresAtMs).toISOString()}. Sign in to the anchor again.`
+      );
+      error.code = "WEB_AUTH_EXPIRED";
+      throw error;
+    }
+    return `Bearer ${activeToken}`;
+  }
+
+  function clear() {
+    activeToken = null;
+  }
+
+  return {
+    requestUrl,
+    challenge,
+    session,
+    presentation,
+    endpoint: normaliseAuthEndpoint(options.endpoint),
+    account: options.account,
+    serverAccount: options.serverAccount,
+    isExpired,
+    remainingMs,
+    getAuthorizationHeader,
+    clear,
   };
 }
