@@ -1,4 +1,5 @@
-import * as StellarSdk from "@stellar/stellar-sdk";
+import { NETWORKS } from "./networkPresets.js";
+import { persistentStore } from "./persistentStore.js";
 import { fetchHorizonRoot } from "./api";
 
 /**
@@ -7,42 +8,7 @@ import { fetchHorizonRoot } from "./api";
  * Every Horizon URL, network passphrase, explorer base and Friendbot URL lives
  * here so switching networks never requires touching transaction code.
  */
-export const NETWORKS = {
-  TESTNET: {
-    id: "TESTNET",
-    label: "Testnet",
-    horizonUrl: "https://horizon-testnet.stellar.org",
-    rpcUrl: "https://soroban-testnet.stellar.org",
-    passphrase: StellarSdk.Networks.TESTNET,
-    explorerBase: "https://stellar.expert/explorer/testnet",
-    friendbotUrl: "https://friendbot.stellar.org",
-  },
-  FUTURENET: {
-    id: "FUTURENET",
-    label: "Futurenet",
-    horizonUrl: "https://horizon-futurenet.stellar.org",
-    rpcUrl: "https://rpc-futurenet.stellar.org",
-    passphrase: StellarSdk.Networks.FUTURENET,
-    explorerBase: "https://stellar.expert/explorer/futurenet",
-    friendbotUrl: null,
-  },
-};
-
-
-/** Configure the loopback endpoints published by a local developer ledger. */
-export function configureLocalNetwork({ horizonUrl, rpcUrl, friendbotUrl } = {}) {
-  const endpoints = [horizonUrl, rpcUrl, friendbotUrl].map((value) => new URL(value));
-  if (endpoints.some(({ protocol, hostname }) => protocol !== "http:" ||
-      !["localhost", "127.0.0.1", "[::1]"].includes(hostname))) {
-    throw new Error("Local Stellar endpoints must use loopback HTTP.");
-  }
-  NETWORKS.LOCAL = {
-    id: "LOCAL", label: "Local", passphrase: StellarSdk.Networks.STANDALONE,
-    horizonUrl: endpoints[0].href, rpcUrl: endpoints[1].href,
-    friendbotUrl: endpoints[2].href, explorerBase: endpoints[0].origin,
-  };
-  return NETWORKS.LOCAL;
-}
+export { NETWORKS };
 
 export const RPC_HEALTH_TIMEOUT_MS = 3000;
 
@@ -144,9 +110,8 @@ function normalizeHttpsUrl(value, field) {
 
 function readCustomNetwork() {
   try {
-    const stored = globalThis.localStorage?.getItem(CUSTOM_NETWORK_STORAGE_KEY);
-    if (!stored) return null;
-    const parsed = JSON.parse(stored);
+    const parsed = persistentStore.snapshot("customNetwork");
+    if (!parsed) return null;
     return {
       id: "CUSTOM",
       label: String(parsed.label || "").trim(),
@@ -167,13 +132,63 @@ export function getAvailableNetworks() {
   return customNetwork ? [...Object.values(NETWORKS), customNetwork] : Object.values(NETWORKS);
 }
 
+/**
+ * Local developer ledger used by the integration suite
+ * (`npm run test:integration`). It is not a selectable network: it is never
+ * listed by `getAvailableNetworks`, never read from storage, only exists
+ * after `configureLocalNetwork` ran, and that function refuses to run
+ * outside the test runner, so a production build cannot reach it.
+ */
+let localNetwork = null;
+
+function normalizeLoopbackUrl(value, field) {
+  let url;
+  try {
+    url = new URL(String(value || "").trim());
+  } catch {
+    throw new Error(`${field} must be a loopback HTTP URL.`);
+  }
+  if (url.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(url.hostname)) {
+    throw new Error(`${field} must be a loopback HTTP URL.`);
+  }
+  return url.toString().replace(/\/$/, "");
+}
+
+/**
+ * Register the local ledger as network id `LOCAL` for the integration suite.
+ *
+ * @param {{ horizonUrl: string, rpcUrl: string, friendbotUrl: string, passphrase: string }} endpoints
+ * @returns {object} The local network descriptor.
+ * @throws {Error} Outside the test runner, or for a URL that is not loopback HTTP.
+ */
+export function configureLocalNetwork({ horizonUrl, rpcUrl, friendbotUrl, passphrase } = {}) {
+  if (import.meta.env?.MODE !== "test") {
+    throw new Error("The local network is only available to the integration suite.");
+  }
+  const normalizedPassphrase = String(passphrase || "").trim();
+  if (!normalizedPassphrase) throw new Error("Network passphrase is required.");
+  localNetwork = Object.freeze({
+    id: "LOCAL",
+    label: "Local",
+    horizonUrl: normalizeLoopbackUrl(horizonUrl, "Horizon URL"),
+    rpcUrl: normalizeLoopbackUrl(rpcUrl, "RPC URL"),
+    passphrase: normalizedPassphrase,
+    explorerBase: null,
+    friendbotUrl: normalizeLoopbackUrl(friendbotUrl, "Friendbot URL"),
+  });
+  return localNetwork;
+}
+
 export function getNetworkById(id) {
-  return NETWORKS[id] || (id === "CUSTOM" ? customNetwork : null);
+  if (Object.hasOwn(NETWORKS, id)) return NETWORKS[id];
+  if (id === "CUSTOM") return customNetwork;
+  if (id === "LOCAL") return localNetwork;
+  return null;
 }
 
 function readStoredNetworkId() {
   try {
-    const stored = globalThis.localStorage?.getItem(NETWORK_STORAGE_KEY);
+    const stored = persistentStore.snapshot("network");
     return stored && getNetworkById(stored) ? stored : DEFAULT_NETWORK_ID;
   } catch {
     return DEFAULT_NETWORK_ID;
@@ -181,6 +196,12 @@ function readStoredNetworkId() {
 }
 
 let activeNetworkId = readStoredNetworkId();
+
+export function reloadNetworkPreferences() {
+  customNetwork = readCustomNetwork();
+  activeNetworkId = readStoredNetworkId();
+  return activeNetworkId;
+}
 
 export function getActiveNetworkId() {
   return activeNetworkId;
@@ -201,11 +222,7 @@ export function setActiveNetwork(id) {
   }
 
   activeNetworkId = id;
-  try {
-    globalThis.localStorage?.setItem(NETWORK_STORAGE_KEY, id);
-  } catch {
-    /* persistence is optional; the in-memory switch still applies */
-  }
+  persistentStore.writeSetting("network", id);
 
   return getNetworkById(id);
 }
@@ -230,14 +247,7 @@ function buildCustomNetwork({ name, horizonUrl, rpcUrl, passphrase }) {
 
 export function saveCustomNetwork(form) {
   customNetwork = buildCustomNetwork(form);
-  try {
-    globalThis.localStorage?.setItem(
-      CUSTOM_NETWORK_STORAGE_KEY,
-      JSON.stringify(customNetwork)
-    );
-  } catch {
-    /* The in-memory custom network remains usable for this session. */
-  }
+  persistentStore.writeSetting("customNetwork", customNetwork);
   return customNetwork;
 }
 
@@ -261,11 +271,7 @@ export async function saveVerifiedCustomNetwork(form, options = {}) {
 
 export function removeCustomNetwork() {
   customNetwork = null;
-  try {
-    globalThis.localStorage?.removeItem(CUSTOM_NETWORK_STORAGE_KEY);
-  } catch {
-    /* Storage cleanup is best-effort. */
-  }
+  persistentStore.writeSetting("customNetwork", undefined);
   if (activeNetworkId === "CUSTOM") return setActiveNetwork(DEFAULT_NETWORK_ID);
   return getActiveNetwork();
 }

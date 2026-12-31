@@ -18,14 +18,6 @@ export const NETWORK_PRESETS = {
     explorerBase: "https://stellar.expert/explorer/testnet",
     sorobanRpcUrl: "https://soroban-testnet.stellar.org",
   },
-  LOCAL: {
-    label: "Local",
-    passphrase: StellarSdk.Networks.STANDALONE,
-    horizonUrl: "http://127.0.0.1:8000",
-    friendbotUrl: "http://127.0.0.1:8000/friendbot",
-    explorerBase: "http://127.0.0.1:8000",
-    sorobanRpcUrl: "http://127.0.0.1:8000/soroban/rpc",
-  },
   FUTURENET: {
     label: "Futurenet",
     passphrase: StellarSdk.Networks.FUTURENET,
@@ -39,7 +31,7 @@ export const NETWORK_PRESETS = {
 export const DEFAULT_NETWORK = "TESTNET";
 
 /** Network ids accepted by `resolveNetwork`, in display order. */
-export const SUPPORTED_NETWORKS = Object.keys(NETWORK_PRESETS).filter((network) => network !== "LOCAL");
+export const SUPPORTED_NETWORKS = Object.keys(NETWORK_PRESETS);
 
 /**
  * Prefer an explicit env value over the preset default. Blank and
@@ -81,7 +73,7 @@ function override(envValue, fallback) {
  *   sorobanRpcUrl: string }}
  * @throws {Error} When `id` names a network the backend does not support.
  */
-export function resolveRequestNetwork(id, { local = false } = {}) {
+export function resolveRequestNetwork(id) {
   if (id !== undefined && id !== null && typeof id !== "string") {
     throw new Error(
       `Unsupported network "${String(id)}". Supported networks: ${SUPPORTED_NETWORKS.join(", ")}.`,
@@ -92,7 +84,7 @@ export function resolveRequestNetwork(id, { local = false } = {}) {
   const network = (requested || DEFAULT_NETWORK).toUpperCase();
   const preset = NETWORK_PRESETS[network];
 
-  if (!preset || (network === "LOCAL" && !local)) {
+  if (!preset) {
     throw new Error(
       `Unsupported network "${requested}". Supported networks: ${SUPPORTED_NETWORKS.join(", ")}.`,
     );
