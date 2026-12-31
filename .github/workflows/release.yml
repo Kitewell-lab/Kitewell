@@ -73,7 +73,7 @@ jobs:
         uses: stellar/stellar-cli@91ab0ef30cfe5c01264433970f496d54fac70b7a # v30.1.0
         with:
           # Pinned by SHA, so name the release explicitly for the download.
-          version: 25.2.0
+          version: 30.1.0
 
       - name: Build release contract Wasm
         run: stellar contract build --manifest-path contracts/Cargo.toml --locked

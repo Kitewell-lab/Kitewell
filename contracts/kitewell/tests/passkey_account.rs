@@ -26,7 +26,7 @@ impl Passkey {
     }
 
     fn public_key(&self, env: &Env) -> BytesN<65> {
-        let point = self.0.verifying_key().to_encoded_point(false);
+        let point = self.0.verifying_key().to_sec1_point(false);
         BytesN::from_array(env, point.as_bytes().try_into().unwrap())
     }
 
@@ -44,7 +44,7 @@ impl Passkey {
         message.extend_from_array(&env.crypto().sha256(&client_data_json).to_array());
         let digest = env.crypto().sha256(&message).to_array();
         let signature: Signature = self.0.sign_prehash(&digest).unwrap();
-        let signature = signature.normalize_s().unwrap_or(signature);
+        let signature = signature.normalize_s();
 
         PasskeySignature {
             authenticator_data: Bytes::from_array(env, &authenticator_data),
