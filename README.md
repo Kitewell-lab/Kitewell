@@ -263,13 +263,18 @@ After reviewing an advisory, add its package, advisory id, reason, and expiry to
 the allowlist, then run the policy fixtures:
 
 ```bash
-node --test scripts/check-advisories.test.mjs
+node --test scripts/check-advisories.test.mjs scripts/license-exceptions.test.mjs
 bash scripts/check-workflow-downloads.test.sh
 ```
 
 Cargo licenses are configured in [`contracts/deny.toml`](./contracts/deny.toml);
 npm's approved SPDX identifiers are listed in
-[`security/license-policy.json`](./security/license-policy.json).
+[`security/license-policy.json`](./security/license-policy.json). A package
+whose license is not on that list needs an entry in `npmExceptions` in the same
+file: the exact `name@version`, its license, the reason, and the review date.
+An exception covers that one version only, so an upgrade is reviewed again.
+The only exception is `@creit.tech/xbull-wallet-connect@0.4.0` (no license
+declared in the package; upstream repository is AGPL-3.0).
 
 ## Screenshots
 
