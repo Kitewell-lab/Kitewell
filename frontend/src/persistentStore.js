@@ -20,12 +20,41 @@ const legacyKeys = {
   hideZeroAssets: "kitewell.hideZeroCreditAssets",
 };
 
-const keyed = new Set(["submitted", "failed", "accountSnapshot"]);
+const keyed = new Set(["submitted", "failed", "accountSnapshot", "anchorTransfers"]);
 const known = new Set([...Object.keys(legacyKeys), ...keyed, "contracts", "watchlist", "wallet", "contacts", "passkey"]);
 const sizeOf = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
 const asset = (value) => /^(XLM|[A-Za-z0-9]{1,12}:G[A-Z2-7]{55})$/.test(value);
 const publicAddress = (value) => StrKey.isValidEd25519PublicKey(value) || StrKey.isValidMed25519PublicKey(value);
 const secret = SECRET_PATTERN;
+const jwtPattern = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
+const ANCHOR_STATUSES = new Set([
+  "waiting_for_user",
+  "waiting_for_anchor",
+  "waiting_for_payment",
+  "completed",
+  "failed",
+  "expired",
+  "unknown",
+]);
+const ANCHOR_TRANSFER_KEYS = new Set([
+  "id",
+  "anchorDomain",
+  "transferServerOrigin",
+  "transferServerPath",
+  "kind",
+  "assetCode",
+  "assetIssuer",
+  "status",
+  "rawStatus",
+  "createdAt",
+  "updatedAt",
+  "stellarTransactionId",
+  "withdrawAnchorAccount",
+  "withdrawMemo",
+  "withdrawMemoType",
+  "amountIn",
+  "history",
+]);
 
 function validText(value, length) {
   return typeof value === "string" && value.length <= length && !secret.test(value);
@@ -91,10 +120,99 @@ function validContracts(input) {
   });
 }
 
+function validAnchorTransfers(input, now) {
+  if (!Array.isArray(input) || input.length > MAX_LOG_ROWS) {
+    throw new Error("Invalid anchor transfer list.");
+  }
+  const seenIds = new Set();
+  const fail = (message = "Invalid anchor transfer entry.") => { throw new Error(message); };
+  const parseTs = (value) => {
+    const ts = Date.parse(value);
+    if (!Number.isFinite(ts) || ts > now + 60_000) fail("Invalid anchor transfer timestamp.");
+    return new Date(ts).toISOString();
+  };
+  return input.map((row) => {
+    if (!row || typeof row !== "object" || Array.isArray(row) ||
+        Object.keys(row).some((key) => !ANCHOR_TRANSFER_KEYS.has(key))) fail();
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    if (!id || !validText(id, 128) || jwtPattern.test(id) || seenIds.has(id)) fail("Invalid anchor transfer id.");
+    seenIds.add(id);
+
+    const anchorDomain = typeof row.anchorDomain === "string" ? row.anchorDomain.trim() : "";
+    if (!anchorDomain || anchorDomain.length > 253 ||
+        !/^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(anchorDomain)) {
+      fail("Invalid anchor transfer domain.");
+    }
+    if (typeof row.transferServerOrigin !== "string" || !safeEndpoint(row.transferServerOrigin)) {
+      fail("Invalid anchor transfer server origin.");
+    }
+    const originUrl = new URL(row.transferServerOrigin);
+    if (originUrl.pathname !== "/" || originUrl.search || originUrl.hash) {
+      fail("Invalid anchor transfer server origin.");
+    }
+    const transferServerPath = row.transferServerPath == null ? "" : String(row.transferServerPath);
+    if (transferServerPath && (!transferServerPath.startsWith("/") || /[?#\s]/.test(transferServerPath) || !validText(transferServerPath, 200))) {
+      fail("Invalid anchor transfer server path.");
+    }
+    if ((row.kind !== "deposit" && row.kind !== "withdraw") ||
+        typeof row.assetCode !== "string" || !/^[A-Za-z0-9]{1,12}$/.test(row.assetCode) ||
+        !ANCHOR_STATUSES.has(row.status) || !validText(row.rawStatus, 80) || !row.rawStatus.trim()) {
+      fail();
+    }
+
+    const assetIssuer = row.assetIssuer ?? null;
+    const stellarTransactionId = row.stellarTransactionId ?? null;
+    const withdrawAnchorAccount = row.withdrawAnchorAccount ?? null;
+    const withdrawMemo = row.withdrawMemo ?? null;
+    const withdrawMemoType = row.withdrawMemoType ?? null;
+    const amountIn = row.amountIn ?? null;
+    if ((assetIssuer !== null && !StrKey.isValidEd25519PublicKey(assetIssuer)) ||
+        (stellarTransactionId !== null && (typeof stellarTransactionId !== "string" || !/^[a-f\d]{64}$/i.test(stellarTransactionId))) ||
+        (withdrawAnchorAccount !== null && !publicAddress(withdrawAnchorAccount)) ||
+        (withdrawMemo !== null && !validText(withdrawMemo, 128)) ||
+        (withdrawMemoType !== null && !["text", "id", "hash"].includes(withdrawMemoType)) ||
+        (amountIn !== null && (typeof amountIn !== "string" || !/^\d{1,19}(\.\d{1,7})?$/.test(amountIn)))) {
+      fail();
+    }
+
+    const rawHistory = Array.isArray(row.history) ? row.history : [];
+    if (rawHistory.length > 25) fail("Invalid anchor transfer timeline.");
+    const history = rawHistory.map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item) ||
+          Object.keys(item).some((k) => k !== "status" && k !== "rawStatus" && k !== "at") ||
+          !ANCHOR_STATUSES.has(item.status) || !validText(item.rawStatus, 80) || !item.rawStatus.trim()) {
+        fail("Invalid anchor transfer timeline entry.");
+      }
+      return { status: item.status, rawStatus: item.rawStatus.trim(), at: parseTs(item.at) };
+    });
+
+    return {
+      id,
+      anchorDomain,
+      transferServerOrigin: originUrl.origin,
+      transferServerPath,
+      kind: row.kind,
+      assetCode: row.assetCode,
+      assetIssuer,
+      status: row.status,
+      rawStatus: row.rawStatus.trim(),
+      createdAt: parseTs(row.createdAt),
+      updatedAt: parseTs(row.updatedAt),
+      stellarTransactionId: stellarTransactionId ? stellarTransactionId.toLowerCase() : null,
+      withdrawAnchorAccount,
+      withdrawMemo,
+      withdrawMemoType,
+      amountIn,
+      history,
+    };
+  });
+}
+
 /** Validate and pick only documented fields before any persistent write. */
 function normalize(collection, value, now) {
   const serialized = JSON.stringify(value) ?? "";
-  if (secret.test(serialized) || /"(?:seed|secret|token|signedXdr|envelope|privateKey)"\s*:/i.test(serialized) ||
+  if (secret.test(serialized) || jwtPattern.test(serialized) ||
+      /"(?:seed|secret|token|signedXdr|envelope|privateKey)"\s*:/i.test(serialized) ||
       /\bAAAAA[A-Za-z0-9+/]{70,}={0,2}/.test(serialized)) {
     throw new Error("Sensitive data cannot be stored.");
   }
@@ -166,6 +284,7 @@ function normalize(collection, value, now) {
   if (collection === "contacts") return normalizeContacts(value, now);
   if (collection === "submitted" || collection === "failed") return validLog(value, collection, now);
   if (collection === "accountSnapshot") return validSnapshot(value, now);
+  if (collection === "anchorTransfers") return validAnchorTransfers(value, now);
   if (collection === "contracts") return validContracts(value);
   throw new Error("Invalid or sensitive browser settings.");
 }
@@ -235,6 +354,7 @@ export function createPersistentStore({ indexedDB, legacy, channel, now = Date.n
   let opening;
   let writeQueue = Promise.resolve();
   let message = "";
+  let fallback = false;
   const changed = () => listeners.forEach(listener => listener());
   const warn = (reason) => {
     if (!message) { message = reason; changed(); }
@@ -312,6 +432,7 @@ export function createPersistentStore({ indexedDB, legacy, channel, now = Date.n
       }
       changed();
     } catch {
+      fallback = true;
       opened?.close();
       for (const collection of Object.keys(legacyKeys)) {
         const value = legacyValue(collection);
@@ -455,12 +576,18 @@ export function createPersistentStore({ indexedDB, legacy, channel, now = Date.n
     return update("contacts", network, () => entries);
   }
 
+  function writeAnchorTransfers(key, entries) {
+    return update("anchorTransfers", key, () => (entries && entries.length ? entries : undefined));
+  }
+
   return {
     open, snapshot, writeSetting, append, keys, saveSnapshot, summary, previewImport, importFile, clear,
-    writeWatchlist, writeContacts,
+    writeWatchlist, writeContacts, writeAnchorTransfers,
     read: async (...args) => { await open(); return snapshot(...args); },
     exportFile: () => JSON.stringify({ format: "kitewell-browser", version: VERSION, rows: [...cache.values()] }, null, 2),
     message: () => message,
+    /** True when IndexedDB failed and this tab uses the in-memory fallback. */
+    isFallback: () => fallback,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     close() { db?.close(); channel?.close(); },
   };

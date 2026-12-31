@@ -1,5 +1,10 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from "react";
+import { useState, useCallback, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { persistentStore } from "./persistentStore.js";
+import { PanelBoundary, PanelSkeleton } from "./ErrorBoundary.jsx";
+import CapabilityStatusChip from "./CapabilityStatusChip.jsx";
+import NetworkHealthPanel from "./NetworkHealthPanel.jsx";
+import { capabilities } from "./capabilities.js";
+import { globalErrorCollector } from "./diagnostics.js";
 import { rememberBalances, findSnapshot } from "./accountSnapshot.js";
 import { actionBlockReason, connectivity, useConnectivity } from "./connectivity.js";
 import { useUpdateReady } from "./offlineShell.js";
@@ -12,14 +17,33 @@ import {
   saveLocalContract,
 } from "./contractIdStore.js";
 import { labNetworkKey, loadLabNetwork } from "./labNetwork.js";
+import {
+  checkContractInterfaceVersion,
+  EXPECTED_INTERFACE_VERSION,
+} from "./contractMeta.js";
 import { createSubmitGuard } from "./submitGuard.js";
 import { getFeeControls, loadFeeSetting, saveFeeSetting } from "./feeSetting.js";
 import { downloadTxLog } from "./txLog.js";
 import TransactionFailureNotice from "./TransactionFailureNotice.jsx";
+import { ClaimableCreatePanel } from "./ClaimableCreatePanel.jsx";
+import { EscrowPanel } from "./EscrowPanel.jsx";
+import { NotificationCentre } from "./NotificationCentre.jsx";
+import { BatchPayoutPanel } from "./BatchPayoutPanel.jsx";
+import MemoRequiredNotice from "./MemoRequiredNotice.jsx";
+import { useMemoRequiredCheck } from "./useMemoRequiredCheck.js";
 import { checkRpcNetworkAgreement } from "./rpcNetworkCheck";
-import ComposePanel from "./ComposePanel";
 import ContactsPanel from "./ContactsPanel.jsx";
 import AddressDisplay from "./AddressDisplay.jsx";
+import VerificationBadge from "./VerificationBadge.jsx";
+import {
+  fetchBuilderVerification,
+  fetchDirectoryVerification,
+} from "./verificationBadge.js";
+import {
+  THEME_OPTIONS,
+  readStoredTheme,
+  writeStoredTheme,
+} from "./themePreference.js";
 import LookalikeConfirmation from "./LookalikeConfirmation.jsx";
 import {
   buildLookalikeIndex,
@@ -91,6 +115,9 @@ import {
   submitFailureResult,
   signChallengeWithFreighter,
   simulateRegisterBuilder,
+  simulateEndorsement,
+  endorseBuilderWithFreighter,
+  revokeEndorsementWithFreighter,
   listKitewellBuilders,
   readKitewellBuilder,
   createSponsoredOnboardingDraft,
@@ -122,6 +149,7 @@ import {
   downloadFailedSubmitLog,
 } from "./failedSubmitLog";
 import { copyToClipboardResult } from "./copyToClipboardResult";
+import { getCurrentTraceId } from "./tracing";
 import { TransactionSources } from "./TransactionSources";
 import { SponsorRefusalNotice } from "./SponsorRefusalNotice";
 import { OfferFillSummary } from "./OfferFillSummary";
@@ -236,7 +264,7 @@ import {
   previewAccountSponsorshipReclaim,
   reclaimAccountSponsorshipsWithFreighter,
 } from "./sponsorshipRevoke";
-import { decodeEnvelope, formatArgumentValue } from "./envelopeDecoder";
+import { formatArgumentValue } from "./argumentFormat";
 import {
   formatSimulationFee,
   hasMaterialFeeChange,
@@ -265,8 +293,9 @@ import {
   pathPaymentBoundFromQuote,
 } from "./pathPaymentQuote";
 import { decodeTransactionEnvelope } from "./txInspector";
-import TransactionHashLookup from "./TransactionHashLookup";
 import SigningPassphraseConfirmation from "./SigningPassphraseConfirmation";
+import { SUBMIT_EXPIRED_CODE } from "./submitFailure";
+import { subscribeSubmissionEvents } from "./submitRecovery";
 import WalletPicker from "./WalletPicker";
 import LedgerAccountPicker from "./LedgerAccountPicker";
 import {
@@ -281,11 +310,11 @@ import PasskeyPanel from "./PasskeyPanel";
 import { PASSKEY_ACCOUNT_WASM_HASH } from "./passkeyAccount";
 import { signTransactionWithWallet } from "./walletAdapter";
 import { getRpcServerFor } from "./networkContext";
-import MultisigCosignPanel from "./MultisigCosignPanel";
 import SigningRequirementsList from "./SigningRequirementsList";
 import { watchWallet } from "./walletAdapter";
-import LabAdminPanel from "./LabAdminPanel";
 import { completeWebAuthChallenge } from "./sep10WebAuth";
+import { signInToBackend, signOutFromBackend } from "./backendAuth";
+import { getSubmitMode, setSubmitMode } from "./submitModeSetting";
 import { loadIssuerCurrencyList } from "./issuerToml";
 import {
   buildStellarTomlFragment,
@@ -303,11 +332,6 @@ import {
   getSequenceSnapshot,
   syncSequenceSession,
 } from "./sequenceCoordinator";
-import LabContractState from "./LabContractState";
-import AccountPortfolio from "./AccountPortfolio";
-import ContractInspector from "./ContractInspector";
-import CommitRevealPanel from "./CommitRevealPanel";
-import AccountOperationExport from "./AccountOperationExport";
 import TabBar from "./TabBar";
 import AccessibleDialog from "./AccessibleDialog";
 import Announcer from "./Announcer.jsx";
@@ -348,16 +372,34 @@ const TABS = [
   "Inspect",
   "Decode",
   "Issuer",
+  "Muxed",
+  "Pending",
   "Web auth",
+  "Anchor",
   "Offers",
   "Lab",
   "Contract data",
+  "Contract invoke",
   "Commit-reveal",
   "Portfolio",
   "Full export",
   "Liquidity",
 ];
 const HOLDERS_PER_PAGE = 100;
+
+// Heavy panels are loaded on first use so the Lab entry chunk stays small (#833).
+const OperationComposer = lazy(() => import("./OperationComposer"));
+const TransactionHashLookup = lazy(() => import("./TransactionHashLookup"));
+const MultisigCosignPanel = lazy(() => import("./MultisigCosignPanel"));
+const SignerPlanPanel = lazy(() => import("./SignerPlanPanel"));
+const LabAdminPanel = lazy(() => import("./LabAdminPanel"));
+const LabContractState = lazy(() => import("./LabContractState"));
+const AccountPortfolio = lazy(() => import("./AccountPortfolio"));
+const ContractInspector = lazy(() => import("./ContractInspector"));
+const ContractInvokePanel = lazy(() => import("./ContractInvokePanel"));
+const AnchorTransferPanel = lazy(() => import("./AnchorTransferPanel"));
+const CommitRevealPanel = lazy(() => import("./CommitRevealPanel"));
+const AccountOperationExport = lazy(() => import("./AccountOperationExport"));
 function readHideZeroAssetsPreference() {
   return readNetworkSetting("hideZeroAssets") ?? false;
 }
@@ -470,6 +512,7 @@ function liquidityPoolReserveDescriptor(reserve) {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("Wallet");
+  const [theme, setTheme] = useState(() => readStoredTheme(globalThis.localStorage));
   const [bookPair, setBookPair] = useState(readStoredOrderBookPair);
   const [bookResult, setBookResult] = useState(null);
   const [bookStream, setBookStream] = useState(null);
@@ -497,6 +540,7 @@ export default function App() {
   const [walletNotice, setWalletNotice] = useState(null);
   const [networkId, setNetworkId] = useState(getActiveNetworkId());
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState(null);
+  const [qrCodePending, setQrCodePending] = useState(false);
   const [customNetworkForm, setCustomNetworkForm] = useState({
     name: "",
     horizonUrl: "",
@@ -679,6 +723,10 @@ export default function App() {
   const [builderAddress, setBuilderAddress] = useState("");
   const [builderLookupResult, setBuilderLookupResult] = useState(null);
   const [builderLookupError, setBuilderLookupError] = useState(null);
+  const [endorsementSimulation, setEndorsementSimulation] = useState(null);
+  const [simulatedEndorsementKey, setSimulatedEndorsementKey] = useState(null);
+  const [verifications, setVerifications] = useState({});
+  const [verificationLoading, setVerificationLoading] = useState(false);
   const [adminState, setAdminState] = useState(null);
   const [proposeAdminForm, setProposeAdminForm] = useState({ address: "" });
   const [registerForm, setRegisterForm] = useState({ name: "" });
@@ -708,6 +756,7 @@ export default function App() {
   const [envelopeXdr, setEnvelopeXdr] = useState("");
   const [decodedEnvelope, setDecodedEnvelope] = useState(null);
   const [decodeError, setDecodeError] = useState(null);
+  const [decodePending, setDecodePending] = useState(false);
   // A flow the connected key could not fully authorise, offered to co-signing.
   const [cosignOffer, setCosignOffer] = useState(null);
   const [cosignSeed, setCosignSeed] = useState(null);
@@ -741,13 +790,6 @@ export default function App() {
     holder: "",
     amount: "",
   });
-  const [claimableForm, setClaimableForm] = useState({
-    claimant: "",
-    amount: "",
-    assetKey: "native",
-    predicateMode: "unconditional",
-    ledgerTime: "",
-  });
   const [claimableResult, setClaimableResult] = useState(null);
   const [claimableToClaim, setClaimableToClaim] = useState([]);
   const [selectedSigners, setSelectedSigners] = useState([]);
@@ -757,6 +799,9 @@ export default function App() {
   const [webAuthForm, setWebAuthForm] = useState({ endpoint: "", serverAccount: "" });
   const [webAuthResult, setWebAuthResult] = useState(null);
   const [webAuthError, setWebAuthError] = useState(null);
+  const [backendSession, setBackendSession] = useState(null);
+  const [backendAuthError, setBackendAuthError] = useState(null);
+  const [submitMode, setSubmitModeState] = useState(() => getSubmitMode());
   const [issuerInput, setIssuerInput] = useState("");
   const [issuerResult, setIssuerResult] = useState(null);
   const [issuerError, setIssuerError] = useState(null);
@@ -787,6 +832,7 @@ export default function App() {
   const [streamState, setStreamState] = useState(null);
   const [txWatch, setTxWatch] = useState(null);
   const [txWatchError, setTxWatchError] = useState(null);
+  const [awaitingSubmit, setAwaitingSubmit] = useState(null);
   const [hashForm, setHashForm] = useState("");
   const [hashError, setHashError] = useState(null);
   const streamSessionRef = useRef(null);
@@ -962,9 +1008,10 @@ export default function App() {
   const offerWatchTokenRef = useRef(0);
 
   const showToast = (message, type = "success", explorerUrl = null) => {
-    setToast({ message, type, explorerUrl });
+    const traceId = type === "error" ? getCurrentTraceId() : null;
+    setToast({ message, type, explorerUrl, traceId });
     announce(message, { politeness: type === "error" ? "assertive" : "polite" });
-    setTimeout(() => setToast(null), 4200);
+    setTimeout(() => setToast(null), traceId ? 15000 : 4200);
   };
 
   const beginHorizonRead = () => {
@@ -1005,8 +1052,10 @@ export default function App() {
     const codes = error?.transactionFailure?.operations?.map(operation => operation.code) ??
       error?.response?.data?.extras?.result_codes?.operations ?? [];
     const safeCodes = (Array.isArray(codes) ? codes : []).filter(code => typeof code === "string" && /^op_[a-z_]+$/.test(code)).slice(0, 3);
-    const result = decoded?.message || (submitFailureResult(error) === "cancelled" ? "cancelled" :
-      safeCodes.length ? "failed: " + safeCodes.join(", ") : "failed");
+    const failureResult = submitFailureResult(error);
+    const result = decoded?.message || (failureResult === "cancelled" || failureResult === "expired"
+      ? failureResult
+      : safeCodes.length ? "failed: " + safeCodes.join(", ") : "failed");
     void persistentStore.append("failed", historyKey, {
       operationType,
       network: networkId,
@@ -1016,6 +1065,18 @@ export default function App() {
       time: new Date().toISOString(),
     }).catch(() => {});
   };
+
+  useEffect(() => subscribeSubmissionEvents((event) => {
+    if (event?.type === "pending") {
+      setAwaitingSubmit(event);
+      return;
+    }
+    setAwaitingSubmit((current) => {
+      if (!current) return null;
+      if (!event?.hash || !current.hash || current.hash === event.hash) return null;
+      return current;
+    });
+  }), []);
 
   /** Show a decoded Soroban failure and keep its diagnostics behind details. */
   const showContractFailure = (error, fallback) => {
@@ -1174,6 +1235,27 @@ export default function App() {
   }
   const memoField = MEMO_FIELDS[sendForm.memoType];
   const activeNetwork = getActiveNetwork();
+  const memoCheckNetworkKey = `${activeNetwork.id}|${activeNetwork.horizonUrl}`;
+  const sendMemoCheck = useMemoRequiredCheck({
+    destination: sendForm.destination,
+    memoType: sendForm.memoType,
+    memo: sendForm.memo,
+    networkKey: memoCheckNetworkKey,
+    networkContext: activeNetwork,
+    enabled: activeTab === "Send",
+  });
+  const pathMemoCheck = useMemoRequiredCheck({
+    destination: pathForm.destination,
+    networkKey: memoCheckNetworkKey,
+    networkContext: activeNetwork,
+    enabled: activeTab === "Path",
+  });
+  const mergeMemoCheck = useMemoRequiredCheck({
+    destination: mergeForm.destination,
+    networkKey: memoCheckNetworkKey,
+    networkContext: activeNetwork,
+    enabled: activeTab === "Wallet" && Boolean(publicKey),
+  });
   const contacts = useContacts(networkId, activeNetwork);
   const contactLookalikeIndex = useMemo(
     () => buildLookalikeIndex(contacts),
@@ -1344,6 +1426,72 @@ export default function App() {
   useEffect(() => {
     checkFreighterInstalled().then(setFreighterInstalled);
   }, []);
+
+  useEffect(() => {
+    writeStoredTheme(theme, globalThis.localStorage);
+    const root = document.documentElement;
+    const query = (text) => (typeof window.matchMedia === "function"
+      ? window.matchMedia(text)
+      : { matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+    const media = query("(prefers-color-scheme: dark)");
+    const contrast = query("(prefers-contrast: more)");
+    const apply = () => {
+      let resolved = theme;
+      if (theme !== "light" && theme !== "dark" && theme !== "high-contrast") {
+        resolved = contrast.matches
+          ? "high-contrast"
+          : media.matches
+            ? "dark"
+            : "light";
+      }
+      root.setAttribute("data-theme", resolved);
+    };
+    apply();
+    if (theme === "system") {
+      media.addEventListener?.("change", apply);
+      contrast.addEventListener?.("change", apply);
+      return () => {
+        media.removeEventListener?.("change", apply);
+        contrast.removeEventListener?.("change", apply);
+      };
+    }
+    return undefined;
+  }, [theme]);
+
+  const loadVerification = useCallback(
+    async (address, { force = false } = {}) => {
+      if (!address) return null;
+      if (!force) {
+        const existing = verifications[address];
+        if (existing) return existing;
+      }
+      setVerificationLoading(true);
+      try {
+        const result = await fetchBuilderVerification(address, { network: networkId });
+        setVerifications((previous) => ({ ...previous, [address]: result }));
+        return result;
+      } catch (error) {
+        const failed = {
+          status: "fetch_failed",
+          builderAddress: address,
+          error: error?.message || "Verification failed.",
+          checkedAt: new Date().toISOString(),
+        };
+        setVerifications((previous) => ({ ...previous, [address]: failed }));
+        return failed;
+      } finally {
+        setVerificationLoading(false);
+      }
+    },
+    [networkId, verifications]
+  );
+
+  useEffect(() => {
+    if (!publicKey) return;
+    void loadVerification(publicKey, { force: true });
+    // Only reload when the connected account or network changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publicKey, networkId]);
 
   useEffect(() => {
     syncSequenceSession(networkId, publicKey);
@@ -1686,10 +1834,21 @@ export default function App() {
       async () => {
         setLoading("merge");
         try {
+          const preSignMemoCheck = await mergeMemoCheck.verifyBeforeSign({
+            destinationOverride: mergeForm.destination,
+          });
+          if (!preSignMemoCheck.allowed) {
+            showToast(
+              "Destination requires a memo (SEP-29). Explicitly confirm continuing without a memo first.",
+              "error"
+            );
+            return;
+          }
           const result = await mergeAccountWithFreighter(
             publicKey,
             mergeForm.destination,
-            mergeForm.retypeDestination
+            mergeForm.retypeDestination,
+            { allowMissingMemo: mergeMemoCheck.confirmedWithoutMemo }
           );
           showToast(
             `Account merge submitted · ${result.hash.slice(0, 12)}…`,
@@ -1726,6 +1885,14 @@ export default function App() {
 
   const handleSubmitFailure = async (error, existingMessage) => {
     trackFailedSubmit(loading || "submit", error);
+    if (error?.code === SUBMIT_EXPIRED_CODE || error?.outcome === "expired") {
+      showToast(
+        error.message || "The transaction outcome stayed unknown until its time bound passed.",
+        "error",
+        error.explorerUrl || null
+      );
+      return;
+    }
     if (!isTxBadSeqFailure(error)) {
       showToast(existingMessage || error?.decoded?.message || error.message || "Transaction failed.", "error");
       return;
@@ -1739,15 +1906,11 @@ export default function App() {
     }
   };
 
-  const handleCreateClaimable = async (e) => {
-    e.preventDefault();
+  const handleCreateClaimable = async ({ claimants, amount, assetKey }) => {
     if (!publicKey) return showToast("Connect a wallet first.", "error");
-    if (!claimableForm.claimant) {
-      return showToast("Claimant is required.", "error");
-    }
-    const selected = balances.find((b) => b.key === claimableForm.assetKey);
+    const selected = balances.find((b) => b.key === assetKey);
     if (!selected) return showToast("Choose an asset you hold.", "error");
-    if (parseFloat(claimableForm.amount) > parseFloat(selected.balance)) {
+    if (parseFloat(amount) > parseFloat(selected.balance)) {
       return showToast(
         `Insufficient ${selected.code} balance. Available: ${selected.balance}.`,
         "error"
@@ -1761,25 +1924,17 @@ export default function App() {
         : { isNative: false, code: selected.code, issuer: selected.issuer };
       const result = await createClaimableBalanceWithFreighter({
         publicKey,
-        claimant: claimableForm.claimant,
-        amount: claimableForm.amount,
+        claimants,
+        amount,
         asset,
-        predicateMode: claimableForm.predicateMode,
-        ledgerTime: claimableForm.ledgerTime,
       });
       setClaimableResult({ type: "created", hash: result.hash });
-      setClaimableForm({
-        claimant: "",
-        amount: "",
-        assetKey: "native",
-        predicateMode: "unconditional",
-        ledgerTime: "",
-      });
       try {
         setBalances(await getAccountBalances(publicKey));
       } catch {
         /* balances refresh separately */
       }
+      await handleClaimableRefresh().catch(() => {});
       showToast(
         `Claimable balance created · ${result.hash.slice(0, 12)}…`,
         "success",
@@ -1856,7 +2011,15 @@ export default function App() {
     clearAccountState();
     setPublicKey(address);
     // Generate a scannable QR code for the connected public address.
-    setQrCodeDataUrl(await generateAddressQrCode(address));
+    setQrCodePending(true);
+    try {
+      setQrCodeDataUrl(await generateAddressQrCode(address));
+    } catch (error) {
+      globalErrorCollector.record("qr", error);
+      setQrCodeDataUrl(null);
+    } finally {
+      setQrCodePending(false);
+    }
     try {
       const next = await getAccountBalances(address);
       setBalances(next);
@@ -1902,6 +2065,8 @@ export default function App() {
   };
 
   const handleDisconnect = () => {
+    void signOutFromBackend();
+    setBackendSession(null);
     if (publicKey) streamManager.closeAccount(publicKey);
     paymentStream.stop("disconnect");
     setStreamedPayments([]);
@@ -1951,12 +2116,14 @@ export default function App() {
       setOfferWatch(null);
       setOfferWatchError(null);
       setHorizonNotice(null);
+      setAwaitingSubmit(null);
       const next = persist ? setActiveNetwork(id) : getActiveNetwork();
       streamManager.setNetwork(id, next.horizonUrl);
       ledgerClock.restart({ networkId: id, horizonUrl: next.horizonUrl });
       setLatestLedgerSeq(null);
       submitGuardRef.current.reset();
       setNetworkId(id);
+      void capabilities.refresh({ networkId: id }).catch(() => {});
       setLabInfo(null);
       setLabState(null);
       setBalances([]);
@@ -2481,13 +2648,27 @@ export default function App() {
     const args = sendFormArgs();
     if (!args) return null;
 
+    const preSignMemoCheck = await sendMemoCheck.verifyBeforeSign({
+      destinationOverride: args.destination,
+      memoTypeOverride: args.memoType,
+      memoOverride: args.memo,
+    });
+    if (!preSignMemoCheck.allowed) {
+      showToast(
+        "Destination requires a memo (SEP-29). Add a memo or explicitly confirm continuing without one.",
+        "error"
+      );
+      return null;
+    }
+
     return buildPaymentEnvelope(
       publicKey,
       args.destination,
       args.amount,
       args.asset,
       args.memoType,
-      args.memo
+      args.memo,
+      { allowMissingMemo: sendMemoCheck.confirmedWithoutMemo }
     );
   };
 
@@ -2547,6 +2728,20 @@ export default function App() {
           }
           return;
         }
+
+        const preSignMemoCheck = await sendMemoCheck.verifyBeforeSign({
+          destinationOverride: args.destination,
+          memoTypeOverride: args.memoType,
+          memoOverride: args.memo,
+        });
+        if (!preSignMemoCheck.allowed) {
+          showToast(
+            "Destination requires a memo (SEP-29). Add a memo or explicitly confirm continuing without one.",
+            "error"
+          );
+          return;
+        }
+
         setSigningConfirmationOpen(true);
       },
       "send"
@@ -2591,6 +2786,18 @@ export default function App() {
     setSigningConfirmationOpen(false);
     setLoading("send");
     try {
+      const preSignMemoCheck = await sendMemoCheck.verifyBeforeSign({
+        destinationOverride: sendForm.destination,
+        memoTypeOverride: sendForm.memoType,
+        memoOverride: sendForm.memo,
+      });
+      if (!preSignMemoCheck.allowed) {
+        showToast(
+          "Destination requires a memo (SEP-29). Add a memo or explicitly confirm continuing without one.",
+          "error"
+        );
+        return;
+      }
       const result = await submitEnvelopeWithFreighter(unsignedEnvelope, publicKey);
       trackSubmission(result.hash, "payment");
       saveSendFormMemory({ destination: sendForm.destination, assetKey: sendForm.assetKey }, balances);
@@ -2781,6 +2988,12 @@ export default function App() {
     if (pathForm.destAssetType === "credit" && (!pathForm.destCode || !pathForm.destIssuer)) {
       return showToast("Destination asset code and issuer are required.", "error");
     }
+    if (pathMemoCheck.isBlocked) {
+      return showToast(
+        "Destination requires a memo (SEP-29). Explicitly confirm continuing without a memo first.",
+        "error"
+      );
+    }
 
     return guardLookalikeDestination(
       pathForm.destination,
@@ -2924,6 +3137,7 @@ export default function App() {
             sendMax: pathForm.mode === "strictReceive" ? paymentBound : undefined,
             path: paymentPath,
             timeoutSeconds: 60,
+            allowMissingMemo: pathMemoCheck.confirmedWithoutMemo,
           });
 
           trackSubmission(result.hash, "pathPayment");
@@ -3858,6 +4072,7 @@ export default function App() {
       watchTransactionStatus({
         hash,
         networkId,
+        useBackend: true,
         clock: ledgerClock,
         onUpdate: (snapshot) => {
           if (watchTokenRef.current !== token) return;
@@ -3910,6 +4125,40 @@ export default function App() {
     } finally {
       setLoading("");
     }
+  };
+
+  // Clear the in-memory backend token when the wallet account or network changes.
+  useEffect(() => {
+    void signOutFromBackend();
+    setBackendSession(null);
+    setBackendAuthError(null);
+  }, [publicKey, networkId]);
+
+  const handleBackendSignIn = async () => {
+    if (!publicKey) return showToast("Connect a wallet first.", "error");
+    setLoading("backendAuth");
+    setBackendAuthError(null);
+    try {
+      const result = await signInToBackend({
+        account: publicKey,
+        networkId,
+        networkPassphrase: activeNetwork.passphrase,
+        sign: (unsignedXdr) => signChallengeWithFreighter(unsignedXdr, publicKey),
+      });
+      setBackendSession(result.session);
+      showToast("Signed in to the backend.");
+    } catch (err) {
+      setBackendAuthError(err.message || "Backend sign-in failed.");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const handleBackendSignOut = async () => {
+    await signOutFromBackend();
+    setBackendSession(null);
+    setBackendAuthError(null);
+    showToast("Signed out of the backend.");
   };
 
   // Issue #511: an issuer account resolves to its home domain first, so the
@@ -4616,6 +4865,8 @@ export default function App() {
     const contractId = activeContractId;
     setBuilderLookupResult(null);
     setBuilderLookupError(null);
+    setEndorsementSimulation(null);
+    setSimulatedEndorsementKey(null);
     if (!contractId) {
       setBuilderLookupError(
         "No contract id configured — deploy first (contracts/README.md)."
@@ -4624,11 +4875,128 @@ export default function App() {
     }
     setLoading("builder-lookup");
     try {
-      setBuilderLookupResult(
-        await readKitewellBuilder(contractId, builderAddress)
+      const result = await readKitewellBuilder(
+        contractId,
+        builderAddress,
+        publicKey
       );
+      setBuilderLookupResult(result);
+      await loadVerification(result.address ?? builderAddress, { force: true });
     } catch (err) {
       setBuilderLookupError(err.message || "Builder lookup failed.");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const endorsementAction =
+    builderLookupResult?.hasEndorsed ? "revoke" : "endorse";
+  const canEndorseLookup = Boolean(
+    publicKey &&
+      builderLookupResult?.viewerRegistered &&
+      builderLookupResult?.registered &&
+      publicKey !== builderLookupResult.address
+  );
+
+  const handleSimulateEndorsement = async () => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = labInfo?.network?.contract?.kitewell;
+    if (!contractId || !builderLookupResult?.address) {
+      return showToast("Look up a registered builder first.", "error");
+    }
+    setLoading("simulate-endorse");
+    setEndorsementSimulation(null);
+    setSimulatedEndorsementKey(null);
+    try {
+      const fees = await simulateEndorsement(
+        publicKey,
+        contractId,
+        builderLookupResult.address,
+        endorsementAction
+      );
+      setEndorsementSimulation(fees);
+      if (fees.error) {
+        showToast(`Simulation failed: ${fees.error}`, "error");
+      } else {
+        setSimulatedEndorsementKey(
+          JSON.stringify([
+            publicKey,
+            networkId,
+            contractId,
+            builderLookupResult.address,
+            endorsementAction,
+          ])
+        );
+      }
+    } catch (err) {
+      const error = err.message || "Simulation failed.";
+      setEndorsementSimulation({
+        error,
+        inclusionFee: null,
+        resourceFee: null,
+        totalFee: null,
+        returnValue: null,
+      });
+      showToast(error, "error");
+    } finally {
+      setLoading("");
+    }
+  };
+
+  const handleEndorseOrRevoke = async () => {
+    if (!publicKey) return showToast("Connect Freighter first.", "error");
+    const contractId = labInfo?.network?.contract?.kitewell;
+    if (!contractId || !builderLookupResult?.address) {
+      return showToast("Look up a registered builder first.", "error");
+    }
+    const expectedSimulationKey = JSON.stringify([
+      publicKey,
+      networkId,
+      contractId,
+      builderLookupResult.address,
+      endorsementAction,
+    ]);
+    if (
+      endorsementSimulation?.error ||
+      simulatedEndorsementKey !== expectedSimulationKey
+    ) {
+      return showToast(
+        "Simulate this endorsement successfully before signing.",
+        "error"
+      );
+    }
+    setLoading("endorse");
+    try {
+      if (endorsementAction === "revoke") {
+        await revokeEndorsementWithFreighter(
+          publicKey,
+          contractId,
+          builderLookupResult.address
+        );
+      } else {
+        await endorseBuilderWithFreighter(
+          publicKey,
+          contractId,
+          builderLookupResult.address
+        );
+      }
+      setBuilderLookupResult(
+        await readKitewellBuilder(
+          contractId,
+          builderLookupResult.address,
+          publicKey
+        )
+      );
+      setEndorsementSimulation(null);
+      setSimulatedEndorsementKey(null);
+      showToast(
+        endorsementAction === "revoke"
+          ? "Endorsement revoked."
+          : "Builder endorsed.",
+        "success"
+      );
+    } catch (err) {
+      showToast(err.message || "Endorsement failed.", "error");
     } finally {
       setLoading("");
     }
@@ -5144,6 +5512,12 @@ export default function App() {
     }
   }, [activeContractId]);
 
+  // Fetch the deployed code entry and its metadata when the Lab is shown.
+  useEffect(() => {
+    if (activeTab !== "Lab") return;
+    refreshCodeTtl();
+  }, [activeTab, refreshCodeTtl]);
+
   const handleExtendCodeTtl = async () => {
     if (!publicKey) return showToast("Connect a wallet first.", "error");
     if (!activeContractId) {
@@ -5290,6 +5664,24 @@ export default function App() {
         setBuilderList((previous) =>
           appendBuilderPage(previous, { ...page, start }, contractId)
         );
+        const addresses = page.rows.map((row) => row.address).filter(Boolean);
+        if (addresses.length > 0) {
+          try {
+            const directory = await fetchDirectoryVerification(addresses, {
+              network: networkId,
+            });
+            setVerifications((previous) => {
+              const next = { ...previous };
+              for (const entry of directory.entries || []) {
+                const key = entry.address || entry.builderAddress;
+                if (key) next[key] = entry;
+              }
+              return next;
+            });
+          } catch {
+            // Directory badges are optional; errors stay display-only.
+          }
+        }
       } catch (err) {
         if (!append) setBuilderList(null);
         setBuilderListError(
@@ -5299,7 +5691,7 @@ export default function App() {
         setLoading("");
       }
     },
-    [activeContractId]
+    [activeContractId, networkId]
   );
 
   const updateSponsorBundleField = (changes) => {
@@ -5753,15 +6145,20 @@ export default function App() {
     }
   };
 
-  const handleDecodeEnvelope = (event) => {
+  const handleDecodeEnvelope = async (event) => {
     event.preventDefault();
     setDecodeError(null);
     setDecodedEnvelope(null);
+    setDecodePending(true);
     try {
+      const { decodeEnvelope } = await import("./envelopeDecoder");
       setDecodedEnvelope(decodeEnvelope(envelopeXdr, activeNetwork.passphrase));
     } catch (error) {
+      globalErrorCollector.record("decode", error);
       setDecodedEnvelope(null);
       setDecodeError(error.message || "Could not decode the envelope.");
+    } finally {
+      setDecodePending(false);
     }
   };
 
@@ -5836,6 +6233,26 @@ export default function App() {
     updateSendForm({ destination, amount: "" });
     setActiveTab("Send");
     showToast("Destination copied to the Send form.", "info");
+  };
+
+  const handlePrepareWithdrawalPayment = (draft) => {
+    updateSendForm({
+      destination: draft.destination,
+      amount: draft.amount || "",
+      assetKey: draft.assetKey || "native",
+      memo: draft.memo || "",
+      memoType: draft.memoType || "text",
+    });
+    setActiveTab("Send");
+    showToast("Anchor withdrawal prepared in the Send form.", "info");
+  };
+
+  const handleNavigateToAnchorAssetTrustline = (asset) => {
+    if (asset?.code && asset?.assetIssuer) {
+      setTrustForm({ code: asset.code, issuer: asset.assetIssuer, limit: "1000000" });
+    }
+    setActiveTab("Assets");
+    showToast(`Add the ${asset?.code || "asset"} trustline in Assets first.`, "info");
   };
 
   const activateTab = (tab) => {
@@ -6154,6 +6571,10 @@ export default function App() {
     handleSponsor,
   ];
 
+  const codeTtlMetaCheck = codeTtl
+    ? checkContractInterfaceVersion(codeTtl.contractMeta || [])
+    : null;
+
   return (
     <div className="app">
       <div className="aurora" aria-hidden="true" />
@@ -6186,6 +6607,35 @@ export default function App() {
             <a
               className="toast__link"
               href={toast.explorerUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View on explorer ↗
+            </a>
+          )}
+          {toast.traceId && (
+            <span className="toast__trace">
+              Trace <code>{toast.traceId}</code>{" "}
+              <button
+                type="button"
+                className="toast__copy"
+                onClick={() => { void copyToClipboardResult(toast.traceId); }}
+              >
+                Copy trace id
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+
+      {awaitingSubmit && (
+        <div className="awaiting-banner" role="status" aria-live="polite">
+          <span className="eyebrow">Submitted, awaiting confirmation</span>
+          <code>{awaitingSubmit.hash}</code>{" "}
+          {awaitingSubmit.explorerUrl && (
+            <a
+              className="toast__link"
+              href={awaitingSubmit.explorerUrl}
               target="_blank"
               rel="noreferrer"
             >
@@ -6263,6 +6713,12 @@ export default function App() {
         </div>
         <LatestLedgerHeader networkId={networkId} clock={ledgerClock} />
         <ConnectivityBadge phase={connection.phase} />
+        <CapabilityStatusChip
+          networkId={networkId}
+          activePassphrase={activeNetwork.passphrase}
+          walletPassphrase={walletState?.networkPassphrase}
+        />
+        <NetworkHealthPanel network={activeNetwork} />
         <div className="network">
           <span className="eyebrow">Network</span>
           <select
@@ -6346,6 +6802,22 @@ export default function App() {
             </form>
           </details>
         </div>
+        <label className="theme-select" htmlFor="theme-select">
+          <span className="eyebrow">Theme</span>
+          <select
+            id="theme-select"
+            className="input input--compact"
+            value={theme}
+            onChange={(event) => setTheme(event.target.value)}
+            aria-label="Theme"
+          >
+            {THEME_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </header>
 
       <main className="main">
@@ -6403,6 +6875,11 @@ export default function App() {
                   Explorer ↗
                 </a>
               </div>
+              {qrCodePending && (
+                <div className="qr-code-panel qr-code-panel--loading">
+                  <PanelSkeleton label="QR code" />
+                </div>
+              )}
               {qrCodeDataUrl && (
                 <div className="qr-code-panel">
                   <img
@@ -6539,6 +7016,22 @@ export default function App() {
           onClick={() => downloadTxLog({ toJSON: () => JSON.stringify(submitted, null, 2) })}>
           Export submitted transactions
         </button>}
+        <NotificationCentre
+          publicKey={publicKey}
+          networkId={networkId}
+          ownTxHashes={submitted.map((entry) => entry.hash).filter(Boolean)}
+          nativeBalance={nativeBalance?.balance ?? null}
+          minimumBalance={
+            baseReserveInStroops != null && accountDetails
+              ? calculateMinimumBalance(
+                  baseReserveInStroops,
+                  accountDetails.subentryCount ?? 0
+                )
+              : null
+          }
+          onNavigate={activateTab}
+        />
+
         <UpdatePrompt ready={updateReady} />
         <OfflineNotice
           phase={connection.phase}
@@ -6555,6 +7048,9 @@ export default function App() {
           aria-labelledby={`tab-${tabSlug(activeTab)}`}
           tabIndex={0}
         >
+          {/* A panel failure stays inside this boundary; the header and tabs keep working. */}
+          <PanelBoundary name={activeTab} networkId={networkId}>
+            <Suspense fallback={<PanelSkeleton label={`${activeTab} panel`} />}>
           {/* A disabled fieldset disables every control inside it, so nothing offline can build, sign or submit. */}
           <fieldset className="panel__fence" disabled={Boolean(actionBlockReason(connection.phase, activeTab))}>
           {lookalikePrompt && (
@@ -6849,10 +7345,23 @@ export default function App() {
                       placeholder="G..."
                       required
                     />
+                    <MemoRequiredNotice
+                      idPrefix="merge"
+                      check={mergeMemoCheck.check}
+                      checking={mergeMemoCheck.checking}
+                      hasMemo={false}
+                      canAddMemo={false}
+                      confirmedWithoutMemo={mergeMemoCheck.confirmedWithoutMemo}
+                      onConfirmChange={mergeMemoCheck.setConfirmedWithoutMemo}
+                    />
                     <button
                       className="btn btn--primary"
                       type="submit"
-                      disabled={loading === "merge" || mergeBlockers.length > 0}
+                      disabled={
+                        loading === "merge" ||
+                        mergeBlockers.length > 0 ||
+                        mergeMemoCheck.isBlocked
+                      }
                     >
                       {loading === "merge" ? (
                         <>
@@ -7446,6 +7955,22 @@ export default function App() {
                 </div>
               )}
 
+              <ClaimableCreatePanel
+                publicKey={publicKey}
+                balances={balances}
+                baseReserveStroops={baseReserveInStroops}
+                loading={loading}
+                onCreate={handleCreateClaimable}
+              />
+
+              <EscrowPanel
+                publicKey={publicKey}
+                networkId={networkId}
+                balances={balances}
+                baseReserveStroops={baseReserveInStroops}
+                showToast={showToast}
+              />
+
               <div className="section">
                 <h3 className="subhead">Claimable balances you can claim</h3>
                 {claimableToClaim.length > 0 ? (
@@ -7454,7 +7979,19 @@ export default function App() {
                       <li key={balance.id} className="balance-row">
                         <div>
                           <strong>{balance.amount} {balance.asset}</strong>
-                          {balance.claimStatus === "not-yet" ? (
+                          {balance.predicateDescription && (
+                            <span className="muted">
+                              {balance.predicateDescription}
+                            </span>
+                          )}
+                          {balance.predicateTree?.length > 0 && (
+                            <pre className="muted">
+                              {balance.predicateTree.join("\n")}
+                            </pre>
+                          )}
+                          {balance.claimStatus === "expired" ? (
+                            <span className="muted">No longer claimable</span>
+                          ) : balance.claimStatus === "not-yet" ? (
                             <span className="muted">
                               Not yet claimable — opens{" "}
                               {new Date(balance.claimOpensAt).toLocaleString()}
@@ -8495,13 +9032,15 @@ export default function App() {
           )}
 
           {activeTab === "Compose" && (
-            <ComposePanel
-              key={`${networkId}:${publicKey ?? ""}`}
-              publicKey={publicKey}
-              networkId={networkId}
-              network={activeNetwork}
-              contacts={contacts}
-            />
+            <PanelBoundary name="Compose" networkId={networkId}>
+              <OperationComposer
+                key={`${networkId}:${publicKey ?? ""}`}
+                publicKey={publicKey}
+                balances={balances}
+                showToast={showToast}
+                network={activeNetwork}
+              />
+            </PanelBoundary>
           )}
 
           {activeTab === "Contacts" && (
@@ -8580,6 +9119,15 @@ export default function App() {
                     account).
                   </p>
                 )}
+                <MemoRequiredNotice
+                  idPrefix="send"
+                  check={sendMemoCheck.check}
+                  checking={sendMemoCheck.checking}
+                  hasMemo={sendMemoCheck.hasMemo}
+                  canAddMemo={true}
+                  confirmedWithoutMemo={sendMemoCheck.confirmedWithoutMemo}
+                  onConfirmChange={sendMemoCheck.setConfirmedWithoutMemo}
+                />
                 <label className="label" htmlFor="send-asset">
                   Asset
                 </label>
@@ -8703,7 +9251,11 @@ export default function App() {
                     className="btn btn--secondary"
                     type="button"
                     onClick={handlePreviewEnvelope}
-                    disabled={loading === "preview" || requireWallet}
+                    disabled={
+                      loading === "preview" ||
+                      requireWallet ||
+                      sendMemoCheck.isBlocked
+                    }
                   >
                     {loading === "preview" ? (
                       <>
@@ -8720,7 +9272,8 @@ export default function App() {
                       loading === "send" ||
                       loading === "preview" ||
                       signingConfirmationOpen ||
-                      requireWallet
+                      requireWallet ||
+                      sendMemoCheck.isBlocked
                     }
                   >
                     {loading === "send" ? (
@@ -8839,6 +9392,16 @@ export default function App() {
             </div>
           )}
 
+          {activeTab === "Send" && (
+            <BatchPayoutPanel
+              publicKey={publicKey}
+              networkId={networkId}
+              balances={balances}
+              baseReserveStroops={baseReserveInStroops}
+              showToast={showToast}
+            />
+          )}
+
           {activeTab === "Path" && (
             <div className="section">
               <h2>Path payment</h2>
@@ -8876,6 +9439,15 @@ export default function App() {
                   networkId={networkId}
                   network={activeNetwork}
                   required
+                />
+                <MemoRequiredNotice
+                  idPrefix="path"
+                  check={pathMemoCheck.check}
+                  checking={pathMemoCheck.checking}
+                  hasMemo={false}
+                  canAddMemo={false}
+                  confirmedWithoutMemo={pathMemoCheck.confirmedWithoutMemo}
+                  onConfirmChange={pathMemoCheck.setConfirmedWithoutMemo}
                 />
 
                 <label className="label" htmlFor="path-send-asset">
@@ -9121,7 +9693,11 @@ export default function App() {
                 <button
                   className="btn btn--primary"
                   type="submit"
-                  disabled={loading === "path" || requireWallet}
+                  disabled={
+                    loading === "path" ||
+                    requireWallet ||
+                    pathMemoCheck.isBlocked
+                  }
                 >
                   {loading === "path" ? (
                     <>
@@ -9516,7 +10092,9 @@ export default function App() {
                   operation will appear here.
                 </p>
               )}
-              <TransactionHashLookup key={networkId} />
+              <PanelBoundary name="Transaction hash lookup" networkId={networkId}>
+                <TransactionHashLookup key={networkId} networkId={networkId} />
+              </PanelBoundary>
             </div>
           )}
 
@@ -10202,7 +10780,9 @@ export default function App() {
                     </div>
                   )}
                   {labState ? (
-                    <LabContractState labState={labState} publicKey={publicKey} />
+                    <PanelBoundary name="Lab contract state" networkId={networkId}>
+                      <LabContractState labState={labState} publicKey={publicKey} />
+                    </PanelBoundary>
                   ) : (
                     <p className="muted">
                       {activeContractId
@@ -10220,25 +10800,27 @@ export default function App() {
                       </p>
                     </div>
                   )}
-                  <LabAdminPanel
-                    adminState={adminState}
-                    publicKey={publicKey}
-                    paused={registrationPaused}
-                    proposeAdminForm={proposeAdminForm}
-                    setProposeAdminForm={setProposeAdminForm}
-                    onProposeAdmin={handleProposeAdmin}
-                    onAcceptAdmin={handleAcceptAdmin}
-                    onSetPaused={handleSetPaused}
-                    onGrantRole={handleGrantRole}
-                    onRevokeRole={handleRevokeRole}
-                    onModerateRemove={handleModerateRemove}
-                    onLiftBlock={handleLiftBlock}
-                    onLookupBuilder={handleLookupBuilder}
-                    onExecuteAction={handleExecuteAction}
-                    onCancelAction={handleCancelAction}
-                    loading={loading}
-                    Spinner={Spinner}
-                  />
+                  <PanelBoundary name="Lab admin" networkId={networkId}>
+                    <LabAdminPanel
+                      adminState={adminState}
+                      publicKey={publicKey}
+                      paused={registrationPaused}
+                      proposeAdminForm={proposeAdminForm}
+                      setProposeAdminForm={setProposeAdminForm}
+                      onProposeAdmin={handleProposeAdmin}
+                      onAcceptAdmin={handleAcceptAdmin}
+                      onSetPaused={handleSetPaused}
+                      onGrantRole={handleGrantRole}
+                      onRevokeRole={handleRevokeRole}
+                      onModerateRemove={handleModerateRemove}
+                      onLiftBlock={handleLiftBlock}
+                      onLookupBuilder={handleLookupBuilder}
+                      onExecuteAction={handleExecuteAction}
+                      onCancelAction={handleCancelAction}
+                      loading={loading}
+                      Spinner={Spinner}
+                    />
+                  </PanelBoundary>
                   {labStateError && (
                     <div className="info-box info-box--warning">
                       <span className="eyebrow">Contract state</span>
@@ -10321,6 +10903,7 @@ export default function App() {
                                 <span className="muted balance-row__issuer">
                                   <AddressDisplay address={row.address} />
                                 </span>
+                                <VerificationBadge verification={verifications[row.address]} />
                               </div>
                             </li>
                           ))}
@@ -10394,8 +10977,105 @@ export default function App() {
                       ) : (
                         <span className="muted">{builderLookupResult.label}</span>
                       )}
+                      <p className="muted">
+                        Endorsements received: {builderLookupResult.received ?? 0}
+                        {" · "}
+                        given: {builderLookupResult.given ?? 0}
+                      </p>
+                      {canEndorseLookup && (
+                        <div className="form">
+                          <button
+                            className="btn btn--secondary"
+                            type="button"
+                            onClick={handleSimulateEndorsement}
+                            disabled={
+                              loading === "simulate-endorse" ||
+                              loading === "endorse"
+                            }
+                          >
+                            {loading === "simulate-endorse"
+                              ? "Simulating…"
+                              : endorsementAction === "revoke"
+                                ? "Simulate revoke"
+                                : "Simulate endorse"}
+                          </button>
+                          <button
+                            className="btn btn--primary"
+                            type="button"
+                            onClick={handleEndorseOrRevoke}
+                            disabled={
+                              loading === "endorse" ||
+                              loading === "simulate-endorse" ||
+                              !simulatedEndorsementKey
+                            }
+                          >
+                            {loading === "endorse"
+                              ? "Signing in Freighter…"
+                              : endorsementAction === "revoke"
+                                ? "Sign & revoke"
+                                : "Sign & endorse"}
+                          </button>
+                          {endorsementSimulation && (
+                            <p className="muted">
+                              {endorsementSimulation.error
+                                ? `Simulation failed: ${endorsementSimulation.error}`
+                                : `Simulation ok. Inclusion fee ${endorsementSimulation.inclusionFee ?? "n/a"} stroops, resource fee ${endorsementSimulation.resourceFee ?? "n/a"} stroops.`}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      <VerificationBadge
+                        verification={
+                          verifications[builderLookupResult.address ?? builderAddress]
+                        }
+                      />
                     </div>
                   )}
+
+                  <div className="info-box">
+                    <span className="eyebrow">Home-domain verification</span>
+                    {publicKey ? (
+                      <>
+                        <VerificationBadge verification={verifications[publicKey]} />
+                        <p className="muted">
+                          {verifications[publicKey]?.checkedAt
+                            ? `Checked: ${verifications[publicKey].checkedAt}`
+                            : "No verification result yet."}
+                        </p>
+                        <button
+                          className="btn btn--secondary btn--sm"
+                          type="button"
+                          onClick={() => loadVerification(publicKey, { force: true })}
+                          disabled={verificationLoading}
+                        >
+                          {verificationLoading ? (
+                            <>
+                              <Spinner /> Checking…
+                            </>
+                          ) : (
+                            "Check again"
+                          )}
+                        </button>
+                      </>
+                    ) : (
+                      <p className="muted">Connect a wallet to check its builder badge.</p>
+                    )}
+                  </div>
+                  <div className="info-box info-box--warning">
+                    <span className="eyebrow">Builder self-check guidance</span>
+                    <p className="muted">
+                      Set a <code>home_domain</code> on your account with
+                      <code>setOptions</code>, host
+                      <code>https://&lt;domain&gt;/.well-known/stellar.toml</code>, and list
+                      your address in its top-level <code>ACCOUNTS</code> array. Then click
+                      &quot;Check again&quot;.
+                    </p>
+                    <pre className="code-block">
+{`ACCOUNTS = [
+  "${publicKey || "G..."}"
+]`}
+                    </pre>
+                  </div>
 
                   <form className="form" onSubmit={handleRegister}>
                     <label className="label" htmlFor="builder-name">
@@ -11235,6 +11915,36 @@ export default function App() {
                       </button>
                     </div>
                   )}
+                  {codeTtl && (
+                    <div className="info-box">
+                      <span className="eyebrow">Contract metadata</span>
+                      {codeTtl.contractMeta?.length ? (
+                        <>
+                          <div className="metadata-grid">
+                            {codeTtl.contractMeta.map((entry, index) => (
+                              <div key={`${entry.key}-${index}`}>
+                                <span className="metadata-label">{entry.key}</span>
+                                <span className="metadata-value">{entry.value}</span>
+                              </div>
+                            ))}
+                          </div>
+                          {codeTtlMetaCheck && !codeTtlMetaCheck.ok && (
+                            <div className="info-box info-box--warning" style={{ marginTop: 8 }}>
+                              <p className="muted">{codeTtlMetaCheck.message}</p>
+                            </div>
+                          )}
+                          {codeTtlMetaCheck?.ok && (
+                            <p className="muted">
+                              Interface version {codeTtlMetaCheck.actual} matches this Lab
+                              (expected {EXPECTED_INTERFACE_VERSION}).
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <p className="muted">No metadata</p>
+                      )}
+                    </div>
+                  )}
 
                   <div className="section__row">
                     <div className="subhead">Contract event tail</div>
@@ -11369,10 +12079,21 @@ export default function App() {
                 <div className="section__row">
                   <h2>Signer weights & thresholds</h2>
                   <p className="muted">
-                    Manage account thresholds and signer weights. Weights are 0–255.
-                    A weight of 0 removes a signer.
+                    Plan signer, master-weight and threshold changes as one change. It is
+                    checked before signing, ordered safely, and can pre-authorise a recovery.
+                    Weights are 0–255; a weight of 0 removes a signer.
                   </p>
                 </div>
+                <PanelBoundary name="Signer plan" networkId={networkId}>
+                  <SignerPlanPanel
+                    publicKey={publicKey}
+                    accountDetails={accountDetails}
+                    baseReserveInStroops={baseReserveInStroops}
+                    networkPassphrase={activeNetwork.passphrase}
+                    onToast={showToast}
+                    onApplied={refreshAccountDetails}
+                  />
+                </PanelBoundary>
                 {accountDetails ? (
                   <div className="metadata-grid">
                     <div>
@@ -11516,7 +12237,9 @@ export default function App() {
                   </div>
                 )}
               </div>
-              <MultisigCosignPanel walletName={walletName} publicKey={publicKey} onToast={showToast} seedXdr={cosignSeed} />
+              <PanelBoundary name="Multisig cosign" networkId={networkId}>
+                <MultisigCosignPanel walletName={walletName} publicKey={publicKey} onToast={showToast} seedXdr={cosignSeed} />
+              </PanelBoundary>
               {!labInfo && !labError && (
                 <p className="muted">Open this tab to probe the backend.</p>
               )}
@@ -11542,37 +12265,75 @@ export default function App() {
           )}
 
           {activeTab === "Contract data" && (
-            <ContractInspector
-              key={`${activeContractId}-${networkId}-${getActiveNetwork().rpcUrl}`}
-              initialContractId={activeContractId || ""}
-              publicKey={publicKey}
-              networkContext={captureNetworkContext(getActiveNetwork())}
-            />
+            <PanelBoundary name="Contract inspector" networkId={networkId}>
+              <ContractInspector
+                key={`${activeContractId}-${networkId}-${getActiveNetwork().rpcUrl}`}
+                initialContractId={activeContractId || ""}
+                publicKey={publicKey}
+                networkContext={captureNetworkContext(getActiveNetwork())}
+              />
+            </PanelBoundary>
+          )}
+
+          {activeTab === "Contract invoke" && (
+            <PanelBoundary name="Contract invoke" networkId={networkId}>
+              <ContractInvokePanel
+                key={`${activeContractId}-${networkId}-${getActiveNetwork().rpcUrl}`}
+                initialContractId={activeContractId || ""}
+                publicKey={publicKey}
+                networkId={networkId}
+                networkContext={captureNetworkContext(getActiveNetwork())}
+                walletName={walletName}
+                onToast={showToast}
+              />
+            </PanelBoundary>
+          )}
+
+          {activeTab === "Anchor" && (
+            <PanelBoundary name="Anchor transfers" networkId={networkId}>
+              <AnchorTransferPanel
+                key={`${publicKey || "anon"}-${networkId}-${getActiveNetwork().horizonUrl}`}
+                publicKey={publicKey}
+                networkId={networkId}
+                networkContext={captureNetworkContext(getActiveNetwork())}
+                balances={balances}
+                walletName={walletName}
+                onPrepareWithdrawalPayment={handlePrepareWithdrawalPayment}
+                onNavigateToAssets={handleNavigateToAnchorAssetTrustline}
+                onToast={showToast}
+              />
+            </PanelBoundary>
           )}
 
           {activeTab === "Commit-reveal" && (
-            <CommitRevealPanel
-              key={`${activeContractId}-${networkId}-${getActiveNetwork().rpcUrl}`}
-              initialContractId={activeContractId || ""}
-              publicKey={publicKey}
-              networkContext={captureNetworkContext(getActiveNetwork())}
-            />
+            <PanelBoundary name="Commit-reveal" networkId={networkId}>
+              <CommitRevealPanel
+                key={`${activeContractId}-${networkId}-${getActiveNetwork().rpcUrl}`}
+                initialContractId={activeContractId || ""}
+                publicKey={publicKey}
+                networkContext={captureNetworkContext(getActiveNetwork())}
+              />
+            </PanelBoundary>
           )}
 
           {activeTab === "Portfolio" && (
-            <AccountPortfolio
-              key={`${networkId}-${getActiveNetwork().horizonUrl}`}
-              networkId={networkId}
-              network={getActiveNetwork()}
-            />
+            <PanelBoundary name="Account portfolio" networkId={networkId}>
+              <AccountPortfolio
+                key={`${networkId}-${getActiveNetwork().horizonUrl}`}
+                networkId={networkId}
+                network={getActiveNetwork()}
+              />
+            </PanelBoundary>
           )}
 
           {activeTab === "Full export" && (
-            <AccountOperationExport
-              key={`${publicKey}-${networkId}-${getActiveNetwork().horizonUrl}`}
-              publicKey={publicKey}
-              horizonUrl={getActiveNetwork().horizonUrl}
-            />
+            <PanelBoundary name="Account operation export" networkId={networkId}>
+              <AccountOperationExport
+                key={`${publicKey}-${networkId}-${getActiveNetwork().horizonUrl}`}
+                publicKey={publicKey}
+                horizonUrl={getActiveNetwork().horizonUrl}
+              />
+            </PanelBoundary>
           )}
 
           {activeTab === "History" && (
@@ -12380,6 +13141,41 @@ export default function App() {
             </div>
           )}
 
+          {activeTab === "Pending" && (
+            <div className="section">
+              <div className="section__row">
+                <h2>Pending transactions</h2>
+                <button
+                  className="btn btn--secondary"
+                  type="button"
+                  onClick={refreshPending}
+                  disabled={!publicKey}
+                >
+                  Refresh
+                </button>
+              </div>
+              {!publicKey ? (
+                <p className="muted">Connect Freighter to read the pending transaction queue.</p>
+              ) : pendingError ? (
+                <div className="info-box info-box--warning" role="alert">
+                  <span className="eyebrow">Pending queue</span>
+                  <p className="muted">{pendingError}</p>
+                </div>
+              ) : pendingTransactions.length ? (
+                <ul className="balance-list">
+                  {pendingTransactions.map((tx) => (
+                    <li key={tx.hash} className="balance-row">
+                      <code>{tx.hash}</code>
+                      <span className="muted">Fee {tx.fee || "—"} · {tx.status}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">No pending transactions.</p>
+              )}
+            </div>
+          )}
+
           {activeTab === "Web auth" && (
             <div className="section">
               <h2>Web authentication</h2>
@@ -12388,6 +13184,71 @@ export default function App() {
                 what the returned session says. The session lives in this panel only — it is
                 never stored.
               </p>
+
+              <div className="info-box">
+                <span className="eyebrow">Backend session</span>
+                <p className="muted">
+                  Sign in to the Kitewell backend with a SEP-10 challenge. The token stays in
+                  memory only and is cleared on disconnect, account change and network change.
+                </p>
+                {backendSession ? (
+                  <>
+                    <div className="metadata-grid">
+                      <div>
+                        <span className="metadata-label">Subject</span>
+                        <span className="metadata-value">{shortenAddress(backendSession.subject)}</span>
+                      </div>
+                      <div>
+                        <span className="metadata-label">Expires</span>
+                        <span className="metadata-value">
+                          {formatCreatedAt(backendSession.expiresAtMs) ?? "—"}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      className="btn btn--secondary"
+                      type="button"
+                      onClick={handleBackendSignOut}
+                    >
+                      Sign out of backend
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="btn btn--primary"
+                    type="button"
+                    disabled={loading === "backendAuth" || requireWallet}
+                    onClick={handleBackendSignIn}
+                  >
+                    {loading === "backendAuth" ? "Signing in…" : "Sign in to the backend"}
+                  </button>
+                )}
+                {backendAuthError && <p className="muted" role="alert">{backendAuthError}</p>}
+                <label className="label" htmlFor="submit-mode">
+                  Transaction submission
+                </label>
+                <select
+                  id="submit-mode"
+                  className="input"
+                  value={submitMode}
+                  onChange={(event) => {
+                    const next = setSubmitMode(event.target.value);
+                    setSubmitModeState(next);
+                    showToast(
+                      next === "backend"
+                        ? "Submissions go through the backend."
+                        : "Submissions go directly to the network."
+                    );
+                  }}
+                >
+                  <option value="direct">Direct to Horizon / Soroban RPC (default)</option>
+                  <option value="backend">Through the backend (idempotent, durable)</option>
+                </select>
+                <p className="muted">
+                  Falls back to direct submission when the backend is unreachable before the
+                  request is accepted.
+                </p>
+              </div>
 
               <form className="form" onSubmit={handleWebAuth}>
                 <label className="label" htmlFor="webauth-endpoint">
@@ -12519,6 +13380,7 @@ export default function App() {
                 </button>
               </form>
 
+              {decodePending && <PanelSkeleton label="envelope decoder" />}
               {decodeError && (
                 <div className="info-box info-box--warning">
                   <span className="eyebrow">Decode failed</span>
@@ -12892,6 +13754,8 @@ export default function App() {
             </div>
           )}
           </fieldset>
+            </Suspense>
+          </PanelBoundary>
         </section>
       </main>
 

@@ -12,6 +12,9 @@ On-chain builder check-in for the Kitewell Testnet experience.
 | `propose_admin(admin, new_admin)` | Queues a successor proposal |
 | `accept_admin(new_admin)` | Pending admin accepts and takes over |
 | `set_paused(admin, paused)` | Pause immediately; unpause is queued |
+| `set_pause(caller, scopes, until_ledger)` | Pause `register` (1), `rename` (2), `unregister` (4) or every builder write (8) at once, optionally until a ledger; admin or pauser. A scope can be extended, not shortened |
+| `clear_pause(caller, scopes)` | Queue the removal of pause scopes (`ClearPause` action, same delay as unpause); admin or pauser |
+| `pause_state()` | Active scopes and their expiry ledgers |
 | `grant_role(admin, address, role)` | Queues a grant of `Admin`, `Pauser`, or `Moderator` |
 | `revoke_role(admin, address, role)` | Queues a role revoke |
 | `schedule(admin, action)` | Queues a privileged action and returns its id |
@@ -21,11 +24,17 @@ On-chain builder check-in for the Kitewell Testnet experience.
 | `get_min_delay()` | Current minimum delay in ledgers |
 | `has_role(address, role)` | Whether an address holds a role |
 | `list_role_members(role, start, limit)` | Page addresses that hold a role |
+| `interface_version()` | Interface revision (`u32`), matching the Wasm `interface_version` metadata entry |
 | `lab_name()` | Returns `"Kitewell"` |
 | `builder_count()` | Number of unique registered builders |
 | `register(caller, name)` | Auth-gated check-in; stores nickname |
 | `unregister(caller)` | Auth-gated check-out; removes the caller's row |
 | `get_builder(address)` | Lookup nickname |
+| `endorse(from, to)` | Auth-gated endorsement from one registered builder to another |
+| `revoke_endorsement(from, to)` | Auth-gated removal of that endorsement |
+| `endorsement_counts(address)` | Received and given endorsement totals |
+| `has_endorsed(from, to)` | Whether `from` currently endorses `to` |
+| `list_endorsers(address, start, limit)` | Paged endorsers, same page cap as `list_builders` |
 
 ## Behavior notes
 
@@ -49,12 +58,32 @@ saturating subtraction, so it can never go below zero). It is rejected with
 while the registry is paused, matching `register`. Because a removed builder is
 no longer counted, a later `register` for the same address counts as new again.
 
-**TTL extend on write.** `register` is the only method that extends storage
-TTL. When a new builder is added it extends the instance storage TTL with
+**TTL extend on write.** `register` extends the instance storage TTL with
 `extend_ttl(1000, 5000)` alongside the counter update, and it always extends the
 persistent `(KITEWELL, caller)` entry TTL with `extend_ttl(1000, 5000)` after
-writing the name. Reads never extend TTL, so a long-idle registry can still
+writing the name. Endorsement writes extend the given and received
+lists they store. Reads never extend TTL, so a long-idle registry can still
 require a write to keep entries live.
+
+**Endorsements.** `endorse(from, to)` requires `from`'s auth, both addresses
+registered, and an unpaused registry. Self-endorsement (`SelfEndorsement`,
+`16`) and a repeat of the same pair (`AlreadyEndorsed`, `17`) are rejected, and
+`revoke_endorsement` of a pair that does not exist returns `NotEndorsed`
+(`18`). Each builder may give at most 10 endorsements at once
+(`EndorsementCap`, `19`) and hold at most 20 (`EndorsementReceivedCap`, `20`).
+Storage keeps two persistent lists per address: the builders it endorses and
+the builders endorsing it. Both are capped, so `endorse` and
+`revoke_endorsement` read and write those two lists only, and no call probes
+one key per registered builder. `endorsement_counts` returns the two list
+lengths and `list_endorsers` pages the received list in endorsement order with
+the same page cap as `list_builders`. `start` past the end and `limit` of zero
+return an empty page.
+
+**Removal and endorsements.** `unregister` and `moderate_remove` drop the
+leaving builder from the list of every address its own two lists name, then
+delete those two lists. That is at most 30 other lists, whatever the size of
+the registry, so the cleanup always fits one transaction. A later re-register
+starts at zero and does not revive old endorsements.
 
 ## Admin transfer (two-step)
 
@@ -109,6 +138,8 @@ only on success: a call that returns an error (`EmptyName`, `Paused`,
 | `paused` | `("paused",)` | `paused` (`bool`) | every successful `set_paused` |
 | `role_granted` | `("role_granted", address)` | `Role` | every successful role grant |
 | `role_revoked` | `("role_revoked", address)` | `Role` | every successful role revoke |
+| `endorse` | `("endorse", from, to)` | empty map | every successful `endorse` |
+| `revoke` | `("revoke", from, to)` | empty map | every successful `revoke_endorsement` |
 | `scheduled` | `("scheduled", id)` | proposer | every successful `schedule` |
 | `executed` | `("executed", id)` | caller | every successful `execute` |
 | `cancelled` | `("cancelled", id)` | admin | every successful `cancel` |
@@ -130,6 +161,62 @@ exactly, including that a rejected call publishes nothing. Note that
 `env.events().all()` exposes only the events of the most recent contract
 invocation, which is why each assertion is taken right after the call it
 describes.
+
+## Contract metadata
+
+Every workspace crate writes SEP-46 entries into the `contractmetav0` Wasm
+custom section with `contractmeta!`:
+
+| Key | Value |
+|-----|-------|
+| `name` | Human name of the contract |
+| `desc` | Short description |
+| `source_repo` | Source repository URL |
+| `version` | Crate version from `CARGO_PKG_VERSION` |
+| `interface_version` | Integer interface revision (string form) |
+| `commit` | Build commit, only when `KITEWELL_BUILD_COMMIT` (or `GIT_COMMIT`, `BUILD_COMMIT`) is set at build time |
+
+The registry exposes `interface_version() -> u32`, which returns the same
+constant as its `interface_version` metadata entry. A unit test asserts that
+the two values match. The build commit entry is absent in local builds unless
+`KITEWELL_BUILD_COMMIT` is set. Metadata is not signed or attested, and it does
+not make builds reproducible.
+
+### Interface version policy
+
+Increase `interface_version` when a change breaks an existing caller or
+indexer:
+
+- a public function is removed or renamed;
+- a function argument or return type changes;
+- an error code or stored enum changes meaning or shape;
+- an event's topics or data layout changes.
+
+Do not change `interface_version` for compatible or additive changes:
+
+- a new function or a new read-only entry point;
+- a new event kind;
+- documentation, comments, or refactoring that keeps the interface;
+- bug fixes that keep signatures and event shapes;
+- metadata entries other than `interface_version`.
+
+Build with a commit stamp when available (local builds may omit it):
+
+```bash
+KITEWELL_BUILD_COMMIT=$(git rev-parse HEAD) \
+  stellar contract build --manifest-path contracts/kitewell/Cargo.toml
+```
+
+Read the metadata back from a built Wasm:
+
+```bash
+stellar contract info meta --wasm contracts/target/wasm32v1-none/release/kitewell.wasm
+```
+
+The Lab tab fetches the deployed code entry through Soroban RPC, decodes the
+metadata, and warns when `interface_version` differs from the version the
+frontend expects. A contract deployed before this change has no custom
+entries and shows "No metadata".
 
 ## Contract accounts (C addresses)
 

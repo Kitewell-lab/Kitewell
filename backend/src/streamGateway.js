@@ -1,7 +1,13 @@
+import { randomUUID } from "node:crypto";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { mapTransactionFee } from "./transactionFee.js";
+import {
+  SHARED_STATE_PREFIX,
+  createMemorySharedState,
+  sharedKey,
+} from "./sharedState.js";
 
-export const STREAM_LIMITS = Object.freeze({ perClient: 4, connections: 100, upstreams: 100, sendBytes: 64 * 1024, replay: 128, lingerMs: 5000, heartbeatMs: 15000 });
+export const STREAM_LIMITS = Object.freeze({ perClient: 4, connections: 100, upstreams: 100, sendBytes: 64 * 1024, replay: 128, lingerMs: 5000, heartbeatMs: 15000, leaseMs: 30000 });
 const TYPES = ["payments", "effects"];
 
 export function encodeStreamId(cursors) {
@@ -43,12 +49,25 @@ function payment(record, explorerBase) {
 }
 
 /** One instance belongs to one Express app. Horizon builders are never shared across requests. */
-export function createStreamGateway({ serverFor, invalidate, limits = {} }) {
+export function createStreamGateway({
+  serverFor,
+  invalidate,
+  limits = {},
+  tracer = null,
+  targetHostFor = () => "unknown",
+  state,
+  prefix = SHARED_STATE_PREFIX,
+  instanceId = randomUUID(),
+  onStoreError,
+  onStoreOk,
+}) {
   const settings = { ...STREAM_LIMITS, ...limits };
+  const shared = state || createMemorySharedState();
   const streams = new Map();
   const clients = new Set();
-  const counts = new Map();
   let closed = false;
+  const globalClientsKey = sharedKey(prefix, "stream", "clients");
+  const addressKey = (address) => sharedKey(prefix, "stream", "clients", address);
 
   function send(client, type, data, id) {
     if (client.closed) return;
@@ -62,14 +81,54 @@ export function createStreamGateway({ serverFor, invalidate, limits = {} }) {
     client.res.write(frame);
   }
 
+  function releaseLeases(client) {
+    if (!client.member) return;
+    const member = client.member;
+    client.member = null;
+    try {
+      for (const key of [addressKey(client.address), globalClientsKey]) {
+        const result = shared.removeSetMember(key, member);
+        if (result && typeof result.then === "function") {
+          result.catch((error) => onStoreError?.("streams", error));
+        }
+      }
+    } catch (error) {
+      onStoreError?.("streams", error);
+    }
+  }
+
+  function refreshLeases(client) {
+    if (client.closed || !client.member) return;
+    const member = client.member;
+    for (const key of [addressKey(client.address), globalClientsKey]) {
+      try {
+        const result = shared.refreshSetMember(key, member, settings.leaseMs);
+        if (result && typeof result.then === "function") {
+          result.then(
+            (refreshed) => {
+              if (refreshed === false) onStoreError?.("streams", new Error("stream lease expired"));
+              else onStoreOk?.();
+            },
+            (error) => onStoreError?.("streams", error),
+          );
+        } else if (result === false) {
+          onStoreError?.("streams", new Error("stream lease expired"));
+        } else {
+          onStoreOk?.();
+        }
+      } catch (error) {
+        onStoreError?.("streams", error);
+      }
+    }
+  }
+
   function detach(client) {
     if (client.closed) return;
     client.closed = true;
     clearInterval(client.heartbeat);
+    clearInterval(client.leaseRefresh);
     clients.delete(client);
-    const count = counts.get(client.address) - 1;
-    if (count) counts.set(client.address, count);
-    else counts.delete(client.address);
+    releaseLeases(client);
     for (const stream of client.streams) {
       stream.clients.delete(client);
       if (!stream.clients.size) {
@@ -91,12 +150,36 @@ export function createStreamGateway({ serverFor, invalidate, limits = {} }) {
     stream.stop?.();
     stream.stop = null;
     stream.retry = null;
+    if (stream.reconnectSpan) {
+      tracer?.endSpan(stream.reconnectSpan, { attributes: { outcome: "stopped" } });
+      stream.reconnectSpan = null;
+    }
   }
 
   function open(stream) {
     stream.retry = null;
     if (closed || !stream.clients.size) return;
     const generation = ++stream.generation;
+    const spanAttributes = {
+      "server.address": stream.targetHost,
+      "stream.operation": stream.type,
+      "stream.type": stream.type,
+      "stellar.account": stream.account,
+    };
+    let openSpan = null;
+    if (tracer && stream.trace) {
+      // Any pending reconnect span ends now that a connection attempt starts.
+      if (stream.reconnectSpan) {
+        tracer.endSpan(stream.reconnectSpan, { attributes: { outcome: "connected" } });
+        stream.reconnectSpan = null;
+      }
+      openSpan = tracer.startSpan({
+        name: "stream.open",
+        kind: "CLIENT",
+        parent: stream.trace,
+        attributes: spanAttributes,
+      });
+    }
     try {
       let builder = serverFor(stream.network)[stream.type]().forAccount(stream.account).cursor(stream.lastToken || "now");
       if (stream.type === "payments" && typeof builder.join === "function") builder = builder.join("transactions");
@@ -117,12 +200,26 @@ export function createStreamGateway({ serverFor, invalidate, limits = {} }) {
           stream.generation++;
           stream.stop?.();
           stream.stop = null;
+          if (tracer && stream.trace && !stream.reconnectSpan) {
+            stream.reconnectSpan = tracer.startSpan({
+              name: "stream.reconnect",
+              kind: "CLIENT",
+              parent: stream.trace,
+              attributes: { ...spanAttributes, "stream.reason": "upstream-error" },
+            });
+          }
           for (const client of stream.clients) send(client, "reconnecting", { type: stream.type });
           stream.retry = setTimeout(() => open(stream), Math.min(30000, 500 * 2 ** stream.attempt++));
           stream.retry.unref?.();
         },
       });
-    } catch {
+      if (openSpan) tracer?.endSpan(openSpan, { attributes: { outcome: "started" } });
+    } catch (error) {
+      if (openSpan) tracer?.endSpan(openSpan, { error, attributes: { outcome: "error" } });
+      if (stream.reconnectSpan) {
+        tracer?.endSpan(stream.reconnectSpan, { error, attributes: { outcome: "error" } });
+        stream.reconnectSpan = null;
+      }
       for (const client of stream.clients) send(client, "reconnecting", { type: stream.type });
       stream.retry = setTimeout(() => open(stream), Math.min(30000, 500 * 2 ** stream.attempt++));
       stream.retry.unref?.();
@@ -195,7 +292,7 @@ export function createStreamGateway({ serverFor, invalidate, limits = {} }) {
     }
   }
 
-  function handle(req, res, network) {
+  async function handle(req, res, network) {
     if (closed) return res.status(503).json({ error: "Stream gateway is shutting down" });
     const { address: account } = req.params;
     if (!StellarSdk.StrKey.isValidEd25519PublicKey(account)) return res.status(400).json({ error: "Invalid Stellar public key" });
@@ -211,32 +308,76 @@ export function createStreamGateway({ serverFor, invalidate, limits = {} }) {
         cursors.payments = req.query.cursor;
       }
     } catch { return res.status(400).json({ error: "Invalid stream cursor" }); }
-    // socket.remoteAddress is peer controlled only at the network layer; ignore forwarding headers.
-    const address = req.socket.remoteAddress;
-    if ((counts.get(address) || 0) >= settings.perClient || clients.size >= settings.connections) return res.status(429).json({ error: "Stream connection limit reached" });
+    // req.ip honours the app's trust-proxy setting; when that is off it is the
+    // socket peer address and forwarding headers are ignored.
+    const address = req.ip || req.socket?.remoteAddress || "unknown";
     const needed = types.filter((type) => !streams.has(`${network.network}:${account}:${type}`));
     if (streams.size + needed.length > settings.upstreams) return res.status(503).json({ error: "Upstream stream limit reached" });
+
+    const member = `${instanceId}:${randomUUID()}`;
+    const clientKey = addressKey(address);
+    let perAddressAcquired = false;
+    try {
+      perAddressAcquired = await shared.acquireSetMember(clientKey, member, settings.leaseMs, settings.perClient);
+      if (!perAddressAcquired) return res.status(429).json({ error: "Stream connection limit reached" });
+      const globalAcquired = await shared.acquireSetMember(globalClientsKey, member, settings.leaseMs, settings.connections);
+      if (!globalAcquired) {
+        const cleanup = shared.removeSetMember(clientKey, member);
+        if (cleanup && typeof cleanup.catch === "function") cleanup.catch(() => {});
+        return res.status(429).json({ error: "Stream connection limit reached" });
+      }
+      onStoreOk?.();
+    } catch (error) {
+      if (perAddressAcquired) {
+        try {
+          const cleanup = shared.removeSetMember(clientKey, member);
+          if (cleanup && typeof cleanup.catch === "function") cleanup.catch(() => {});
+        } catch { /* the store is already unreachable; leases expire on their own */ }
+      }
+      onStoreError?.("streams", error);
+      return res.status(503).json({ error: "Stream state unavailable" });
+    }
+
     res.status(200).set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", Connection: "keep-alive" });
     res.flushHeaders();
-    const client = { res, address, explorerBase: network.explorerBase, cursors: { ...cursors }, closed: false,
-      streams: [], replaying: new Set(types), pending: new Map(types.map((type) => [type, []])) };
+    const client = { res, address, member, explorerBase: network.explorerBase, cursors: { ...cursors }, closed: false,
+      streams: [], replaying: new Set(types), pending: new Map(types.map((type) => [type, []])),
+      trace: req.trace ? { traceId: req.trace.traceId, spanId: req.trace.spanId, sampled: req.trace.sampled } : null };
     clients.add(client);
-    counts.set(address, (counts.get(address) || 0) + 1);
     req.on("close", () => detach(client));
+    req.on("error", () => detach(client));
+    res.on("close", () => detach(client));
+    res.on("error", () => detach(client));
     client.heartbeat = setInterval(() => {
       if (client.closed) return;
+      // A socket that went away without a close event is cleaned up here as
+      // well; its leases would also expire on their own.
+      if (res.destroyed || res.writableEnded) {
+        detach(client);
+        return;
+      }
       if (res.writableLength + 13 > settings.sendBytes) {
         res.write('event: slow-consumer\ndata: {"reason":"send buffer exceeded"}\n\n');
         detach(client);
       } else res.write(": heartbeat\n\n");
     }, settings.heartbeatMs);
     client.heartbeat.unref?.();
+    client.leaseRefresh = setInterval(
+      () => refreshLeases(client),
+      Math.max(25, Math.min(settings.heartbeatMs, Math.floor(settings.leaseMs / 3))),
+    );
+    client.leaseRefresh.unref?.();
     send(client, "ready", { types });
+    // A long-lived SSE connection must not hold its request span open for
+    // hours: record the connection span now; later upstream work uses short
+    // open/reconnect child spans on the same trace.
+    if (typeof req.trace?.endServerSpan === "function") req.trace.endServerSpan({});
     for (const type of types) {
       const key = `${network.network}:${account}:${type}`;
       let stream = streams.get(key);
       if (!stream) {
-        stream = { key, network: network.network, account, type, clients: new Set(), buffer: [], lastToken: null, generation: 0, attempt: 0 };
+        stream = { key, network: network.network, account, type, clients: new Set(), buffer: [], lastToken: null, generation: 0, attempt: 0,
+          trace: client.trace, targetHost: targetHostFor(network.network), reconnectSpan: null };
         streams.set(key, stream);
       }
       clearTimeout(stream.linger);

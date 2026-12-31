@@ -108,6 +108,75 @@
             "contract_data": {
               "ext": "v0",
               "contract": "CCM2XDY3Y6L7VRFOIQCLE3SILR4O4MHJLM4PNBUNCMTSRCQB7XBJQDTF",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "Holder"
+                  },
+                  {
+                    "vec": [
+                      {
+                        "symbol": "Admin"
+                      }
+                    ]
+                  },
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "bool": true
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CCM2XDY3Y6L7VRFOIQCLE3SILR4O4MHJLM4PNBUNCMTSRCQB7XBJQDTF",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "Members"
+                  },
+                  {
+                    "vec": [
+                      {
+                        "symbol": "Admin"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "vec": [
+                  {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CCM2XDY3Y6L7VRFOIQCLE3SILR4O4MHJLM4PNBUNCMTSRCQB7XBJQDTF",
               "key": "ledger_key_contract_instance",
               "durability": "persistent",
               "val": {
@@ -122,6 +191,22 @@
                       },
                       "val": {
                         "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "DELAY"
+                      },
+                      "val": {
+                        "u32": 720
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "NEXT_ID"
+                      },
+                      "val": {
+                        "u64": "1"
                       }
                     }
                   ]

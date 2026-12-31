@@ -60,6 +60,35 @@ export const CONTRACT_ERROR_TABLES = Object.freeze({
       name: "InvalidDelay",
       message: "The delay must be between 720 and 120960 ledgers.",
     }),
+    16: Object.freeze({
+      name: "SelfEndorsement",
+      message: "A builder cannot endorse themselves.",
+    }),
+    17: Object.freeze({
+      name: "AlreadyEndorsed",
+      message: "This endorsement is already recorded.",
+    }),
+    18: Object.freeze({
+      name: "NotEndorsed",
+      message: "There is no endorsement to revoke.",
+    }),
+    19: Object.freeze({
+      name: "EndorsementCap",
+      message: "This builder has already given the maximum number of endorsements.",
+    }),
+    20: Object.freeze({
+      name: "EndorsementReceivedCap",
+      message: "This builder already holds the maximum number of endorsements.",
+    }),
+    21: Object.freeze({
+      name: "InvalidPauseScope",
+      message: "The pause scopes are empty or not recognised.",
+    }),
+    22: Object.freeze({
+      name: "InvalidPauseExpiry",
+      message:
+        "The pause expiry must be a future ledger and cannot end an active pause sooner. Clear the scope through the action queue instead.",
+    }),
   }),
 });
 

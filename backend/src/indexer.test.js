@@ -244,6 +244,6 @@ test("projection records address, name, ledger, and removed flag", async () => {
     address: ALICE,
     name: "alice-2",
     registeredLedger: 20,
-    removed: false,
+    removed: false, source: "event",
   });
 });

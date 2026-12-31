@@ -15,6 +15,22 @@ import { formatErrorResponse } from "./errorResponseShape.js";
  */
 export const ROUTE_SCHEMAS = Object.freeze([
   route("health", "GET", "/health"),
+  route("contractStatus", "GET", "/api/contract-status", {
+    query: { network: { type: "network" } },
+  }),
+  route("verification", "GET", "/api/verification", {
+    query: {
+      builderAddress: { type: "address", allowContract: true },
+      homeDomain: { type: "string", maxLength: 253 },
+      network: { type: "network" },
+    },
+  }),
+  route("verificationDirectory", "GET", "/api/verification/directory", {
+    query: {
+      addresses: { type: "string", maxLength: 4000 },
+      network: { type: "network" },
+    },
+  }),
   route("network", "GET", "/api/network", { query: { network: { type: "network" } } }),
   route("sponsorReadiness", "GET", "/api/sponsor/readiness"),
   route("sponsorChallenge", "GET", "/api/sponsor/challenge/:subject", {
@@ -51,6 +67,18 @@ export const ROUTE_SCHEMAS = Object.freeze([
       cursor: { type: "cursor" },
     },
   }),
+  route("webhookSubscriptions", "GET", "/api/webhooks/subscriptions"),
+  route("webhookSubscription", "GET", "/api/webhooks/subscriptions/:id", {
+    pathParams: { id: { type: "string", minLength: 1, maxLength: 200 } },
+  }),
+  route("webhookDeliveries", "GET", "/api/webhooks/deliveries", {
+    query: {
+      subscriptionId: { type: "string", minLength: 1, maxLength: 200 },
+      status: { type: "string", minLength: 1, maxLength: 32 },
+      limit: { type: "paginationLimit", minLimit: 1, maxLimit: 500, defaultLimit: 100 },
+    },
+  }),
+  route("webhookMetrics", "GET", "/api/webhooks/metrics"),
   route("registryEvents", "GET", "/api/registry/events", {
     query: {
       limit: { type: "paginationLimit", minLimit: 1, maxLimit: 200, defaultLimit: 50 },
@@ -65,6 +93,8 @@ export const ROUTE_SCHEMAS = Object.freeze([
       network: { type: "network" },
       types: { type: "streamTypes" },
       cursor: { type: "streamCursor" },
+      // EventSource cannot send headers; tracing.js parses the value strictly.
+      traceparent: { type: "string", minLength: 55, maxLength: 55 },
     },
   }),
 ]);

@@ -1,15 +1,50 @@
 #![no_std]
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, Address, Env,
-    String, Symbol, Vec,
+    contract, contracterror, contractevent, contractimpl, contractmeta, contracttype, symbol_short,
+    Address, Env, String, Symbol, Vec,
 };
+
+/// Interface revision of the registry entry points and events.
+///
+/// Keep in sync with the `interface_version` contract metadata entry.
+pub const INTERFACE_VERSION: u32 = 1;
+
+contractmeta!(key = "name", val = "Kitewell Registry");
+contractmeta!(
+    key = "desc",
+    val = "On-chain builder check-in registry for the Kitewell Testnet lab"
+);
+contractmeta!(
+    key = "source_repo",
+    val = "https://github.com/Kitewell-lab/Kitewell"
+);
+contractmeta!(key = "version", val = env!("CARGO_PKG_VERSION"));
+contractmeta!(key = "interface_version", val = "1");
+#[cfg(has_build_commit)]
+contractmeta!(key = "commit", val = env!("KITEWELL_BUILD_COMMIT_VALUE"));
 
 const LAB: Symbol = symbol_short!("KITEWELL");
 const COUNT: Symbol = symbol_short!("COUNT");
 const INDEX: Symbol = symbol_short!("INDEX");
+const GIVEN: Symbol = symbol_short!("GIVEN");
+const RECVD: Symbol = symbol_short!("RECVD");
 
 /// Hard cap on one `list_builders` page, so a single read stays small.
 const BUILDER_PAGE_MAX: u32 = 50;
+
+/// Per-address cap on endorsements a builder may give at once.
+const ENDORSEMENT_GIVEN_MAX: u32 = 10;
+
+/// Per-address cap on endorsements a builder may hold at once.
+///
+/// Together with `ENDORSEMENT_GIVEN_MAX` this bounds how many ledger entries
+/// `unregister` and `moderate_remove` touch while they clean up: at most
+/// `ENDORSEMENT_GIVEN_MAX + ENDORSEMENT_RECEIVED_MAX` lists of other
+/// builders, whatever the size of the registry.
+const ENDORSEMENT_RECEIVED_MAX: u32 = 20;
+
+const TTL_THRESHOLD: u32 = 1000;
+const TTL_EXTEND: u32 = 5000;
 
 /// Hard cap on one `list_role_members` page.
 const ROLE_PAGE_MAX: u32 = 50;
@@ -41,9 +76,176 @@ fn index_position(index: &Vec<Address>, address: &Address) -> Option<u32> {
     }
     None
 }
+
+fn is_registered(env: &Env, address: &Address) -> bool {
+    env.storage().persistent().has(&(LAB, address.clone()))
+}
+
+fn endorsement_key(kind: &Symbol, address: &Address) -> (Symbol, Address) {
+    (kind.clone(), address.clone())
+}
+
+/// Read one address's endorsement list: the builders it endorses (`GIVEN`)
+/// or the builders endorsing it (`RECVD`). A missing list reads as empty.
+fn read_endorsements(env: &Env, kind: &Symbol, address: &Address) -> Vec<Address> {
+    env.storage()
+        .persistent()
+        .get(&endorsement_key(kind, address))
+        .unwrap_or(Vec::new(env))
+}
+
+/// Store an endorsement list, or delete its entry once it is empty.
+fn write_endorsements(env: &Env, kind: &Symbol, address: &Address, list: &Vec<Address>) {
+    let key = endorsement_key(kind, address);
+    if list.is_empty() {
+        env.storage().persistent().remove(&key);
+        return;
+    }
+    env.storage().persistent().set(&key, list);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
+}
+
+/// Remove `member` from `owner`'s list when it is there.
+fn drop_endorsement(env: &Env, kind: &Symbol, owner: &Address, member: &Address) {
+    let mut list = read_endorsements(env, kind, owner);
+    if let Some(position) = index_position(&list, member) {
+        list.remove(position);
+        write_endorsements(env, kind, owner, &list);
+    }
+}
+
+/// Drop every endorsement that names `leaving`, in both directions.
+///
+/// The two lists of `leaving` name every other party, so the cleanup touches
+/// at most `ENDORSEMENT_GIVEN_MAX + ENDORSEMENT_RECEIVED_MAX` other lists and
+/// never walks the builder index. After this returns the leaving address has
+/// no stored lists and no other list names it.
+fn clear_endorsements_for(env: &Env, leaving: &Address) {
+    let given = read_endorsements(env, &GIVEN, leaving);
+    let mut cursor = 0u32;
+    while cursor < given.len() {
+        if let Some(other) = given.get(cursor) {
+            drop_endorsement(env, &RECVD, &other, leaving);
+        }
+        cursor += 1;
+    }
+    // An empty list has no stored entry, so there is nothing to delete.
+    if !given.is_empty() {
+        env.storage()
+            .persistent()
+            .remove(&endorsement_key(&GIVEN, leaving));
+    }
+
+    let received = read_endorsements(env, &RECVD, leaving);
+    let mut cursor = 0u32;
+    while cursor < received.len() {
+        if let Some(other) = received.get(cursor) {
+            drop_endorsement(env, &GIVEN, &other, leaving);
+        }
+        cursor += 1;
+    }
+    if !received.is_empty() {
+        env.storage()
+            .persistent()
+            .remove(&endorsement_key(&RECVD, leaving));
+    }
+}
+
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const PENDING_ADMIN: Symbol = symbol_short!("PENDING");
 const PAUSED: Symbol = symbol_short!("PAUSED");
+const PAUSE: Symbol = symbol_short!("PAUSE");
+
+/// Pause `register` only. `unregister` stays open.
+pub const SCOPE_REGISTER: u32 = 1;
+/// Pause `rename` only.
+pub const SCOPE_RENAME: u32 = 2;
+/// Pause `unregister` only.
+pub const SCOPE_UNREGISTER: u32 = 4;
+/// Pause every non-admin write, like the global `set_paused` flag.
+pub const SCOPE_ALL: u32 = 8;
+
+const KNOWN_SCOPES: u32 = SCOPE_REGISTER | SCOPE_RENAME | SCOPE_UNREGISTER | SCOPE_ALL;
+const SCOPE_LIST: [u32; 4] = [SCOPE_REGISTER, SCOPE_RENAME, SCOPE_UNREGISTER, SCOPE_ALL];
+
+/// Compact instance-storage pause record. Expiry `0` means no ledger expiry.
+///
+/// This sits beside the global `PAUSED` flag: `set_paused` and the queued
+/// `Unpause` action keep working on that flag alone.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PauseState {
+    pub scopes: u32,
+    pub until_register: u32,
+    pub until_rename: u32,
+    pub until_unregister: u32,
+    pub until_all: u32,
+}
+
+fn until_of(state: &PauseState, scope: u32) -> u32 {
+    match scope {
+        SCOPE_REGISTER => state.until_register,
+        SCOPE_RENAME => state.until_rename,
+        SCOPE_UNREGISTER => state.until_unregister,
+        _ => state.until_all,
+    }
+}
+
+fn set_until(state: &mut PauseState, scope: u32, until: u32) {
+    match scope {
+        SCOPE_REGISTER => state.until_register = until,
+        SCOPE_RENAME => state.until_rename = until,
+        SCOPE_UNREGISTER => state.until_unregister = until,
+        _ => state.until_all = until,
+    }
+}
+
+/// A scope is live when its bit is set and the expiry ledger has not arrived.
+/// `until == 0` means the pause has no ledger expiry.
+fn scope_bit_active(env: &Env, state: &PauseState, scope: u32) -> bool {
+    if state.scopes & scope == 0 {
+        return false;
+    }
+    let until = until_of(state, scope);
+    until == 0 || env.ledger().sequence() < until
+}
+
+fn active_scopes(env: &Env, state: &PauseState) -> u32 {
+    let mut live = 0;
+    for scope in SCOPE_LIST {
+        if scope_bit_active(env, state, scope) {
+            live |= scope;
+        }
+    }
+    live
+}
+
+fn read_pause_record(env: &Env) -> PauseState {
+    env.storage().instance().get(&PAUSE).unwrap_or(PauseState {
+        scopes: 0,
+        until_register: 0,
+        until_rename: 0,
+        until_unregister: 0,
+        until_all: 0,
+    })
+}
+
+/// True when `scope` is blocked: by the global flag, by the scope itself, or
+/// by `SCOPE_ALL`. Pass `SCOPE_ALL` for writes that have no scope of their own.
+fn write_paused(env: &Env, scope: u32) -> bool {
+    let global: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
+    if global {
+        return true;
+    }
+    let state = read_pause_record(env);
+    scope_bit_active(env, &state, scope) || scope_bit_active(env, &state, SCOPE_ALL)
+}
+
+fn valid_scopes(scopes: u32) -> bool {
+    scopes != 0 && scopes & !KNOWN_SCOPES == 0
+}
 const MIN_DELAY: Symbol = symbol_short!("DELAY");
 const NEXT_ID: Symbol = symbol_short!("NEXT_ID");
 const ACTION_INDEX: Symbol = symbol_short!("ACT_IDX");
@@ -125,6 +327,25 @@ pub enum Error {
     Expired = 13,
     UnknownAction = 14,
     InvalidDelay = 15,
+    SelfEndorsement = 16,
+    AlreadyEndorsed = 17,
+    NotEndorsed = 18,
+    EndorsementCap = 19,
+    EndorsementReceivedCap = 20,
+    /// `scopes` is zero or names a bit that is not a pause scope.
+    InvalidPauseScope = 21,
+    /// The expiry ledger is not in the future, or it would end an active
+    /// scope sooner than it ends now. Shortening a pause is an unpause and
+    /// goes through the action queue (`clear_pause`).
+    InvalidPauseExpiry = 22,
+}
+
+/// Received and given endorsement totals for one address.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EndorsementCounts {
+    pub received: u32,
+    pub given: u32,
 }
 
 /// Privileged change that can only take effect through the action queue.
@@ -136,6 +357,8 @@ pub enum PrivilegedAction {
     ProposeAdmin(Address),
     Unpause,
     SetMinDelay(u32),
+    /// Clear the listed pause scopes (bit mask of `SCOPE_*`).
+    ClearPause(u32),
 }
 
 /// One scheduled action waiting for its delay (or cancellation).
@@ -154,6 +377,17 @@ pub struct PendingAction {
 #[derive(Clone)]
 enum ActionKey {
     Entry(u64),
+}
+
+/// Emitted when pause scopes are set or cleared.
+///
+/// Topics: `("pause",)`, data: `(scopes, until_ledger)`. For `set_pause` the
+/// scopes written and their expiry; for an executed `ClearPause` the scopes
+/// still active and `0`.
+#[contractevent(topics = ["pause"], data_format = "vec")]
+pub struct PauseChanged {
+    pub scopes: u32,
+    pub until_ledger: u32,
 }
 
 /// Emitted by every successful `register`.
@@ -176,6 +410,29 @@ pub struct Register {
 #[contractevent(topics = ["paused"], data_format = "single-value")]
 pub struct Paused {
     pub paused: bool,
+}
+
+/// Emitted by every successful `endorse`.
+///
+/// Topics: `("endorse", from, to)`. Both addresses sit in the topics so an
+/// indexer can follow who endorsed whom without reading the payload.
+#[contractevent(topics = ["endorse"], data_format = "map")]
+pub struct Endorse {
+    #[topic]
+    pub from: Address,
+    #[topic]
+    pub to: Address,
+}
+
+/// Emitted by every successful `revoke_endorsement`.
+///
+/// Topics: `("revoke", from, to)`.
+#[contractevent(topics = ["revoke"], data_format = "map")]
+pub struct Revoke {
+    #[topic]
+    pub from: Address,
+    #[topic]
+    pub to: Address,
 }
 
 /// Emitted when an address is granted a role.
@@ -605,7 +862,7 @@ fn drop_action(env: &Env, id: u64) {
 
 fn proposer_can_authorize(env: &Env, proposer: &Address, action: &PrivilegedAction) -> bool {
     match action {
-        PrivilegedAction::Unpause => {
+        PrivilegedAction::Unpause | PrivilegedAction::ClearPause(_) => {
             address_has_role(env, proposer, Role::Admin)
                 || address_has_role(env, proposer, Role::Pauser)
         }
@@ -619,8 +876,10 @@ fn require_scheduler(env: &Env, caller: &Address, action: &PrivilegedAction) -> 
         if address_has_role(env, caller, Role::Admin) {
             touch_role(env, caller, Role::Admin);
         }
-        if matches!(action, PrivilegedAction::Unpause)
-            && address_has_role(env, caller, Role::Pauser)
+        if matches!(
+            action,
+            PrivilegedAction::Unpause | PrivilegedAction::ClearPause(_)
+        ) && address_has_role(env, caller, Role::Pauser)
         {
             touch_role(env, caller, Role::Pauser);
         }
@@ -658,6 +917,13 @@ fn validate_action(env: &Env, action: &PrivilegedAction) -> Result<(), Error> {
                 Ok(())
             }
         }
+        PrivilegedAction::ClearPause(scopes) => {
+            if valid_scopes(*scopes) {
+                Ok(())
+            } else {
+                Err(Error::InvalidPauseScope)
+            }
+        }
         PrivilegedAction::ProposeAdmin(_) | PrivilegedAction::Unpause => Ok(()),
     }
 }
@@ -683,6 +949,22 @@ fn apply_action(env: &Env, action: &PrivilegedAction) -> Result<(), Error> {
         }
         PrivilegedAction::SetMinDelay(delay) => {
             env.storage().instance().set(&MIN_DELAY, delay);
+            Ok(())
+        }
+        PrivilegedAction::ClearPause(scopes) => {
+            let mut state = read_pause_record(env);
+            for scope in SCOPE_LIST {
+                if scopes & scope != 0 {
+                    state.scopes &= !scope;
+                    set_until(&mut state, scope, 0);
+                }
+            }
+            env.storage().instance().set(&PAUSE, &state);
+            PauseChanged {
+                scopes: active_scopes(env, &state),
+                until_ledger: 0,
+            }
+            .publish(env);
             Ok(())
         }
     }
@@ -857,6 +1139,80 @@ impl Kitewell {
         env.storage().instance().get(&PAUSED).unwrap_or(false)
     }
 
+    /// Pause the listed scopes, optionally until `until_ledger` (`0` = no
+    /// expiry). Admin or pauser; takes effect immediately.
+    ///
+    /// A pause can be added or extended here but never shortened: the expiry
+    /// must be a future ledger, and for a scope that is already active it
+    /// must not be earlier than the current one. Ending a pause sooner is an
+    /// unpause and goes through `clear_pause`, which is delayed.
+    pub fn set_pause(
+        env: Env,
+        caller: Address,
+        scopes: u32,
+        until_ledger: u32,
+    ) -> Result<(), Error> {
+        caller.require_auth();
+        require_admin_or_pauser(&env, &caller)?;
+        if !valid_scopes(scopes) {
+            return Err(Error::InvalidPauseScope);
+        }
+        if until_ledger != 0 && until_ledger <= env.ledger().sequence() {
+            return Err(Error::InvalidPauseExpiry);
+        }
+
+        let mut state = read_pause_record(&env);
+        for scope in SCOPE_LIST {
+            if scopes & scope == 0 {
+                continue;
+            }
+            if scope_bit_active(&env, &state, scope) {
+                let current = until_of(&state, scope);
+                if until_ledger != 0 && (current == 0 || until_ledger < current) {
+                    return Err(Error::InvalidPauseExpiry);
+                }
+            }
+            state.scopes |= scope;
+            set_until(&mut state, scope, until_ledger);
+        }
+        env.storage().instance().set(&PAUSE, &state);
+
+        PauseChanged {
+            scopes,
+            until_ledger,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Queue the removal of the listed pause scopes and return the action id.
+    ///
+    /// Admin or pauser. Like unpausing, the scopes are only cleared when the
+    /// queued `ClearPause` action is executed after the delay.
+    pub fn clear_pause(env: Env, caller: Address, scopes: u32) -> Result<u64, Error> {
+        caller.require_auth();
+        queue_action(&env, &caller, PrivilegedAction::ClearPause(scopes))
+    }
+
+    /// Scopes that are active now, with their expiry ledgers (`0` = none).
+    pub fn pause_state(env: Env) -> PauseState {
+        let raw = read_pause_record(&env);
+        let live = |scope: u32| {
+            if scope_bit_active(&env, &raw, scope) {
+                until_of(&raw, scope)
+            } else {
+                0
+            }
+        };
+        PauseState {
+            scopes: active_scopes(&env, &raw),
+            until_register: live(SCOPE_REGISTER),
+            until_rename: live(SCOPE_RENAME),
+            until_unregister: live(SCOPE_UNREGISTER),
+            until_all: live(SCOPE_ALL),
+        }
+    }
+
     /// Queue a grant of `role` to `address`. Admin only; the admin must sign.
     /// The role is applied only when the queued action is executed.
     pub fn grant_role(env: Env, admin: Address, address: Address, role: Role) -> Result<(), Error> {
@@ -910,8 +1266,10 @@ impl Kitewell {
         if address_has_role(&env, &pending.proposer, Role::Admin) {
             touch_role(&env, &pending.proposer, Role::Admin);
         }
-        if matches!(pending.action, PrivilegedAction::Unpause)
-            && address_has_role(&env, &pending.proposer, Role::Pauser)
+        if matches!(
+            pending.action,
+            PrivilegedAction::Unpause | PrivilegedAction::ClearPause(_)
+        ) && address_has_role(&env, &pending.proposer, Role::Pauser)
         {
             touch_role(&env, &pending.proposer, Role::Pauser);
         }
@@ -994,6 +1352,13 @@ impl Kitewell {
         page
     }
 
+    /// Interface revision of the registry entry points and events.
+    ///
+    /// Always matches the `interface_version` contract metadata entry.
+    pub fn interface_version(_env: Env) -> u32 {
+        INTERFACE_VERSION
+    }
+
     /// Returns the lab name. Useful as a smoke-test invoke.
     pub fn lab_name(env: Env) -> String {
         String::from_str(&env, "Kitewell")
@@ -1031,6 +1396,142 @@ impl Kitewell {
         page
     }
 
+    /// Received and given endorsement counts for `address`.
+    ///
+    /// The counts are the lengths of the address's two endorsement lists, so
+    /// a never-endorsed builder reads as zero without a stored row.
+    pub fn endorsement_counts(env: Env, address: Address) -> EndorsementCounts {
+        EndorsementCounts {
+            received: read_endorsements(&env, &RECVD, &address).len(),
+            given: read_endorsements(&env, &GIVEN, &address).len(),
+        }
+    }
+
+    /// Whether `from` currently endorses `to`.
+    pub fn has_endorsed(env: Env, from: Address, to: Address) -> bool {
+        index_position(&read_endorsements(&env, &GIVEN, &from), &to).is_some()
+    }
+
+    /// Page through the builders who currently endorse `address`.
+    ///
+    /// Reads the address's own received list, in endorsement order; the
+    /// builder index is not scanned. `start` past the end and `limit` of zero
+    /// both return an empty page. Pages are capped at the same
+    /// `BUILDER_PAGE_MAX` used by `list_builders`.
+    pub fn list_endorsers(env: Env, address: Address, start: u32, limit: u32) -> Vec<Address> {
+        let endorsers = read_endorsements(&env, &RECVD, &address);
+        let len = endorsers.len();
+        let mut page = Vec::new(&env);
+
+        if limit == 0 || start >= len {
+            return page;
+        }
+
+        let end = start.saturating_add(limit.min(BUILDER_PAGE_MAX)).min(len);
+        let mut cursor = start;
+        while cursor < end {
+            if let Some(endorser) = endorsers.get(cursor) {
+                page.push_back(endorser);
+            }
+            cursor += 1;
+        }
+
+        page
+    }
+
+    /// Record that `from` endorses `to`.
+    ///
+    /// Requires `from`'s auth. Both addresses must be registered. Self
+    /// endorsement and a repeat of the same pair are rejected, and the call
+    /// is blocked while paused. A builder may give at most
+    /// `ENDORSEMENT_GIVEN_MAX` endorsements and hold at most
+    /// `ENDORSEMENT_RECEIVED_MAX` at once.
+    ///
+    /// On success `to` joins `from`'s given list, `from` joins `to`'s
+    /// received list, and the `endorse` event publishes `from` and `to` as
+    /// topics. The call reads and writes those two lists only, whatever the
+    /// size of the registry.
+    pub fn endorse(env: Env, from: Address, to: Address) -> Result<(), Error> {
+        from.require_auth();
+
+        if write_paused(&env, SCOPE_ALL) {
+            return Err(Error::Paused);
+        }
+
+        if from == to {
+            return Err(Error::SelfEndorsement);
+        }
+        if !is_registered(&env, &from) || !is_registered(&env, &to) {
+            return Err(Error::NotRegistered);
+        }
+
+        let mut given = read_endorsements(&env, &GIVEN, &from);
+        if index_position(&given, &to).is_some() {
+            return Err(Error::AlreadyEndorsed);
+        }
+        if given.len() >= ENDORSEMENT_GIVEN_MAX {
+            return Err(Error::EndorsementCap);
+        }
+
+        // The received list is only appended when `from` is missing from it,
+        // so the two lists cannot end up naming a pair twice.
+        let mut received = read_endorsements(&env, &RECVD, &to);
+        if index_position(&received, &from).is_none() {
+            if received.len() >= ENDORSEMENT_RECEIVED_MAX {
+                return Err(Error::EndorsementReceivedCap);
+            }
+            received.push_back(from.clone());
+        }
+        given.push_back(to.clone());
+
+        write_endorsements(&env, &GIVEN, &from, &given);
+        write_endorsements(&env, &RECVD, &to, &received);
+
+        Endorse {
+            from: from.clone(),
+            to: to.clone(),
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
+    /// Remove `from`'s endorsement of `to`.
+    ///
+    /// Requires `from`'s auth, both addresses registered, an existing
+    /// endorsement, and an unpaused registry. On success each address leaves
+    /// the other's list and the `revoke` event publishes both addresses as
+    /// topics.
+    pub fn revoke_endorsement(env: Env, from: Address, to: Address) -> Result<(), Error> {
+        from.require_auth();
+
+        if write_paused(&env, SCOPE_ALL) {
+            return Err(Error::Paused);
+        }
+
+        if from == to {
+            return Err(Error::SelfEndorsement);
+        }
+        if !is_registered(&env, &from) || !is_registered(&env, &to) {
+            return Err(Error::NotRegistered);
+        }
+
+        if index_position(&read_endorsements(&env, &GIVEN, &from), &to).is_none() {
+            return Err(Error::NotEndorsed);
+        }
+
+        drop_endorsement(&env, &GIVEN, &from, &to);
+        drop_endorsement(&env, &RECVD, &to, &from);
+
+        Revoke {
+            from: from.clone(),
+            to: to.clone(),
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
     /// Check in a builder nickname for `caller`. Overwrites previous name.
     ///
     /// Rejects an empty nickname, so a stored builder always has a name.
@@ -1054,8 +1555,7 @@ impl Kitewell {
             return Err(Error::Blocked);
         }
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        if write_paused(&env, SCOPE_REGISTER) {
             return Err(Error::Paused);
         }
 
@@ -1106,8 +1606,7 @@ impl Kitewell {
             return Err(Error::EmptyName);
         }
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        if write_paused(&env, SCOPE_RENAME) {
             return Err(Error::Paused);
         }
 
@@ -1132,8 +1631,7 @@ impl Kitewell {
     pub fn unregister(env: Env, caller: Address) -> Result<(), Error> {
         caller.require_auth();
 
-        let paused: bool = env.storage().instance().get(&PAUSED).unwrap_or(false);
-        if paused {
+        if write_paused(&env, SCOPE_UNREGISTER) {
             return Err(Error::Paused);
         }
 
@@ -1142,6 +1640,12 @@ impl Kitewell {
             return Err(Error::NotRegistered);
         }
         env.storage().persistent().remove(&key);
+
+        // Removal strategy: eagerly drop the leaving builder from the list
+        // of every address its own two lists name, then delete those two
+        // lists. Both are capped, so the cleanup stays bounded, and a later
+        // re-register starts from zero with old endorsements gone.
+        clear_endorsements_for(&env, &caller);
 
         // Drop the caller's row from the index so its length keeps matching
         // `COUNT`. The entry is known to exist, so a stored index built by
@@ -1174,7 +1678,8 @@ impl Kitewell {
     /// Restricted to the moderator role. Pause does not apply: this is not a
     /// self-service call. An address that is not currently registered is still
     /// blocked, so it cannot check in later. The builder entry, index row and
-    /// count change only when an entry existed. On success a persistent
+    /// count change only when an entry existed, and the builder's endorsements
+    /// are cleared with it. On success a persistent
     /// `Removal` is stored and a `moderate_remove` event is published with the
     /// address as a topic and the reason code as data.
     pub fn moderate_remove(
@@ -1186,7 +1691,11 @@ impl Kitewell {
         moderator.require_auth();
         require_moderator(&env, &moderator)?;
 
-        drop_builder_if_present(&env, &address);
+        // A removed builder leaves no endorsements behind, exactly as after
+        // `unregister`.
+        if drop_builder_if_present(&env, &address) {
+            clear_endorsements_for(&env, &address);
+        }
 
         write_removal(
             &env,
@@ -1239,6 +1748,46 @@ mod test {
         testutils::{Address as _, Ledger as _},
         Env,
     };
+
+    fn read_meta_u32(bytes: &[u8], cursor: &mut usize) -> u32 {
+        let mut buffer = [0u8; 4];
+        buffer.copy_from_slice(&bytes[*cursor..*cursor + 4]);
+        *cursor += 4;
+        u32::from_be_bytes(buffer)
+    }
+
+    fn read_meta_text<'a>(bytes: &'a [u8], cursor: &mut usize) -> &'a str {
+        let length = read_meta_u32(bytes, cursor) as usize;
+        let start = *cursor;
+        let end = start + length;
+        let text = core::str::from_utf8(&bytes[start..end]).expect("UTF-8 metadata");
+        *cursor = start + ((length + 3) & !3);
+        text
+    }
+
+    #[test]
+    fn interface_version_matches_contract_meta() {
+        // Generated by `contractmeta!` for key "interface_version".
+        let metadata: &[u8] = &super::__CONTRACT_KEY_696e746572666163655f76657273696f6e;
+        let mut cursor = 0;
+        assert_eq!(read_meta_u32(metadata, &mut cursor), 0);
+        assert_eq!(read_meta_text(metadata, &mut cursor), "interface_version");
+        let version = read_meta_text(metadata, &mut cursor);
+        assert_eq!(cursor, metadata.len());
+        assert_eq!(
+            version.parse::<u32>().expect("integer version"),
+            INTERFACE_VERSION
+        );
+    }
+
+    #[test]
+    fn interface_version_accessor_matches_constant() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = env.register(Kitewell, (Address::generate(&env),));
+        let client = KitewellClient::new(&env, &id);
+        assert_eq!(client.interface_version(), INTERFACE_VERSION);
+    }
 
     fn execute_latest(env: &Env, client: &KitewellClient, caller: &Address) {
         let page = client.pending_actions(&0, &50);

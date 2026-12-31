@@ -115,6 +115,10 @@ with secrets redacted with `node backend/src/index.js --print-config`.
 | `RATE_LIMIT_MAX_ENTRIES` | `10000` | No | Rate-limit buckets kept in memory |
 | `RATE_LIMIT_SUBJECT_GROUPS` | `(unset)` | No | Groups that count a signed-in caller by identity |
 | `TRUST_PROXY` | `(unset)` | No | Trusted reverse proxies: a hop count, or a list of addresses or CIDR ranges |
+| `SHARED_STATE_URL` | `(unset)` | No | Redis REST endpoint that shares rate limits and stream caps between instances; unset keeps them in memory |
+| `SHARED_STATE_TOKEN` | `(unset)` | No | Bearer token for `SHARED_STATE_URL` |
+| `SHARED_STATE_PREFIX` | `kitewell` | No | Key namespace in the shared store |
+| `INSTANCE_ID` | `(random)` | No | Instance id reported by `/health` |
 | `KITEWELL_CONTRACT_ID_TESTNET` | `(unset)` | No | Kitewell contract id on Testnet |
 | `KITEWELL_CONTRACT_ID_FUTURENET` | `(unset)` | No | Kitewell contract id on Futurenet |
 | `KITEWELL_CONTRACT_ID` | `(unset)` | No | Contract id for `NETWORK`, used when that network's own variable is unset |
@@ -138,6 +142,18 @@ with secrets redacted with `node backend/src/index.js --print-config`.
 | `SPONSOR_SUBJECT_STROOPS` | `500000` | No | Sponsored stroops allowed per subject per period |
 | `SPONSOR_GLOBAL_COUNT` | `100` | No | Sponsored transactions allowed globally per period |
 | `SPONSOR_GLOBAL_STROOPS` | `10000000` | No | Sponsored stroops allowed globally per period |
+| `AUTH_ENABLED` | `(unset)` | No | Set to `true` to require SEP-10 auth secrets, or `false` to disable authentication |
+| `AUTH_SERVER_SEED` | `(unset)` | No | Server signing seed for SEP-10 challenges; never commit it |
+| `AUTH_TOKEN_SECRET` | `(unset)` | No | HMAC secret for issued bearer tokens, at least 32 characters; never commit it |
+| `AUTH_HOME_DOMAIN` | `kitewell.local` | No | Home domain named in SEP-10 challenges |
+| `AUTH_CHALLENGE_TTL_SEC` | `300` | No | Seconds a SEP-10 challenge stays valid |
+| `AUTH_TOKEN_TTL_SEC` | `900` | No | Seconds an issued bearer token stays valid |
+| `AUDIT_OPERATORS` | `(unset)` | No | Comma-separated accounts allowed to read the audit log |
+| `AUDIT_RETENTION` | `10000` | No | Audit entries kept before pruning |
+| `TRACE_EXPORTER` | `noop` | No | Span exporter: `noop`, `console` or `otlp` |
+| `TRACE_SAMPLING_RATIO` | `1` | No | Fraction of root requests sampled, from 0 to 1; errors are always exported |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `(unset)` | No | OTLP/HTTP collector base URL or full `/v1/traces` endpoint |
+| `OTEL_SERVICE_NAME` | `kitewell-backend` | No | Service name reported on exported spans |
 
 ## Frontend configuration
 

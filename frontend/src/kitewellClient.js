@@ -21,6 +21,8 @@ import {
   sorobanSimulateError,
 } from "./sorobanErrorDecode";
 import { rememberSignedSubmission } from "./inflightStore";
+import { submitTransactionViaBackend } from "./api";
+import { isBackendSubmitEnabled } from "./submitModeSetting";
 
 /**
  * Generated client for `contracts/kitewell`.
@@ -58,7 +60,19 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
     get_builder: { args: ["address"], result: "Option<string>", read: true },
     removal_of: { args: ["address"], result: "Option<Removal>", read: true },
     get_admin: { args: [], result: "Option<address>", read: true },
+    endorsement_counts: {
+      args: ["address"],
+      result: "EndorsementCounts",
+      read: true,
+    },
+    has_endorsed: { args: ["address", "address"], result: "bool", read: true },
+    list_endorsers: {
+      args: ["address", "u32", "u32"],
+      result: "Vec<address>",
+      read: true,
+    },
     has_role: { args: ["address", "Role"], result: "bool", read: true },
+    pause_state: { args: [], result: "PauseState", read: true },
     list_role_members: { args: ["Role", "u32", "u32"], result: "Vec<address>", read: true },
     register: { args: ["address", "string"], result: "Result<(), Error>", read: false },
     unregister: { args: ["address"], result: "Result<(), Error>", read: false },
@@ -66,6 +80,12 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
     propose_admin: { args: ["address", "address"], result: "Result<(), Error>", read: false },
     accept_admin: { args: ["address"], result: "Result<(), Error>", read: false },
     set_paused: { args: ["address", "bool"], result: "Result<(), Error>", read: false },
+    endorse: { args: ["address", "address"], result: "Result<(), Error>", read: false },
+    revoke_endorsement: {
+      args: ["address", "address"],
+      result: "Result<(), Error>",
+      read: false,
+    },
     grant_role: { args: ["address", "address", "Role"], result: "Result<(), Error>", read: false },
     revoke_role: { args: ["address", "address", "Role"], result: "Result<(), Error>", read: false },
     pending_actions: { args: ["u32", "u32"], result: "Vec<PendingAction>", read: true },
@@ -73,6 +93,8 @@ export const KITEWELL_CONTRACT_SPEC = Object.freeze({
     cancel: { args: ["address", "u64"], result: "Result<(), Error>", read: false },
     moderate_remove: { args: ["address", "address", "u32"], result: "Result<(), Error>", read: false },
     lift_block: { args: ["address", "address"], result: "Result<(), Error>", read: false },
+    set_pause: { args: ["address", "u32", "u32"], result: "Result<(), Error>", read: false },
+    clear_pause: { args: ["address", "u32"], result: "Result<u64, Error>", read: false },
   }),
 });
 
@@ -155,26 +177,20 @@ function assertContractId(contractId) {
 }
 
 /**
- * Create a spec-driven client for one deployed Kitewell contract.
+ * Create a low-level Soroban contract call runner shared by both the
+ * hand-written Kitewell registry client and the generic spec-driven invoker.
  *
- * @param {object} options
- * @param {string} options.contractId Deployed contract id (C…).
- * @param {string} options.networkPassphrase Passphrase used to build and
- *   submit invokes; required (from the captured network context).
- * @param {string} options.rpcUrl Soroban RPC URL; required (from the captured
- *   network context). No Testnet default is applied.
- * @param {object} [options.server] Injected Soroban RPC server (tests).
- * @param {string|number|bigint} [options.feeOverride] Optional inclusion fee
- *   override for contract calls (separate from the user's fee setting).
- * @param {object} [options.feeControls] Override margin/ceiling controls.
- * @param {number} [options.maxLedgerDrift] Ledger drift that forces a
- *   re-simulation before signing.
+ * Accepts pre-encoded `StellarSdk.xdr.ScVal[]` arguments and handles
+ * transaction building, simulation, fee margins/ceilings, stale-ledger checks,
+ * retry on insufficient resources, signing, submission (backend or RPC), and
+ * confirmation polling.
  */
-export function createKitewellClient({
+export function createSorobanContractRunner({
   contractId,
   networkPassphrase,
   rpcUrl,
   server,
+  networkId = null,
   feeOverride = null,
   feeControls = {},
   maxLedgerDrift = 5,
@@ -202,14 +218,16 @@ export function createKitewellClient({
     );
   }
 
-  function buildTransaction(method, args, sourceAccount, timeout = 60, options = {}) {
-    const spec = KITEWELL_CONTRACT_SPEC.methods[method];
-    if (!spec) throw new Error(`Unknown Kitewell contract method: ${method}`);
-
-    const scArgs = args.map((value, index) => toScVal(spec.args[index], value));
+  function buildScValTransaction(
+    method,
+    scArgs,
+    sourceAccount,
+    timeout = 60,
+    options = {}
+  ) {
     const fee =
       options.fee ??
-      (spec.read
+      (options.readOnly
         ? getFeePerOperation() ?? StellarSdk.BASE_FEE
         : inclusionFeeFor(options.feeOverride));
 
@@ -222,41 +240,27 @@ export function createKitewellClient({
       .build();
   }
 
-  async function read(method, values = []) {
-    const spec = KITEWELL_CONTRACT_SPEC.methods[method];
-    if (!spec || !spec.read) {
-      throw new Error(`Unknown Kitewell read method: ${method}`);
-    }
-
-    const source = new StellarSdk.Account(ZERO_ADDRESS, "0");
-    const transaction = buildTransaction(method, values, source, 30);
+  async function simulateScValCall(method, scArgs = [], options = {}) {
+    const sourceAddress =
+      options.publicKey && StellarSdk.StrKey.isValidEd25519PublicKey(options.publicKey)
+        ? options.publicKey
+        : ZERO_ADDRESS;
+    const source = new StellarSdk.Account(sourceAddress, "0");
+    const transaction = buildScValTransaction(method, scArgs, source, 30, {
+      readOnly: options.readOnly !== false,
+      feeOverride: options.feeOverride,
+    });
     const simulation = await rpc.simulateTransaction(transaction);
-
-    if (simulation.error) {
-      throw sorobanSimulateError(simulation, {
-        contractId,
-        functionName: method,
-      });
-    }
-
-    return fromScVal(spec.result, simulation.result?.retval ?? null);
+    return { transaction, simulation };
   }
 
-  /**
-   * Sign and submit a state-changing invoke.
-   *
-   * @param {string} publicKey Source account that signs.
-   * @param {string} method Contract method.
-   * @param {unknown[]} args Arguments matching `KITEWELL_CONTRACT_SPEC`.
-   * @param {(xdr: string) => Promise<object>} signer Returns a signed
-   *   `StellarSdk.Transaction` for the prepared XDR.
-   * @returns {Promise<{ hash: string, returnValue: unknown, confirmed: boolean }>}
-   */
-  async function invoke(publicKey, method, args, signer, invokeOptions = {}) {
-    const spec = KITEWELL_CONTRACT_SPEC.methods[method];
-    if (!spec || spec.read) {
-      throw new Error(`Unknown Kitewell invoke method: ${method}`);
-    }
+  async function invokeScValCall(
+    publicKey,
+    method,
+    scArgs,
+    signer,
+    invokeOptions = {}
+  ) {
     if (!StellarSdk.StrKey.isValidEd25519PublicKey(publicKey)) {
       throw new Error("Connect a valid Freighter address first.");
     }
@@ -311,7 +315,8 @@ export function createKitewellClient({
     };
     const build = async () => {
       const sourceAccount = await rpc.getAccount(publicKey);
-      return buildTransaction(method, args, sourceAccount, 60, {
+      return buildScValTransaction(method, scArgs, sourceAccount, 60, {
+        readOnly: false,
         feeOverride: invokeOptions.feeOverride,
       });
     };
@@ -503,14 +508,33 @@ export function createKitewellClient({
       const signed = await signer(prepared.toXDR());
       rememberSignedSubmission(signed, {
         label: method,
-        fingerprint: `${method}:${JSON.stringify(args)}`,
+        fingerprint:
+          invokeOptions.fingerprint ??
+          `${contractId}:${method}:${scArgs.map((arg) => arg.toXDR("base64")).join(",")}`,
         sourceAccount: publicKey,
         networkPassphrase,
       });
 
-      let sendResult;
+      let sendResult = null;
       try {
-        sendResult = await rpc.sendTransaction(signed);
+        if (isBackendSubmitEnabled() && networkId) {
+          try {
+            const record = await submitTransactionViaBackend(signed.toXDR(), networkId);
+            if (record.state === "failed") {
+              throw new Error(
+                `Contract invoke rejected by the network. Tx hash: ${record.hash}`
+              );
+            }
+            sendResult = {
+              hash: record.hash,
+              status: record.state === "success" ? "SUCCESS" : "PENDING",
+            };
+          } catch (error) {
+            if (!error?.backendUnreachable) throw error;
+            sendResult = null;
+          }
+        }
+        if (!sendResult) sendResult = await rpc.sendTransaction(signed);
       } catch (error) {
         if (preparedSequence) consumedSequences.add(preparedSequence);
         if (attempt === 0 && isInsufficientResourceError(error)) {
@@ -556,6 +580,7 @@ export function createKitewellClient({
         const result = {
           hash: sendResult.hash,
           returnValue: null,
+          returnValueScVal: null,
           confirmed: false,
         };
         if (retried) result.retried = true;
@@ -572,6 +597,7 @@ export function createKitewellClient({
             returnValue: status.returnValue
               ? StellarSdk.scValToNative(status.returnValue)
               : null,
+            returnValueScVal: status.returnValue ?? null,
             confirmed: true,
           };
           if (chargedFee !== null) result.chargedFee = chargedFee;
@@ -606,12 +632,76 @@ export function createKitewellClient({
       const result = {
         hash: sendResult.hash,
         returnValue: null,
+        returnValueScVal: null,
         confirmed: false,
       };
       if (retried) result.retried = true;
       return result;
     }
     throw lastFailure || new Error("Contract invoke failed.");
+  }
+
+  return {
+    contractId,
+    rpc,
+    controlsFor,
+    inclusionFeeFor,
+    buildScValTransaction,
+    simulateScValCall,
+    invokeScValCall,
+  };
+}
+
+/**
+ * Create a spec-driven client for one deployed Kitewell contract.
+ *
+ * Shares the same invocation path (`createSorobanContractRunner`) used by the
+ * generic contract spec invoker.
+ */
+export function createKitewellClient(options = {}) {
+  const runner = createSorobanContractRunner(options);
+  const { contractId } = runner;
+
+  async function read(method, values = []) {
+    const spec = KITEWELL_CONTRACT_SPEC.methods[method];
+    if (!spec || !spec.read) {
+      throw new Error(`Unknown Kitewell read method: ${method}`);
+    }
+
+    const scArgs = values.map((value, index) => toScVal(spec.args[index], value));
+    const { simulation } = await runner.simulateScValCall(method, scArgs, { readOnly: true });
+
+    if (simulation.error) {
+      throw sorobanSimulateError(simulation, {
+        contractId,
+        functionName: method,
+      });
+    }
+
+    return fromScVal(spec.result, simulation.result?.retval ?? null);
+  }
+
+  async function invoke(publicKey, method, args, signer, invokeOptions = {}) {
+    const spec = KITEWELL_CONTRACT_SPEC.methods[method];
+    if (!spec || spec.read) {
+      throw new Error(`Unknown Kitewell invoke method: ${method}`);
+    }
+
+    const scArgs = args.map((value, index) => toScVal(spec.args[index], value));
+    const result = await runner.invokeScValCall(publicKey, method, scArgs, signer, {
+      ...invokeOptions,
+      fingerprint: `${method}:${JSON.stringify(args)}`,
+    });
+    const clean = {
+      hash: result.hash,
+      returnValue: result.returnValue,
+      confirmed: result.confirmed,
+    };
+    if (result.chargedFee !== undefined) clean.chargedFee = result.chargedFee;
+    if (result.refund !== undefined) clean.refund = result.refund;
+    if (result.fee !== undefined) clean.fee = result.fee;
+    if (result.retried) clean.retried = true;
+    return clean;
   }
 
   return {
@@ -623,6 +713,10 @@ export function createKitewellClient({
     getBuilder: (address) => read("get_builder", [address]),
     removalOf: (address) => read("removal_of", [address]),
     getAdmin: () => read("get_admin"),
+    endorsementCounts: (address) => read("endorsement_counts", [address]),
+    hasEndorsed: (from, to) => read("has_endorsed", [from, to]),
+    listEndorsers: (address, start, limit) =>
+      read("list_endorsers", [address, start, limit]),
 
     /**
      * Read every value the Lab tab renders in one parallel round.
@@ -653,6 +747,10 @@ export function createKitewellClient({
       invoke(newAdmin, "accept_admin", [newAdmin], signer, options),
     setPaused: (admin, paused, signer, options) =>
       invoke(admin, "set_paused", [admin, paused], signer, options),
+    endorse: (from, to, signer, options) =>
+      invoke(from, "endorse", [from, to], signer, options),
+    revokeEndorsement: (from, to, signer, options) =>
+      invoke(from, "revoke_endorsement", [from, to], signer, options),
     grantRole: (admin, address, role, signer, options) =>
       invoke(admin, "grant_role", [admin, address, role], signer, options),
     revokeRole: (admin, address, role, signer, options) =>
@@ -667,5 +765,10 @@ export function createKitewellClient({
       invoke(moderator, "moderate_remove", [moderator, address, reason], signer, options),
     liftBlock: (caller, address, signer, options) =>
       invoke(caller, "lift_block", [caller, address], signer, options),
+    pauseState: () => read("pause_state"),
+    setPause: (caller, scopes, untilLedger, signer, options) =>
+      invoke(caller, "set_pause", [caller, scopes, untilLedger], signer, options),
+    clearPause: (caller, scopes, signer, options) =>
+      invoke(caller, "clear_pause", [caller, scopes], signer, options),
   };
 }
