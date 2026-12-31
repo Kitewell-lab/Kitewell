@@ -1,4 +1,6 @@
 import { useEffect, useRef } from "react";
+import { hasMessage } from "./i18n/core.js";
+import { useLocale } from "./i18n/localeContext.js";
 
 /** Same slug the panel ids use in App.jsx. */
 function tabSlug(tab) {
@@ -11,6 +13,13 @@ function tabSlug(tab) {
  * and focus moves to the panel heading after a tab change.
  */
 export default function TabBar({ tabs, activeTab, onChange, label = "Lab sections" }) {
+  const { locale, t } = useLocale();
+  // English keeps the tab names as given; other locales use the navigation
+  // catalogue where it has the tab and fall back to the name otherwise.
+  const tabLabel = (tab) => {
+    const key = `navigation.${tabSlug(tab)}`;
+    return locale !== "en" && hasMessage(key) ? t(key) : tab;
+  };
   const tabRefs = useRef([]);
   const mountedRef = useRef(false);
 
@@ -68,7 +77,7 @@ export default function TabBar({ tabs, activeTab, onChange, label = "Lab section
             onClick={() => activate(tab, index)}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
-            {tab}
+            {tabLabel(tab)}
           </button>
         );
       })}
