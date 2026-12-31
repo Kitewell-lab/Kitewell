@@ -1554,3 +1554,17 @@ body {
   background-color: #ffffff;
   color: #000000;
 }
+
+/* Language switch and right-to-left locales (src/i18n). Addresses, hashes,
+   amounts and XDR are shown in code elements and stay left-to-right. */
+.language-switch {
+  margin-inline-start: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+[dir="rtl"] code,
+[dir="rtl"] pre,
+[dir="rtl"] textarea {
+  direction: ltr;
+  unicode-bidi: isolate;
+}

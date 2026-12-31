@@ -17,6 +17,8 @@ import { startOfflineShell } from "./offlineShell";
 import { bestEffort, openPersistentStore } from "./startup";
 import { capabilities } from "./capabilities";
 import { globalErrorCollector } from "./diagnostics";
+import { LocaleProvider } from "./i18n/LocaleProvider.jsx";
+import { LanguageSwitch } from "./i18n/LanguageSwitch.jsx";
 
 
 // Loaded only when the storage route is opened, so its bundle stays off the Lab path.
@@ -36,6 +38,7 @@ function Kitewell({ storageFallback }) {
     <StorageFallbackNotice fallback={storageFallback} />
     <nav className="section__row" aria-label="Browser storage navigation">
       <a href={settings ? "#" : "#storage"}>{settings ? "Back to Kitewell" : "Browser storage"}</a>
+      <LanguageSwitch />
     </nav>
     {settings ? (
       <Suspense fallback={<PanelSkeleton label="browser storage" />}>
@@ -54,7 +57,9 @@ function renderApp(storageFallback, networkId) {
   root.render(
     <StrictMode>
       <ErrorBoundary name="Kitewell application" networkId={networkId}>
-        <Kitewell storageFallback={storageFallback} />
+        <LocaleProvider>
+          <Kitewell storageFallback={storageFallback} />
+        </LocaleProvider>
       </ErrorBoundary>
     </StrictMode>
   );

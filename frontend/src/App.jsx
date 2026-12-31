@@ -335,6 +335,7 @@ import {
   syncSequenceSession,
 } from "./sequenceCoordinator";
 import TabBar from "./TabBar";
+import { useLocale } from "./i18n/localeContext.js";
 import AccessibleDialog from "./AccessibleDialog";
 import Announcer from "./Announcer.jsx";
 import { announce } from "./announcer";
@@ -596,6 +597,8 @@ export default function App() {
   const [historyError, setHistoryError] = useState(null);
   const [loading, setLoading] = useState("");
   const [toast, setToast] = useState(null);
+  // Toast text that is a catalogue entry is shown in the selected language.
+  const { display: displayText } = useLocale();
   const [transactionFailure, setTransactionFailure] = useState(null);
   const [inflightRecords, setInflightRecords] = useState([]);
   const [keepEnvelopes, setKeepEnvelopes] = useState(() => getInflightStore().wantsEnvelopes());
@@ -6617,7 +6620,7 @@ export default function App() {
           aria-live={toast.type === "error" ? "assertive" : "polite"}
           aria-atomic="true"
         >
-          <span>{toast.message}</span>
+          <span>{typeof toast.message === "string" ? displayText(toast.message) : toast.message}</span>
           {toast.explorerUrl && (
             <a
               className="toast__link"

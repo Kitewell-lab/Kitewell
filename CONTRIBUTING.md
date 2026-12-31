@@ -144,6 +144,25 @@ reader pass.
 - [ ] Check that status colours (badges, row highlights) also have text or an icon alternative.
 - [ ] Verify text and control contrast meets WCAG AA (4.5:1 for normal text, 3:1 for large text and UI controls).
 
+## Messages and languages
+
+`frontend/src/i18n/messages.js` holds the message catalogue: each entry is
+`key: [English, Arabic]`, with `{name}` for a named parameter. English is the
+default and the source text; the language selector at the top of the page
+switches to Arabic, which also turns the page right-to-left.
+
+- To add a message, add one entry with a text for every locale and read it
+  with `t("group.name", params)` from `useLocale()`.
+- To raise an error the interface can translate, add its text under `errors`
+  and throw `new AppError("CODE", params)`; its `message` stays English.
+- To add a locale, add its text to every entry, add its id to `LOCALE_IDS`
+  and describe it in `LOCALES` in `frontend/src/i18n/core.js`.
+
+`frontend/src/i18n.test.js` fails when a key lacks a text in a locale or the
+parameters differ. Messages are rendered as text, never as markup. So far
+the catalogue is used by the navigation tabs, the language selector and toast
+text that matches a catalogue entry; other screens are still English only.
+
 ## Regenerating interfaces
 
 Two committed files are generated, and the `Generated interfaces` workflow
