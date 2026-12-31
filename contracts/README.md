@@ -249,7 +249,7 @@ Requires Rust. Unit tests:
 cargo test --manifest-path contracts/kitewell/Cargo.toml
 ```
 
-Release WASM (needs [Stellar CLI](https://developers.stellar.org/docs/tools/cli) **v25.2.0+**):
+Release WASM (needs [Stellar CLI](https://developers.stellar.org/docs/tools/cli) **v30.0.0+**):
 
 ```bash
 stellar contract build --manifest-path contracts/kitewell/Cargo.toml

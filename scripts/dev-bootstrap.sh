@@ -38,7 +38,7 @@ for arg in "$@"; do
 done
 
 MIN_NODE="22.13.0"
-MIN_STELLAR="25.2.0"
+MIN_STELLAR="30.0.0"
 MISSING=0
 
 say() { printf '%s\n' "$*"; }
